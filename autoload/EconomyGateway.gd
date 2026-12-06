@@ -23,11 +23,9 @@ const SHOP_CATALOG: Array = [
 ]
 
 const CHARACTER_SKINS: Array = [
-	{"id": "human_pro", "name": "Mbappe Pro (Default)", "cost": 0, "model_path": ""},
-	{"id": "king_pro", "name": "King Footballer", "cost": 0, "model_path": "res://assets/models/king_football_player.glb"},
+	{"id": "human_pro", "name": "King Footballer (Default)", "cost": 0, "model_path": ""},
+	{"id": "mbappe_pro", "name": "Mbappe Cartoon", "cost": 0, "model_path": "res://assets/models/mbappe_player.glb"},
 	{"id": "low_poly_pro", "name": "Low-Poly Pro", "cost": 0, "model_path": "res://assets/models/low_poly_soccer_player.glb"},
-	{"id": "man_player", "name": "Pro Striker", "cost": 250, "model_path": "res://assets/models/skins/man_player.glb"},
-	{"id": "elshenawy", "name": "El-Shenawy GK", "cost": 300, "model_path": "res://assets/models/skins/elshenawy.glb"},
 	{"id": "cyber_alien", "name": "Cyber Alien", "cost": 450, "model_path": "res://assets/models/skins/cyber_alien.glb"},
 	{"id": "mech_bot", "name": "Mech Bot", "cost": 600, "model_path": "res://assets/models/skins/mech_bot.glb"},
 	{"id": "samba_star", "name": "Samba Star", "cost": 500, "model_path": "res://assets/models/skins/samba_star.glb"},
@@ -121,17 +119,16 @@ func get_stadium_upgrade_cost(key: String) -> int:
 
 
 func upgrade_stadium(key: String) -> bool:
+	if is_server_mode():
+		return false
 	if not ProfileManager.stadium.has(key):
 		return false
 	var level: int = int(ProfileManager.stadium[key])
 	if level >= MAX_STADIUM_LEVEL:
 		return false
 	var cost: int = get_stadium_upgrade_cost(key)
-	var profile: Dictionary = ProfileManager.get_active_profile()
-	var credits: int = int(profile.get("credits", 0))
-	if credits < cost:
+	if not ProfileManager.spend_credits(cost):
 		return false
-	profile["credits"] = credits - cost
 	ProfileManager.stadium[key] = level + 1
 	ProfileManager.save_profiles()
 	return true
@@ -229,6 +226,8 @@ func _find_catalog_item(category: String, item_id: String) -> Dictionary:
 
 
 func buy_or_equip_item(category: String, item_id: String) -> bool:
+	if is_server_mode():
+		return false
 	var item: Dictionary = _find_catalog_item(category, item_id)
 	if item.is_empty():
 		return false
@@ -243,12 +242,9 @@ func buy_or_equip_item(category: String, item_id: String) -> bool:
 		return true
 
 	var cost: int = int(item.get("cost", 0))
-	var profile: Dictionary = ProfileManager.get_active_profile()
-	var credits: int = int(profile.get("credits", 0))
-	if credits < cost:
+	if not ProfileManager.spend_credits(cost):
 		return false
 
-	profile["credits"] = credits - cost
 	owned.append(item_id)
 	ProfileManager.inventory[owned_key] = owned
 	ProfileManager.inventory[equipped_key] = item_id
@@ -277,6 +273,8 @@ func _find_skin(skin_id: String) -> Dictionary:
 
 
 func buy_or_equip_skin(skin_id: String) -> bool:
+	if is_server_mode():
+		return false
 	var skin: Dictionary = _find_skin(skin_id)
 	if skin.is_empty():
 		return false
@@ -284,11 +282,8 @@ func buy_or_equip_skin(skin_id: String) -> bool:
 	var owned: Array = ProfileManager.inventory.get("owned_skins", ["human_pro"])
 	if skin_id not in owned:
 		var cost: int = int(skin.get("cost", 0))
-		var profile: Dictionary = ProfileManager.get_active_profile()
-		var credits: int = int(profile.get("credits", 0))
-		if credits < cost:
+		if not ProfileManager.spend_credits(cost):
 			return false
-		profile["credits"] = credits - cost
 		owned.append(skin_id)
 		ProfileManager.inventory["owned_skins"] = owned
 
@@ -338,6 +333,8 @@ func get_quests() -> Array:
 
 
 func claim_quest(quest_id: String) -> bool:
+	if is_server_mode():
+		return false
 	var quests_list: Array = get_quests()
 	var target_q: Dictionary = {}
 	for item in quests_list:
@@ -354,16 +351,16 @@ func claim_quest(quest_id: String) -> bool:
 	ProfileManager.quests["claimed"] = claimed
 
 	if str(target_q["reward_type"]) == "credits":
-		var profile: Dictionary = ProfileManager.get_active_profile()
-		profile["credits"] = int(profile.get("credits", 0)) + int(target_q["reward_val"])
+		ProfileManager.add_credits(int(target_q["reward_val"]))
 	elif str(target_q["reward_type"]) == "skin":
 		var skin_id: String = str(target_q["reward_val"])
 		var owned: Array = ProfileManager.inventory.get("owned_skins", ["human_pro"])
 		if skin_id not in owned:
 			owned.append(skin_id)
 			ProfileManager.inventory["owned_skins"] = owned
-
-	ProfileManager.save_profiles()
+		ProfileManager.save_profiles()
+	else:
+		ProfileManager.save_profiles()
 	return true
 
 
@@ -378,6 +375,8 @@ func get_market_listings() -> Array:
 
 
 func buy_market_player(listing_id: String) -> Dictionary:
+	if is_server_mode():
+		return {"ok": false, "reason": "Server not connected", "slot_id": -1}
 	var target: Dictionary = {}
 	for raw in STAR_MARKET_LISTINGS:
 		if raw["id"] == listing_id:
@@ -394,19 +393,16 @@ func buy_market_player(listing_id: String) -> Dictionary:
 	if free_slot == -1:
 		return {"ok": false, "reason": "Roster full (5/5). Sell a player first!", "slot_id": -1}
 
-	var active: Dictionary = ProfileManager.get_active_profile()
 	var cost: int = int(target.get("cost", 0))
-	var credits: int = int(active.get("credits", 0))
-	if credits < cost:
+	if not ProfileManager.spend_credits(cost):
 		return {"ok": false, "reason": "Not enough credits (%d CR needed)" % cost, "slot_id": -1}
 
-	active["credits"] = credits - cost
 	var new_profile: Dictionary = {
 		"slot_id": free_slot,
 		"name": str(target["name"]),
 		"role": str(target["role"]),
 		"jersey_number": int(target["jersey_number"]),
-		"credits": 100,
+		"credits": 0,
 		"xp": 200,
 		"level": 2,
 		"matches_played": 0,
@@ -433,6 +429,8 @@ func get_player_sell_value(slot_id: int) -> int:
 
 
 func sell_roster_player(slot_id: int) -> Dictionary:
+	if is_server_mode():
+		return {"ok": false, "credits_gained": 0, "reason": "Server not connected"}
 	if slot_id < 0 or slot_id >= ProfileManager.MAX_SLOTS or ProfileManager.slots[slot_id] == null:
 		return {"ok": false, "credits_gained": 0, "reason": "Invalid slot"}
 
@@ -449,21 +447,19 @@ func sell_roster_player(slot_id: int) -> Dictionary:
 
 	var sell_val: int = get_player_sell_value(slot_id)
 	ProfileManager.slots[slot_id] = null
-	var survivor: Dictionary = ProfileManager.slots[survivor_slot]
-	survivor["credits"] = int(survivor.get("credits", 0)) + sell_val
 	if ProfileManager.active_slot_id == slot_id:
 		ProfileManager.active_slot_id = survivor_slot
-	ProfileManager.save_profiles()
+	ProfileManager.add_credits(sell_val)
 	return {"ok": true, "credits_gained": sell_val, "reason": "Sold for +%d CR" % sell_val}
 
 
 func open_mystery_pack() -> Dictionary:
+	if is_server_mode():
+		return {"ok": false, "reason": "Server not connected"}
 	var profile: Dictionary = ProfileManager.get_active_profile()
-	var credits: int = int(profile.get("credits", 0))
-	if credits < MYSTERY_PACK_COST:
+	if not ProfileManager.spend_credits(MYSTERY_PACK_COST):
 		return {"ok": false, "reason": "Not enough credits (%d CR needed)" % MYSTERY_PACK_COST}
 
-	profile["credits"] = credits - MYSTERY_PACK_COST
 	var roll: float = randf()
 	var rarity: String = "COMMON"
 	var reward_text: String = ""
@@ -471,7 +467,7 @@ func open_mystery_pack() -> Dictionary:
 	if roll < 0.50:
 		rarity = "COMMON"
 		if randf() < 0.5:
-			profile["credits"] = int(profile["credits"]) + 100
+			ProfileManager.wallet_credits += 100
 			reward_text = "+100 CR"
 		else:
 			var stat_key: String = ProfileManager.STAT_KEYS[randi() % ProfileManager.STAT_KEYS.size()]
@@ -481,7 +477,7 @@ func open_mystery_pack() -> Dictionary:
 	elif roll < 0.85:
 		rarity = "RARE"
 		if randf() < 0.5:
-			profile["credits"] = int(profile["credits"]) + 220
+			ProfileManager.wallet_credits += 220
 			reward_text = "+220 CR"
 		else:
 			var stat_key: String = ProfileManager.STAT_KEYS[randi() % ProfileManager.STAT_KEYS.size()]
@@ -516,7 +512,7 @@ func open_mystery_pack() -> Dictionary:
 				ProfileManager.inventory["owned_skins"] = os
 			reward_text = "UNLOCKED %s!" % str(pick["name"]).to_upper()
 		else:
-			profile["credits"] = int(profile["credits"]) + 500
+			ProfileManager.wallet_credits += 500
 			reward_text = "+500 CR JACKPOT!"
 
 	ProfileManager.save_profiles()
@@ -542,6 +538,4 @@ func unlock_all_for_testing() -> void:
 			skins.append(sid)
 	ProfileManager.inventory["owned_skins"] = skins
 
-	var profile: Dictionary = ProfileManager.get_active_profile()
-	profile["credits"] = int(profile.get("credits", 0)) + 5000
-	ProfileManager.save_profiles()
+	ProfileManager.add_credits(5000)

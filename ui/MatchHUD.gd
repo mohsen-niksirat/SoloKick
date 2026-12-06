@@ -632,12 +632,18 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 	_update_score_display()
 
 	if final_score_label != null:
+		var pen_b: int = int(GameManager.get("penalties_blue")) if GameManager != null else 0
+		var pen_r: int = int(GameManager.get("penalties_red")) if GameManager != null else 0
+		var has_pens: bool = (pen_b > 0 or pen_r > 0)
 		var winner: String = "DRAW!"
-		if score_blue > score_red:
+		if score_blue > score_red or (score_blue == score_red and pen_b > pen_r):
 			winner = "BLUE WINS!"
-		elif score_red > score_blue:
+		elif score_red > score_blue or (score_blue == score_red and pen_r > pen_b):
 			winner = "RED WINS!"
-		final_score_label.text = "%s\nBLUE %d - %d RED" % [winner, score_blue, score_red]
+		if has_pens:
+			final_score_label.text = "%s\nFT %d - %d (PEN %d - %d)" % [winner, score_blue, score_red, pen_b, pen_r]
+		else:
+			final_score_label.text = "%s\nBLUE %d - %d RED" % [winner, score_blue, score_red]
 
 	if not _rewards_awarded and ProfileManager != null and ProfileManager.has_method("award_match_rewards"):
 		_rewards_awarded = true
@@ -657,21 +663,15 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 		if streak_bonus > 0:
 			reward_text += "\n+%d CR STREAK CRATE!" % streak_bonus
 		if GameManager != null and GameManager.get("is_boss_duel") == true and won:
-			var prof_boss: Dictionary = ProfileManager.get_active_profile()
-			if not prof_boss.is_empty():
-				prof_boss["credits"] = int(prof_boss.get("credits", 0)) + 200
-				if ProfileManager.has_method("save_profiles"):
-					ProfileManager.save_profiles()
+			if ProfileManager.has_method("add_credits"):
+				ProfileManager.add_credits(200)
 			GameManager.set("boss_duel_index", int(GameManager.get("boss_duel_index")) + 1)
 			reward_text += "\n+200 CR BOSS BOUNTY!"
 		if EconomyGateway != null and EconomyGateway.has_method("get_match_ticket_bonus"):
 			var ticket_bonus: int = EconomyGateway.get_match_ticket_bonus()
 			if ticket_bonus > 0:
-				var prof: Dictionary = ProfileManager.get_active_profile()
-				if not prof.is_empty():
-					prof["credits"] = int(prof.get("credits", 0)) + ticket_bonus
-					if ProfileManager.has_method("save_profiles"):
-						ProfileManager.save_profiles()
+				if ProfileManager.has_method("add_credits"):
+					ProfileManager.add_credits(ticket_bonus)
 				reward_text += "  |  +%d Stadium Bonus" % ticket_bonus
 		var is_offline: bool = (NetworkManager == null) or (not NetworkManager.is_online())
 		var won_league: bool = false
@@ -691,11 +691,8 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 			ProfileManager.record_career_match(won, _human_goals_scored, rating, won_league)
 		reward_text += "\nPOSSESSION: %d%% - %d%%  |  Rating: %.1f / 10" % [_blue_possession_pct, 100 - _blue_possession_pct, rating]
 		if rating >= 8.0:
-			var prof_motm: Dictionary = ProfileManager.get_active_profile()
-			if not prof_motm.is_empty():
-				prof_motm["credits"] = int(prof_motm.get("credits", 0)) + 50
-				if ProfileManager.has_method("save_profiles"):
-					ProfileManager.save_profiles()
+			if ProfileManager.has_method("add_credits"):
+				ProfileManager.add_credits(50)
 			reward_text += "  —  MAN OF THE MATCH! +50 CR"
 		if reward_label != null:
 			reward_label.text = reward_text

@@ -2,7 +2,7 @@ extends Node
 
 const DEFAULT_PORT: int = 7777
 const MAX_PEERS: int = 10
-const MAX_SLOTS: int = 10
+const MAX_SLOTS: int = 10 # Online Multiplayer is fixed 5v5 (slots 0..4 Blue, 5..9 Red)
 
 var is_online_mode: bool = false
 var is_dedicated_server: bool = false
@@ -23,9 +23,18 @@ func _ready() -> void:
 		is_dedicated_server = true
 		var err: Error = host_match(DEFAULT_PORT)
 		if err == OK:
-			print("[NetworkManager] Dedicated server listening on UDP port %d" % DEFAULT_PORT)
+			print("[NetworkManager] Dedicated server listening on UDP port %d (5v5)" % DEFAULT_PORT)
+			call_deferred("_start_dedicated_server_match")
 		else:
 			push_error("[NetworkManager] Failed to start dedicated server: %s" % error_string(err))
+
+
+func _start_dedicated_server_match() -> void:
+	if GameManager != null:
+		GameManager.team_size = 5
+		GameManager.is_practice_mode = false
+		GameManager.is_boss_duel = false
+	get_tree().change_scene_to_file("res://levels/MainMatch.tscn")
 
 
 func host_match(port: int = DEFAULT_PORT) -> Error:

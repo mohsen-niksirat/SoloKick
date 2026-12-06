@@ -1,7 +1,7 @@
 class_name PlayerController
 extends CharacterBody3D
 
-const DEFAULT_MODEL_PATH: String = "res://assets/models/player_base.glb"
+const DEFAULT_MODEL_PATH: String = "res://assets/models/king_football_player.glb"
 static var _shared_shadow_tex: ImageTexture = null
 
 @export var team: int = 0
@@ -12,6 +12,7 @@ var sub_role: String = ""
 
 var current_stamina: float = 100.0
 var ball_ref: BallController = null
+var all_players_ref: Array = []
 var is_gk_holding: bool = false
 var gk_hold_timer: float = 0.0
 var is_on_fire: bool = false
@@ -1155,8 +1156,8 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 
 func _apply_player_separation(delta: float) -> void:
 	var sep := Vector3.ZERO
-	for node in get_tree().get_nodes_in_group("players"):
-		if node == self or not (node is PlayerController):
+	for node in all_players_ref:
+		if node == self or not is_instance_valid(node) or not (node is PlayerController):
 			continue
 		var other: PlayerController = node as PlayerController
 		var diff := global_position - other.global_position
@@ -1323,8 +1324,8 @@ func _perform_pass(aim_dir: Vector3) -> void:
 func _find_best_teammate(aim_dir: Vector3) -> PlayerController:
 	var best: PlayerController = null
 	var best_score: float = -1.0
-	for node in get_tree().get_nodes_in_group("players"):
-		if not (node is PlayerController):
+	for node in all_players_ref:
+		if not is_instance_valid(node) or not (node is PlayerController):
 			continue
 		var p: PlayerController = node as PlayerController
 		if p == self or p.team != team:

@@ -13,6 +13,9 @@ const SLOT_ROLES: Array[String] = ["GK", "DEF", "DEF", "MID", "FWD", "GK", "DEF"
 @onready var back_btn: Button = $Margin/RootVBox/Footer/BackBtn
 
 func _ready() -> void:
+	var title_lbl: Label = get_node_or_null("Margin/RootVBox/Header/TitleLabel") as Label
+	if title_lbl != null:
+		title_lbl.text = "ONLINE LOBBY (5v5)"
 	if host_btn != null:
 		host_btn.pressed.connect(_on_host_pressed)
 	if join_btn != null:
@@ -39,11 +42,9 @@ func _on_host_pressed() -> void:
 	var err: Error = NetworkManager.host_match(port)
 	if err == OK:
 		if status_label != null:
-			status_label.text = "HOSTING ON PORT %d (Waiting for players...)" % port
+			status_label.text = "HOSTING 5v5 ON PORT %d (Waiting for players...)" % port
 		if start_btn != null:
 			start_btn.disabled = false
-		if ProfileManager != null and NetworkManager.has_method("register_player_profile"):
-			NetworkManager.register_player_profile(ProfileManager.get_active_profile())
 	else:
 		if status_label != null:
 			status_label.text = "HOST FAILED (Error %d)" % int(err)

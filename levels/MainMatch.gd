@@ -35,7 +35,8 @@ var _pending_set_piece: Dictionary = {}
 
 var _penalty_shot_taken: bool = false
 var _penalty_resolve_timer: float = 0.0
-var _penalty_blue_scored: bool = false
+var _penalty_kicker_scored: bool = false
+var _last_kickoff_frame: int = -1
 
 var _is_online: bool = false
 var _is_server: bool = true
@@ -47,11 +48,8 @@ var _input_send_timer: float = 0.0
 const SNAPSHOT_INTERVAL: float = 0.04 # 25 Hz server -> clients
 const INPUT_SEND_INTERVAL: float = 0.033 # 30 Hz client -> server
 
-var _reused_net_cmd: PlayerCommand = null
-
 func _ready() -> void:
 	_player_scene = load("res://entities/player/Player.tscn") as PackedScene
-	_reused_net_cmd = PlayerCommand.new()
 	_is_online = (NetworkManager != null and NetworkManager.has_method("is_online") and NetworkManager.is_online())
 	_is_server = (not _is_online) or (NetworkManager != null and NetworkManager.has_method("is_server_authority") and NetworkManager.is_server_authority())
 	_is_practice = (not _is_online) and (GameManager != null and GameManager.get("is_practice_mode") == true)
@@ -197,6 +195,13 @@ func _spawn_teams() -> void:
 	if human_player == null and not blue_players.is_empty():
 		human_player = blue_players[blue_players.size() - 1]
 
+	# Inject shared player list into ball & players to eliminate per-frame get_nodes_in_group() scans (#14)
+	if ball != null:
+		ball.set("all_players_ref", all_players)
+	for p in all_players:
+		if p != null and is_instance_valid(p):
+			p.set("all_players_ref", all_players)
+
 func _build_formation_specs(t_size: int, is_blue: bool) -> Array:
 	var half_l: float = (float(GameManager.get_pitch_length()) if (GameManager != null and GameManager.has_method("get_pitch_length")) else MatchRules.PITCH_LENGTH) * 0.5
 	var half_w: float = (float(GameManager.get_pitch_width()) if (GameManager != null and GameManager.has_method("get_pitch_width")) else MatchRules.PITCH_WIDTH) * 0.5
@@ -285,7 +290,7 @@ func _setup_ai() -> void:
 	# Create a PlayerAIBrain for every slot so any online peer disconnect can instantly backfill to AI
 	for slot_idx in range(all_players.size()):
 		var p: Node3D = all_players[slot_idx]
-		var tactics: TeamTacticalBrain = blue_tactics if slot_idx < 5 else red_tactics
+		var tactics: TeamTacticalBrain = blue_tactics if int(p.get("team")) == MatchRules.TEAM_BLUE else red_tactics
 		var brain: PlayerAIBrain = PlayerAIBrain.new()
 		brain.name = "AI_" + p.name
 		ai_container.add_child(brain)
@@ -486,7 +491,9 @@ func _tick_server_snapshot(delta: float) -> void:
 		"sb": GameManager.score_blue if GameManager != null else 0,
 		"sr": GameManager.score_red if GameManager != null else 0,
 		"t": GameManager.match_time_left if GameManager != null else 0.0,
-		"h": GameManager.current_half if GameManager != null else 1
+		"h": GameManager.current_half if GameManager != null else 1,
+		"act": GameManager.is_match_active if GameManager != null else false,
+		"end": (GameManager != null and not GameManager.is_match_active and GameManager.match_time_left <= 0.0)
 	}
 	NetworkManager.receive_world_snapshot.rpc(snapshot)
 
@@ -503,12 +510,21 @@ func _on_world_snapshot_received(snapshot: Dictionary) -> void:
 			p.apply_net_state(p_states[i])
 
 	if GameManager != null:
-		GameManager.score_blue = int(snapshot.get("sb", GameManager.score_blue))
-		GameManager.score_red = int(snapshot.get("sr", GameManager.score_red))
-		GameManager.match_time_left = float(snapshot.get("t", GameManager.match_time_left))
-		GameManager.current_half = int(snapshot.get("h", GameManager.current_half))
-		if EventBus.has_signal("match_time_updated"):
-			EventBus.match_time_updated.emit(GameManager.match_time_left, GameManager.current_half)
+		var sb: int = int(snapshot.get("sb", GameManager.score_blue))
+		var sr: int = int(snapshot.get("sr", GameManager.score_red))
+		var t: float = float(snapshot.get("t", GameManager.match_time_left))
+		var h: int = int(snapshot.get("h", GameManager.current_half))
+		var act: bool = bool(snapshot.get("act", GameManager.is_match_active))
+		var ended: bool = bool(snapshot.get("end", false))
+		if GameManager.has_method("apply_net_match_state"):
+			GameManager.apply_net_match_state(sb, sr, t, h, act, ended)
+		else:
+			GameManager.score_blue = sb
+			GameManager.score_red = sr
+			GameManager.match_time_left = t
+			GameManager.current_half = h
+			if EventBus.has_signal("match_time_updated"):
+				EventBus.match_time_updated.emit(GameManager.match_time_left, GameManager.current_half)
 
 func _on_peer_bot_backfill(slot_idx: int) -> void:
 	if slot_idx >= 0 and slot_idx < all_players.size():
@@ -518,33 +534,40 @@ func _on_peer_bot_backfill(slot_idx: int) -> void:
 			p.set("is_human", false)
 
 func _dict_to_command(d: Variant) -> PlayerCommand:
-	if _reused_net_cmd == null:
-		_reused_net_cmd = PlayerCommand.new()
+	var cmd: PlayerCommand = PlayerCommand.new()
+	cmd.move_dir = Vector2.ZERO
+	cmd.sprint = false
+	cmd.kick_pass = false
+	cmd.kick_shoot = false
+	cmd.tackle = false
+	cmd.call_pass = false
+	cmd.aim_dir = Vector3(0.0, 0.0, -1.0)
+	cmd.shoot_power = 1.0
+	cmd.skill_dash = false
+	cmd.curve_input = 0.0
 	if not (d is Dictionary):
-		_reused_net_cmd.move_dir = Vector2.ZERO
-		_reused_net_cmd.sprint = false
-		_reused_net_cmd.kick_pass = false
-		_reused_net_cmd.kick_shoot = false
-		_reused_net_cmd.tackle = false
-		_reused_net_cmd.call_pass = false
-		return _reused_net_cmd
+		return cmd
 
 	var dict: Dictionary = d as Dictionary
-	_reused_net_cmd.move_dir = Vector2(float(dict.get("mx", 0.0)), float(dict.get("my", 0.0)))
-	_reused_net_cmd.sprint = bool(dict.get("sp", false))
-	_reused_net_cmd.kick_pass = bool(dict.get("kp", false))
-	_reused_net_cmd.kick_shoot = bool(dict.get("ks", false))
-	_reused_net_cmd.shoot_power = float(dict.get("spw", 1.0))
-	_reused_net_cmd.tackle = bool(dict.get("tk", false))
-	_reused_net_cmd.call_pass = bool(dict.get("cp", false))
-	_reused_net_cmd.skill_dash = bool(dict.get("sd", false))
-	_reused_net_cmd.curve_input = float(dict.get("cv", 0.0))
-	_reused_net_cmd.aim_dir = Vector3(float(dict.get("ax", 0.0)), 0.0, float(dict.get("az", -1.0)))
-	return _reused_net_cmd
+	cmd.move_dir = Vector2(float(dict.get("mx", 0.0)), float(dict.get("my", 0.0)))
+	cmd.sprint = bool(dict.get("sp", false))
+	cmd.kick_pass = bool(dict.get("kp", false))
+	cmd.kick_shoot = bool(dict.get("ks", false))
+	cmd.shoot_power = float(dict.get("spw", 1.0))
+	cmd.tackle = bool(dict.get("tk", false))
+	cmd.call_pass = bool(dict.get("cp", false))
+	cmd.skill_dash = bool(dict.get("sd", false))
+	cmd.curve_input = float(dict.get("cv", 0.0))
+	cmd.aim_dir = Vector3(float(dict.get("ax", 0.0)), 0.0, float(dict.get("az", -1.0)))
+	return cmd
 
 func _reset_positions_for_kickoff() -> void:
 	if not _is_server:
 		return
+	var cur_frame: int = Engine.get_physics_frames()
+	if cur_frame == _last_kickoff_frame:
+		return
+	_last_kickoff_frame = cur_frame
 	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
 		_setup_penalty_round()
 		return
@@ -579,55 +602,72 @@ func _setup_penalty_round() -> void:
 	_countdown_active = false
 	_penalty_shot_taken = false
 	_penalty_resolve_timer = 0.0
-	_penalty_blue_scored = false
+	_penalty_kicker_scored = false
 	if match_hud != null and match_hud.has_method("hide_banner"):
 		match_hud.hide_banner()
+
+	var kicker_team: int = int(GameManager.get("penalty_kicker_team")) if GameManager != null else MatchRules.TEAM_BLUE
+	var is_blue_turn: bool = (kicker_team == MatchRules.TEAM_BLUE)
+	var spot_z: float = -12.3 if is_blue_turn else 12.3
 
 	if ball != null:
 		ball.set("goal_locked", false)
 		ball.set("owner_player", null)
 		ball.set("velocity", Vector3.ZERO)
-		ball.global_position = Vector3(0.0, 0.22, -12.3)
+		ball.global_position = Vector3(0.0, 0.22, spot_z)
 
+	var red_kicker: Node3D = red_players[red_players.size() - 1] if not red_players.is_empty() else null
 	var idx: int = 0
 	for p in all_players:
 		if p == null or not is_instance_valid(p):
 			continue
 		if p is CharacterBody3D:
 			(p as CharacterBody3D).velocity = Vector3.ZERO
-		if p == human_player:
+		if is_blue_turn and p == human_player:
 			p.global_position = Vector3(0.0, 0.5, -11.5)
-		elif p in red_players and str(p.get("role")) == "GK":
+		elif is_blue_turn and p in red_players and str(p.get("role")) == "GK":
 			p.global_position = Vector3(0.0, 0.5, -19.2)
+		elif (not is_blue_turn) and p == red_kicker:
+			p.global_position = Vector3(0.0, 0.5, 11.5)
+		elif (not is_blue_turn) and p in blue_players and str(p.get("role")) == "GK":
+			p.global_position = Vector3(0.0, 0.5, 19.2)
 		else:
-			var angle: float = float(idx) * (TAU / 8.0)
-			p.global_position = Vector3(cos(angle) * 3.5, 0.5, 1.0 + sin(angle) * 2.0)
+			var angle: float = float(idx) * (TAU / maxf(1.0, float(all_players.size() - 2)))
+			p.global_position = Vector3(cos(angle) * 3.5, 0.5, sin(angle) * 2.0)
 			idx += 1
 
 	if GameManager != null:
 		GameManager.is_match_active = true
 
 func _process_penalty_shootout(delta: float) -> void:
-	if human_player != null and is_instance_valid(human_player) and touch_controls != null:
-		var human_cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
-		_apply_human_context(human_cmd, human_player)
-		if human_cmd.kick_shoot or human_cmd.kick_pass:
-			if not _penalty_shot_taken:
-				_penalty_shot_taken = true
-				_penalty_resolve_timer = 2.2
-		if human_player.has_method("apply_command"):
-			human_player.apply_command(human_cmd, delta)
+	var kicker_team: int = int(GameManager.get("penalty_kicker_team")) if GameManager != null else MatchRules.TEAM_BLUE
+	var is_blue_turn: bool = (kicker_team == MatchRules.TEAM_BLUE)
+	var spot_pos: Vector3 = Vector3(0.0, 0.22, -12.3 if is_blue_turn else 12.3)
 
-	# Only Red GK defends the penalty
-	for brain in ai_brains:
-		if brain != null and brain.player_ref != null and is_instance_valid(brain.player_ref):
-			if brain.player_ref in red_players and str(brain.player_ref.get("role")) == "GK":
-				var gk_cmd: PlayerCommand = brain.compute_command(delta)
-				if brain.player_ref.has_method("apply_command"):
-					brain.player_ref.apply_command(gk_cmd, delta)
+	if is_blue_turn:
+		if human_player != null and is_instance_valid(human_player) and touch_controls != null:
+			var human_cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
+			_apply_human_context(human_cmd, human_player)
+			if human_cmd.kick_shoot or human_cmd.kick_pass:
+				if not _penalty_shot_taken:
+					_penalty_shot_taken = true
+					_penalty_resolve_timer = 2.2
+			if human_player.has_method("apply_command"):
+				human_player.apply_command(human_cmd, delta)
+		for brain in ai_brains:
+			if brain != null and brain.player_ref != null and is_instance_valid(brain.player_ref):
+				if brain.player_ref in red_players and str(brain.player_ref.get("role")) == "GK":
+					brain.player_ref.apply_command(brain.compute_command(delta), delta)
+	else:
+		var red_kicker: Node3D = red_players[red_players.size() - 1] if not red_players.is_empty() else null
+		for brain in ai_brains:
+			if brain != null and brain.player_ref != null and is_instance_valid(brain.player_ref):
+				var is_red_kicker: bool = (brain.player_ref == red_kicker)
+				var is_blue_gk: bool = (brain.player_ref in blue_players and str(brain.player_ref.get("role")) == "GK")
+				if is_red_kicker or is_blue_gk:
+					brain.player_ref.apply_command(brain.compute_command(delta), delta)
 
-	# Detect if ball was kicked even via buffer
-	if not _penalty_shot_taken and ball != null and ball.global_position.distance_to(Vector3(0.0, 0.22, -12.3)) > 1.2:
+	if not _penalty_shot_taken and ball != null and ball.global_position.distance_to(spot_pos) > 1.2:
 		_penalty_shot_taken = true
 		_penalty_resolve_timer = 2.2
 
@@ -635,10 +675,10 @@ func _process_penalty_shootout(delta: float) -> void:
 		_penalty_resolve_timer -= delta
 		if _penalty_resolve_timer <= 0.0:
 			_penalty_shot_taken = false
-			var red_scored: bool = (randf() < 0.65)
 			var finished: bool = false
-			if GameManager != null and GameManager.has_method("record_penalty_result"):
-				finished = bool(GameManager.record_penalty_result(_penalty_blue_scored, red_scored))
+			if GameManager != null and GameManager.has_method("record_penalty_kick"):
+				var res: Dictionary = GameManager.record_penalty_kick(kicker_team, _penalty_kicker_scored)
+				finished = bool(res.get("finished", false))
 			if not finished:
 				_setup_penalty_round()
 
@@ -652,8 +692,9 @@ func _exit_tree() -> void:
 
 func _on_goal_scored(scoring_team: int) -> void:
 	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
-		if scoring_team == MatchRules.TEAM_BLUE:
-			_penalty_blue_scored = true
+		var kicker_team: int = int(GameManager.get("penalty_kicker_team"))
+		if scoring_team == kicker_team:
+			_penalty_kicker_scored = true
 			_penalty_shot_taken = true
 			_penalty_resolve_timer = 0.8
 		return
@@ -782,7 +823,6 @@ func _on_play_again() -> void:
 	blue_possession_time = 0.0
 	red_possession_time = 0.0
 	if _is_server:
-		_reset_positions_for_kickoff()
 		if match_hud != null:
 			match_hud.reset_hud()
 		if GameManager != null and GameManager.has_method("start_match"):

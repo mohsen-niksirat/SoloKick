@@ -23,10 +23,14 @@ var selected_stadium: int = 0 # 0=STREET CAGE, 1=FOOTBALL COURT, 2=GRAND STADIUM
 var is_penalty_shootout: bool = false
 var penalties_blue: int = 0
 var penalties_red: int = 0
+var kicks_blue: int = 0
+var kicks_red: int = 0
+var penalty_kicker_team: int = MatchRules.TEAM_BLUE
 var penalty_round: int = 1
 
 var _goal_cooldown: bool = false
 var _kickoff_timer: float = 0.0
+var _net_match_ended_emitted: bool = false
 
 
 func _ready() -> void:
@@ -40,6 +44,9 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if NetworkManager != null and NetworkManager.is_online() and not NetworkManager.is_server_authority():
+		return
+
 	if not is_match_active:
 		return
 
@@ -72,6 +79,9 @@ func _process(delta: float) -> void:
 			is_penalty_shootout = true
 			penalties_blue = 0
 			penalties_red = 0
+			kicks_blue = 0
+			kicks_red = 0
+			penalty_kicker_team = MatchRules.TEAM_BLUE
 			penalty_round = 1
 			EventBus.match_time_updated.emit(0.0, current_half)
 			EventBus.match_event.emit("PENALTY SHOOTOUT!", Color(1.0, 0.85, 0.2))
@@ -94,9 +104,13 @@ func start_match() -> void:
 	is_penalty_shootout = false
 	penalties_blue = 0
 	penalties_red = 0
+	kicks_blue = 0
+	kicks_red = 0
+	penalty_kicker_team = MatchRules.TEAM_BLUE
 	penalty_round = 1
 	_goal_cooldown = false
 	_kickoff_timer = 0.0
+	_net_match_ended_emitted = false
 	EventBus.match_time_updated.emit(match_time_left, current_half)
 	EventBus.kickoff_reset.emit()
 
@@ -130,29 +144,76 @@ func reset_match() -> void:
 	is_penalty_shootout = false
 	penalties_blue = 0
 	penalties_red = 0
+	kicks_blue = 0
+	kicks_red = 0
+	penalty_kicker_team = MatchRules.TEAM_BLUE
 	penalty_round = 1
 	_goal_cooldown = false
 	_kickoff_timer = 0.0
+	_net_match_ended_emitted = false
 	EventBus.match_time_updated.emit(match_time_left, current_half)
 	EventBus.kickoff_reset.emit()
 
 
-func record_penalty_result(blue_scored: bool, red_scored: bool) -> bool:
-	if blue_scored:
-		penalties_blue += 1
-	if red_scored:
-		penalties_red += 1
+func record_penalty_kick(team: int, scored: bool) -> Dictionary:
+	if team == MatchRules.TEAM_BLUE:
+		kicks_blue += 1
+		if scored:
+			penalties_blue += 1
+		penalty_kicker_team = MatchRules.TEAM_RED
+	else:
+		kicks_red += 1
+		if scored:
+			penalties_red += 1
+		penalty_kicker_team = MatchRules.TEAM_BLUE
 
-	if penalty_round >= 3 and penalties_blue != penalties_red:
+	penalty_round = maxi(kicks_blue, kicks_red)
+	var finished: bool = false
+	var winner: int = -1
+
+	if kicks_blue <= 5 and kicks_red <= 5:
+		var rem_blue: int = 5 - kicks_blue
+		var rem_red: int = 5 - kicks_red
+		if penalties_blue > penalties_red + rem_red:
+			finished = true
+			winner = MatchRules.TEAM_BLUE
+		elif penalties_red > penalties_blue + rem_blue:
+			finished = true
+			winner = MatchRules.TEAM_RED
+	else:
+		# Sudden death: decided once both teams have taken equal kicks and scores differ
+		if kicks_blue == kicks_red and penalties_blue != penalties_red:
+			finished = true
+			winner = MatchRules.TEAM_BLUE if penalties_blue > penalties_red else MatchRules.TEAM_RED
+
+	if finished:
 		is_match_active = false
 		is_penalty_shootout = false
-		var final_blue: int = score_blue + (1 if penalties_blue > penalties_red else 0)
-		var final_red: int = score_red + (1 if penalties_red > penalties_blue else 0)
-		EventBus.match_ended.emit(final_blue, final_red)
-		return true
+		EventBus.match_ended.emit(score_blue, score_red)
 
-	penalty_round += 1
-	return false
+	return {
+		"finished": finished,
+		"winner": winner,
+		"penalties_blue": penalties_blue,
+		"penalties_red": penalties_red,
+		"kicks_blue": kicks_blue,
+		"kicks_red": kicks_red,
+		"next_kicker_team": penalty_kicker_team,
+	}
+
+
+func apply_net_match_state(sb: int, sr: int, t: float, h: int, active: bool, ended: bool) -> void:
+	score_blue = sb
+	score_red = sr
+	match_time_left = t
+	current_half = h
+	is_match_active = active
+	EventBus.match_time_updated.emit(match_time_left, current_half)
+	if ended and not _net_match_ended_emitted:
+		_net_match_ended_emitted = true
+		EventBus.match_ended.emit(score_blue, score_red)
+	elif not ended:
+		_net_match_ended_emitted = false
 
 
 func get_attack_dir_z(team: int) -> float:

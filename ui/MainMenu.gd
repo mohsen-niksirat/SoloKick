@@ -988,7 +988,8 @@ func _refresh_ui() -> void:
 		active_info_label.text = "%s  #%d  [%s]  LV %d" % [p_name, p_num, p_role, p_lvl]
 
 	if credits_label != null:
-		credits_label.text = "CREDITS: %d CR" % int(profile.get("credits", 0))
+		var wallet_cr: int = ProfileManager.get_credits() if ProfileManager.has_method("get_credits") else int(profile.get("credits", 0))
+		credits_label.text = "CREDITS: %d CR" % wallet_cr
 
 	if _division_badge != null and ProfileManager.has_method("get_club_division"):
 		var div: Dictionary = ProfileManager.get_club_division()
@@ -1106,7 +1107,15 @@ func _rebuild_shop_ui(profile: Dictionary) -> void:
 	for c in _shop_box.get_children():
 		c.queue_free()
 
-	var credits: int = int(profile.get("credits", 0))
+	var credits: int = ProfileManager.get_credits() if (ProfileManager != null and ProfileManager.has_method("get_credits")) else int(profile.get("credits", 0))
+
+	# Economy mode honesty badge (#13)
+	var econ_lbl: Label = Label.new()
+	var is_srv: bool = (EconomyGateway.has_method("is_server_mode") and EconomyGateway.is_server_mode())
+	econ_lbl.text = "Economy: Online Server" if is_srv else "Economy: Offline (Server Not Connected)"
+	econ_lbl.add_theme_font_size_override("font_size", 11)
+	econ_lbl.add_theme_color_override("font_color", Color(0.65, 0.78, 0.88, 0.8))
+	_shop_box.add_child(econ_lbl)
 
 	# 0a. UNLOCK ALL (TEST) Button
 	if EconomyGateway.has_method("unlock_all_for_testing"):

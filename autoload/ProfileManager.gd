@@ -2,12 +2,16 @@ extends Node
 
 const SAVE_DIR: String = "user://saves"
 const SAVE_PATH: String = "user://saves/profiles.json"
+const SAVE_TMP_PATH: String = "user://saves/profiles.json.tmp"
+const SAVE_BAK_PATH: String = "user://saves/profiles.json.bak"
+const SAVE_VERSION: int = 1
 const MAX_SLOTS: int = 5
 const STAT_KEYS: Array[String] = ["speed", "shot", "pass", "dribble", "stamina", "tackling"]
 const STARTING_CREDITS: int = 200
 
 var slots: Array = [null, null, null, null, null]
 var active_slot_id: int = 0
+var wallet_credits: int = STARTING_CREDITS
 var league: Dictionary = {}
 var stadium: Dictionary = {}
 var inventory: Dictionary = {}
@@ -340,9 +344,43 @@ func _normalize_profile(raw: Variant, fallback_id: int) -> Variant:
 	}
 
 
+func get_credits() -> int:
+	return wallet_credits
+
+
+func add_credits(amount: int) -> void:
+	if amount <= 0:
+		return
+	wallet_credits += amount
+	save_profiles()
+
+
+func spend_credits(amount: int) -> bool:
+	if amount < 0 or wallet_credits < amount:
+		return false
+	wallet_credits -= amount
+	save_profiles()
+	return true
+
+
+func _read_json_dict(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return null
+	var text: String = file.get_as_text()
+	file.close()
+	var parsed: Variant = JSON.parse_string(text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return null
+	return parsed
+
+
 func load_profiles() -> void:
 	slots = [null, null, null, null, null]
 	active_slot_id = 0
+	wallet_credits = STARTING_CREDITS
 	league = _default_league()
 	stadium = _default_stadium()
 	inventory = _default_inventory()
@@ -350,29 +388,40 @@ func load_profiles() -> void:
 	settings = _default_settings()
 	career = _default_career()
 
+	var loaded_corrupt: bool = false
+	var data: Variant = null
 	if FileAccess.file_exists(SAVE_PATH):
-		var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
-		if file != null:
-			var parsed: Variant = JSON.parse_string(file.get_as_text())
-			file.close()
-			if typeof(parsed) == TYPE_DICTIONARY:
-				var data: Dictionary = parsed
-				var raw_slots: Variant = data.get("slots", [])
-				if typeof(raw_slots) == TYPE_ARRAY:
-					for i in range(mini(MAX_SLOTS, raw_slots.size())):
-						slots[i] = _normalize_profile(raw_slots[i], i)
-				active_slot_id = clampi(int(data.get("active_slot_id", 0)), 0, MAX_SLOTS - 1)
-				league = _normalize_league(data.get("league", null))
-				stadium = _normalize_stadium(data.get("stadium", null))
-				inventory = _normalize_inventory(data.get("inventory", null))
-				quests = _normalize_quests(data.get("quests", null))
-				settings = _normalize_settings(data.get("settings", null))
-				career = _normalize_career(data.get("career", null))
+		data = _read_json_dict(SAVE_PATH)
+		if data == null:
+			loaded_corrupt = true
+			push_warning("[ProfileManager] Corrupt profiles.json detected; attempting restore from .bak")
+			data = _read_json_dict(SAVE_BAK_PATH)
+
+	if typeof(data) == TYPE_DICTIONARY:
+		var d: Dictionary = data
+		var raw_slots: Variant = d.get("slots", [])
+		if typeof(raw_slots) == TYPE_ARRAY:
+			for i in range(mini(MAX_SLOTS, raw_slots.size())):
+				slots[i] = _normalize_profile(raw_slots[i], i)
+		active_slot_id = clampi(int(d.get("active_slot_id", 0)), 0, MAX_SLOTS - 1)
+		if d.has("wallet_credits"):
+			wallet_credits = maxi(0, int(d.get("wallet_credits", STARTING_CREDITS)))
+		else:
+			# Migrate legacy save: use active slot's credits once (do NOT sum/duplicate)
+			var active_raw: Variant = slots[active_slot_id] if slots[active_slot_id] != null else slots[_first_filled_slot()]
+			wallet_credits = maxi(0, int(active_raw.get("credits", STARTING_CREDITS))) if typeof(active_raw) == TYPE_DICTIONARY else STARTING_CREDITS
+		league = _normalize_league(d.get("league", null))
+		stadium = _normalize_stadium(d.get("stadium", null))
+		inventory = _normalize_inventory(d.get("inventory", null))
+		quests = _normalize_quests(d.get("quests", null))
+		settings = _normalize_settings(d.get("settings", null))
+		career = _normalize_career(d.get("career", null))
 
 	if _count_filled_slots() == 0:
 		slots[0] = _make_profile_dict(0, "Striker", "FWD", 10, STARTING_CREDITS)
 		active_slot_id = 0
-		save_profiles()
+		if not loaded_corrupt:
+			save_profiles()
 	elif slots[active_slot_id] == null:
 		active_slot_id = _first_filled_slot()
 
@@ -380,6 +429,8 @@ func load_profiles() -> void:
 func save_profiles() -> void:
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	var payload := {
+		"save_version": SAVE_VERSION,
+		"wallet_credits": wallet_credits,
 		"active_slot_id": active_slot_id,
 		"slots": slots,
 		"league": league,
@@ -389,10 +440,21 @@ func save_profiles() -> void:
 		"settings": settings,
 		"career": career,
 	}
-	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if file != null:
-		file.store_string(JSON.stringify(payload, "\t"))
-		file.close()
+	var tmp_file := FileAccess.open(SAVE_TMP_PATH, FileAccess.WRITE)
+	if tmp_file == null:
+		return
+	tmp_file.store_string(JSON.stringify(payload, "\t"))
+	tmp_file.close()
+
+	var abs_save: String = ProjectSettings.globalize_path(SAVE_PATH)
+	var abs_tmp: String = ProjectSettings.globalize_path(SAVE_TMP_PATH)
+	var abs_bak: String = ProjectSettings.globalize_path(SAVE_BAK_PATH)
+	if FileAccess.file_exists(SAVE_PATH):
+		DirAccess.copy_absolute(abs_save, abs_bak)
+	var rename_err: Error = DirAccess.rename_absolute(abs_tmp, abs_save)
+	if rename_err != OK:
+		DirAccess.copy_absolute(abs_tmp, abs_save)
+		DirAccess.remove_absolute(abs_tmp)
 
 
 func _count_filled_slots() -> int:
@@ -473,10 +535,9 @@ func upgrade_stat(stat_key: String) -> bool:
 	if current_val >= 99:
 		return false
 	var cost: int = get_upgrade_cost(stat_key)
-	var current_credits: int = int(profile.get("credits", 0))
-	if current_credits < cost:
+	if wallet_credits < cost:
 		return false
-	profile["credits"] = current_credits - cost
+	wallet_credits -= cost
 	attrs[stat_key] = mini(99, current_val + 2)
 	save_profiles()
 	return true
@@ -489,7 +550,7 @@ func award_match_rewards(won: bool, draw: bool, human_goals: int) -> Dictionary:
 	var credits_earned: int = base_credits + goals * 30
 	var xp_earned: int = int(credits_earned / 2)
 
-	profile["credits"] = int(profile.get("credits", 0)) + credits_earned
+	wallet_credits += credits_earned
 	profile["xp"] = int(profile.get("xp", 0)) + xp_earned
 	profile["level"] = 1 + int(int(profile["xp"]) / 200)
 	profile["matches_played"] = int(profile.get("matches_played", 0)) + 1
@@ -499,7 +560,7 @@ func award_match_rewards(won: bool, draw: bool, human_goals: int) -> Dictionary:
 	return {
 		"credits_earned": credits_earned,
 		"xp_earned": xp_earned,
-		"total_credits": int(profile["credits"]),
+		"total_credits": wallet_credits,
 		"level": int(profile["level"]),
 	}
 
@@ -545,8 +606,7 @@ func record_league_match(gf: int, ga: int) -> Dictionary:
 		if final_points >= 10:
 			champion = true
 			bonus_credits = 500
-			var profile: Dictionary = get_active_profile()
-			profile["credits"] = int(profile.get("credits", 0)) + bonus_credits
+			wallet_credits += bonus_credits
 		league["season"] = current_season + 1
 		league["matchday"] = 1
 		league["points"] = 0
@@ -613,8 +673,7 @@ func record_quest_progress(won: bool, human_goals: int) -> Dictionary:
 	if streak >= 3:
 		streak = 0
 		streak_bonus = 120
-		var profile: Dictionary = get_active_profile()
-		profile["credits"] = int(profile.get("credits", 0)) + streak_bonus
+		wallet_credits += streak_bonus
 	quests["streak_matches"] = streak
 	save_profiles()
 	return {

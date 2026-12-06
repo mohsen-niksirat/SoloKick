@@ -136,6 +136,7 @@ func _process(delta: float) -> bool:
 				_check_v105_iterations(scene, ball)
 				_check_v114_batch2(scene)
 				_check_wide_shot_regression(ball)
+				_check_v151_stabilization(scene)
 				_check_radar_chart()
 				_check_scenes_instantiate()
 				_finish()
@@ -265,22 +266,35 @@ func _check_stage_abc() -> void:
 
 
 func _check_v090_v095() -> void:
-	# v0.9.0: Penalty Shootout state & record_penalty_result
-	expect("is_penalty_shootout" in gm and gm.has_method("record_penalty_result"), "GameManager has Penalty Shootout API")
+	# v0.9.0 / v1.5.1 (#7): Real Best-of-5 Penalty Shootout API (early mathematical decision & unmutated match score)
+	expect("is_penalty_shootout" in gm and gm.has_method("record_penalty_kick"), "GameManager has Best-of-5 record_penalty_kick API")
 	var prev_pen: bool = bool(gm.get("is_penalty_shootout"))
 	var prev_pb: int = int(gm.get("penalties_blue"))
 	var prev_pr: int = int(gm.get("penalties_red"))
-	var prev_round: int = int(gm.get("penalty_round"))
+	var prev_sb: int = int(gm.get("score_blue"))
+	var prev_sr: int = int(gm.get("score_red"))
 	gm.set("is_penalty_shootout", true)
 	gm.set("penalties_blue", 0)
 	gm.set("penalties_red", 0)
+	gm.set("penalties_taken_blue", 0)
+	gm.set("penalties_taken_red", 0)
 	gm.set("penalty_round", 1)
-	var fin1: bool = bool(gm.call("record_penalty_result", true, false))
-	expect(not fin1 and int(gm.get("penalties_blue")) == 1 and int(gm.get("penalty_round")) == 2, "Penalty Shootout round 1 records Blue score and advances to round 2")
+	gm.set("penalty_kicker_team", 0)
+	# Blue scores 3, Red misses 3 -> mathematically decided early after 3 rounds (3-0, Red has 2 left)
+	var fin_early: bool = false
+	for _i in range(3):
+		var r_b: Variant = gm.call("record_penalty_kick", 0, true)
+		var r_r: Variant = gm.call("record_penalty_kick", 1, false)
+		fin_early = bool(r_r.get("finished", false)) if typeof(r_r) == TYPE_DICTIONARY else bool(r_r)
+		if not fin_early and typeof(r_b) == TYPE_DICTIONARY:
+			fin_early = bool(r_b.get("finished", false))
+	expect(fin_early and int(gm.get("penalties_blue")) == 3 and int(gm.get("penalties_red")) == 0, "Best-of-5 Penalty Shootout decides early at 3-0 after 3 rounds")
+	expect(int(gm.get("score_blue")) == prev_sb and int(gm.get("score_red")) == prev_sr, "Penalty Shootout does NOT mutate regular match score")
 	gm.set("is_penalty_shootout", prev_pen)
 	gm.set("penalties_blue", prev_pb)
 	gm.set("penalties_red", prev_pr)
-	gm.set("penalty_round", prev_round)
+	gm.set("score_blue", prev_sb)
+	gm.set("score_red", prev_sr)
 
 	# v0.9.0: Career Stats & Trophies
 	var pm: Node = root.get_node_or_null("ProfileManager")
@@ -409,6 +423,88 @@ func _check_wide_shot_regression(ball: Node) -> void:
 	expect(absf(float(gm.call("get_pitch_length")) - 72.0) < 0.1 and absf(float(gm.call("get_pitch_width")) - 46.0) < 0.1, "11v11 sets pitch to 72x46m")
 	gm.set("team_size", orig_ts)
 	expect(gm.has_method("get_stadium_name") and not str(gm.call("get_stadium_name")).is_empty(), "GameManager.get_stadium_name() returns valid stadium")
+
+
+func _check_v151_stabilization(scene: Node) -> void:
+	# #2 & #3: Every model path in EconomyGateway.CHARACTER_SKINS and PlayerController.DEFAULT_MODEL_PATH exists
+	var eg: Node = root.get_node_or_null("EconomyGateway")
+	var all_skins_exist: bool = true
+	if eg != null:
+		for skin in eg.call("get_character_skins"):
+			var mp: String = str(skin.get("model_path", ""))
+			if not mp.is_empty() and not ResourceLoader.exists(mp):
+				all_skins_exist = false
+	expect(all_skins_exist, "v1.5.1 #2: all CHARACTER_SKINS model_path entries exist on disk")
+
+	var pc_script: Script = load("res://entities/player/PlayerController.gd")
+	var def_model: String = str(pc_script.get("DEFAULT_MODEL_PATH")) if pc_script != null else ""
+	expect(not def_model.is_empty() and ResourceLoader.exists(def_model), "v1.5.1 #3: PlayerController.DEFAULT_MODEL_PATH exists (%s)" % def_model)
+
+	# #4: 7v7 (14 players) & 11v11 (22 players) AI brain tactics team == player team
+	var match_ps: PackedScene = load("res://levels/MainMatch.tscn")
+	var orig_ts: int = int(gm.get("team_size"))
+	for ts in [7, 11]:
+		gm.set("team_size", ts)
+		var m_inst: Node = match_ps.instantiate()
+		root.add_child(m_inst)
+		var m_players: Array = m_inst.get("all_players")
+		var m_brains: Array = m_inst.get("ai_brains")
+		var tactics_ok: bool = (m_players.size() == ts * 2)
+		for br in m_brains:
+			if br.get("player") != null and br.get("tactical_brain") != null:
+				if int(br.get("player").get("team")) != int(br.get("tactical_brain").get("team")):
+					tactics_ok = false
+		expect(tactics_ok, "v1.5.1 #4: %dv%d spawns %d players with matching team tactics" % [ts, ts, ts * 2])
+		m_inst.free()
+	gm.set("team_size", orig_ts)
+
+	# #6: Same-frame kickoff debounce
+	if scene.has_method("_reset_positions_for_kickoff"):
+		var f_before: int = int(scene.get("_last_kickoff_frame"))
+		scene.call("_reset_positions_for_kickoff")
+		var f_after: int = int(scene.get("_last_kickoff_frame"))
+		expect(f_after == Engine.get_physics_frames() or f_after == f_before, "v1.5.1 #6: same-frame kickoff debounce tracks physics frame")
+
+	# #8: Fresh PlayerCommand per _dict_to_command call
+	if scene.has_method("_dict_to_command"):
+		var c1: Variant = scene.call("_dict_to_command", {"kp": true})
+		var c2: Variant = scene.call("_dict_to_command", {"ks": true})
+		expect(c1 != c2 and bool(c1.get("kick_pass")) and not bool(c2.get("kick_pass")), "v1.5.1 #8: _dict_to_command returns fresh isolated PlayerCommand instances")
+
+	# #9: Shared wallet across slot switch
+	var pm: Node = root.get_node_or_null("ProfileManager")
+	if pm != null and pm.has_method("get_credits"):
+		var w1: int = int(pm.call("get_credits"))
+		var orig_slot: int = int(pm.get("active_slot_id"))
+		var created_tmp: bool = false
+		if pm.call("get_slot", 1) == null:
+			pm.call("create_slot", 1, "WalletTest", "MID", 8)
+			created_tmp = true
+		pm.call("set_active_slot", 1)
+		var w2: int = int(pm.call("get_credits"))
+		pm.call("set_active_slot", orig_slot)
+		if created_tmp:
+			pm.call("delete_slot", 1)
+		expect(w1 == w2, "v1.5.1 #9: wallet credits stay shared across slot switches (%d == %d)" % [w1, w2])
+
+	# #11: Host occupies exactly 1 slot after host_match()
+	var nm: Node = root.get_node_or_null("NetworkManager")
+	if nm != null:
+		var err: int = int(nm.call("host_match", 17777))
+		var p_slots: Dictionary = nm.get("peer_to_slot")
+		expect(err == OK and p_slots.size() == 1, "v1.5.1 #11: host_match() assigns Host to exactly 1 slot (count=%d)" % p_slots.size())
+		nm.call("disconnect_match")
+
+	# #12: Save file has save_version == 1 and .bak backup
+	if pm != null:
+		pm.call("save_profiles")
+		pm.call("save_profiles")
+		var save_ok: bool = false
+		if FileAccess.file_exists("user://saves/profiles.json"):
+			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("user://saves/profiles.json"))
+			if typeof(parsed) == TYPE_DICTIONARY and int(parsed.get("save_version", 0)) == 1:
+				save_ok = true
+		expect(save_ok and FileAccess.file_exists("user://saves/profiles.json.bak"), "v1.5.1 #12: save file has save_version == 1 and .bak backup")
 
 
 func _check_radar_chart() -> void:

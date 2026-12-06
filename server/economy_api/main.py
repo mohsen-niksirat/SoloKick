@@ -18,14 +18,39 @@ import uuid
 from contextlib import contextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 DB_PATH = os.environ.get("SOLOKICK_DB_PATH", "solokick_economy.db")
-SERVER_SHARED_SECRET = os.environ.get("SOLOKICK_SERVER_SECRET", "dev-change-me-in-production")
+SOLOKICK_ENV = os.environ.get("SOLOKICK_ENV", "dev").lower()
+_RAW_SECRET = os.environ.get("SOLOKICK_SERVER_SECRET", "")
+if not _RAW_SECRET:
+    if SOLOKICK_ENV != "dev":
+        raise RuntimeError("SOLOKICK_SERVER_SECRET must be set when SOLOKICK_ENV != 'dev'")
+    _RAW_SECRET = "dev-change-me-in-production"
+SERVER_SHARED_SECRET = _RAW_SECRET
 MARKET_TAX_RATE = 0.05
 
-app = FastAPI(title="SoloKick Authoritative Economy API", version="0.9.5")
+app = FastAPI(title="SoloKick Authoritative Economy API", version="1.5.1")
+
+
+def _extract_bearer_token(authorization: str | None) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing or invalid Authorization Bearer token")
+    token = authorization[len("Bearer "):].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Empty Bearer token")
+    return token
+
+
+def _verify_user_token(conn: sqlite3.Connection, user_id: str, authorization: str | None) -> sqlite3.Row:
+    token = _extract_bearer_token(authorization)
+    user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not hmac.compare_digest(str(user["token"]), token):
+        raise HTTPException(status_code=403, detail="Token does not match user_id")
+    return user
 
 
 def init_db() -> None:
@@ -159,12 +184,10 @@ def register_user(req: RegisterReq) -> dict[str, Any]:
 
 
 @app.get("/wallet/{user_id}")
-def get_wallet(user_id: str) -> dict[str, Any]:
+def get_wallet(user_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
-        user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
+        user = _verify_user_token(conn, user_id, authorization)
         players = conn.execute("SELECT * FROM players WHERE owner_user_id = ?", (user_id,)).fetchall()
         return {
             "user_id": user["id"],
@@ -221,11 +244,12 @@ def submit_match_result(req: MatchSubmitReq) -> dict[str, Any]:
 
 
 @app.post("/market/list")
-def list_player_for_sale(req: MarketListReq) -> dict[str, Any]:
+def list_player_for_sale(req: MarketListReq, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     listing_id = str(uuid.uuid4())
     now = int(time.time())
 
     with atomic_tx() as conn:
+        _verify_user_token(conn, req.user_id, authorization)
         player = conn.execute(
             "SELECT id, owner_user_id, status FROM players WHERE id = ?",
             (req.player_id,),
@@ -253,10 +277,11 @@ def list_player_for_sale(req: MarketListReq) -> dict[str, Any]:
 
 
 @app.post("/market/buy")
-def buy_market_listing(req: MarketBuyReq) -> dict[str, Any]:
+def buy_market_listing(req: MarketBuyReq, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     now = int(time.time())
 
     with atomic_tx() as conn:
+        buyer = _verify_user_token(conn, req.buyer_user_id, authorization)
         listing = conn.execute(
             "SELECT * FROM market_listings WHERE id = ? AND status = 'ACTIVE'",
             (req.listing_id,),
@@ -266,9 +291,8 @@ def buy_market_listing(req: MarketBuyReq) -> dict[str, Any]:
         if listing["seller_user_id"] == req.buyer_user_id:
             raise HTTPException(status_code=400, detail="Cannot buy your own listing")
 
-        buyer = conn.execute("SELECT credits FROM users WHERE id = ?", (req.buyer_user_id,)).fetchone()
         seller = conn.execute("SELECT credits FROM users WHERE id = ?", (listing["seller_user_id"],)).fetchone()
-        if not buyer or not seller:
+        if not seller:
             raise HTTPException(status_code=404, detail="User not found")
 
         price = int(listing["price_credits"])
@@ -303,16 +327,14 @@ def buy_market_listing(req: MarketBuyReq) -> dict[str, Any]:
 
 
 @app.post("/stadium/upgrade")
-def upgrade_stadium(req: StadiumUpgradeReq) -> dict[str, Any]:
+def upgrade_stadium(req: StadiumUpgradeReq, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     allowed = {"turf_level", "stands_level", "lights_level", "training_level"}
     if req.facility_key not in allowed:
         raise HTTPException(status_code=400, detail="Invalid facility_key")
 
     now = int(time.time())
     with atomic_tx() as conn:
-        user = conn.execute("SELECT * FROM users WHERE id = ?", (req.user_id,)).fetchone()
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
+        user = _verify_user_token(conn, req.user_id, authorization)
 
         current_lvl = int(user[req.facility_key])
         if current_lvl >= 5:

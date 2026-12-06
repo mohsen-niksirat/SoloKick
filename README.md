@@ -8,7 +8,7 @@
 [![Renderer](https://img.shields.io/badge/Renderer-GLES3%20(GL%20Compatibility)-22C55E)](#)
 [![Platforms](https://img.shields.io/badge/Platforms-Android%20(arm64--v8a)%20%7C%20Windows-0EA5E9)](#)
 [![Modes](https://img.shields.io/badge/Match%20Formats-5v5%20%7C%207v7%20%7C%2011v11%20%7C%20Boss%20Duel-F59E0B)](#)
-[![Smoke Tests](https://img.shields.io/badge/Automated%20Tests-79%20Checks%20PASS-10B981)](test/solokick_check.gd)
+[![Smoke Tests](https://img.shields.io/badge/Automated%20Tests-89%20Checks%20PASS-10B981)](test/solokick_check.gd)
 
 **[English](#english) | [فارسی](#فارسی)**
 
@@ -55,7 +55,7 @@
   - Manage up to 5 custom players with a live **360° 3D Locker Room**, **6-sided Hexagon Radar Chart (1–10 scale + OVR)**, and physical **Height/Build-to-Stats** trade-offs.
   - **Transfer Market**, **Stadium Upgrades** (Turf, Stands, Floodlights, Training), **Iconic Striped Kits** (Argentina, Brazil, Blaugrana, Rossoneri), **Mystery Packs**, **Quests**, and **Club Division Ranks** (`BRONZE` → `LEGEND`).
 - **🌦️ Dynamic Stadiums & Weather**: Street Cage, Football Court, and Grand Stadium across **Day / Sunset / Night** and **Clear / Rain / Snow** with 1-draw-call `MultiMeshInstance3D` cheering crowds and thermal **Performance Mode (30/60 FPS)**.
-- **🛡️ Anti-Crack Server Economy Blueprint**: Includes a FastAPI + SQLite/PostgreSQL ACID backend scaffold (`server/economy_api/`) with HMAC-SHA256 match settlement and atomic Escrow P2P trading.
+- **🛡️ Economy & Optional Server Backend**: Runs in **Offline Local Career** mode by default (shared top-level wallet with atomic `.tmp`/`.bak` save safety). Includes an optional **FastAPI + SQLite/PostgreSQL ACID backend scaffold** (`server/economy_api/`) with Bearer token auth, HMAC-SHA256 match settlement, and atomic Escrow P2P trading (not yet wired to live production servers).
 
 ### Architecture & V2 AAA Roadmap
 - **[Master Architecture & Roadmap](docs/00-MASTER-PLAN.md)**
@@ -70,7 +70,7 @@
 # 1. Open project in Godot 4.7.2-stable (or run directly)
 godot --path .
 
-# 2. Run the 79-check automated headless smoke test suite
+# 2. Run the 89-check automated headless smoke test suite
 godot --headless --path . -s res://test/solokick_check.gd
 
 # 3. Launch headless dedicated ENet UDP server (port 7777)
@@ -105,7 +105,7 @@ cd server/economy_api && pip install -r requirements.txt && uvicorn main:app --r
   - مدیریت ۵ اسلات بازیکن با **رختکن سه‌بعدی ۳۶۰ درجه**، **نمودار رادار شش‌ضلعی (مقیاس ۱ تا ۱۰ + OVR)** و تأثیر واقعی **قد و هیکل** روی سرعت، دریبل، قدرت شوت و تکل.
   - **بازار نقل‌وانتقالات (Transfer Market)**، **ارتقای استادیوم**، **کیت‌های راه‌راه کلاسیک** (آرژانتین، برزیل، بارسلونا، میلان)، **پک شانس (Mystery Pack)**، **ماموریت‌ها (Quests)** و **رنک باشگاه**.
 - **🌦️ استادیوم‌ها و آب‌وهوای پویا**: زمین خیابانی، سالن فوتبال و استادیوم بزرگ در زمان‌های **روز / غروب / شب** و آب‌وهوای **صاف / بارانی / برفی** با تماشاگران `MultiMeshInstance3D` (فقط ۱ Draw Call) و حالت **Performance Mode (30/60 FPS)**.
-- **🛡️ معماری اقتصاد سرور-محور ضد-کرک**: شامل بک‌اند نمونه FastAPI + SQLite/PostgreSQL ACID در مسیر `server/economy_api/` با امضای HMAC-SHA256 و معامله اتمیک Escrow.
+- **🛡️ اقتصاد آفلاین و اسکفولد بک‌اند سرور**: به صورت پیش‌فرض در حالت **Offline Local Career** (با کیف پول مشترک و ذخیره اتمیک `.tmp`/`.bak`) اجرا می‌شود. شامل یک اسکفولد اختیاری **FastAPI + SQLite/PostgreSQL ACID** در مسیر `server/economy_api/` با احراز هویت Bearer Token، امضای HMAC-SHA256 و معامله اتمیک Escrow (هنوز به سرور آنلاین متصل نیست).
 
 ### مستندات معماری و نقشه راه V2 AAA
 - **[سند معماری و نقشه راه اصلی](docs/00-MASTER-PLAN.md)**
@@ -116,7 +116,7 @@ cd server/economy_api && pip install -r requirements.txt && uvicorn main:app --r
   - [۰۳ — فیزیک فوتبال AAA، سیستم AnimationTree و خطاها](docs/v2-aaa-roadmap/03-aaa-football-physics-and-mechanics.md)
 
 ### اجرای سریع و تست خودکار
-برای اجرای پروژه در **Godot 4.7.2-stable** کافی است فایل `project.godot` را باز کنید یا دستور تست خودکار (۷۹ تست) را اجرا نمایید:
+برای اجرای پروژه در **Godot 4.7.2-stable** کافی است فایل `project.godot` را باز کنید یا دستور تست خودکار (۸۹ تست) را اجرا نمایید:
 
 </div>
 

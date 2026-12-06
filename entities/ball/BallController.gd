@@ -13,6 +13,7 @@ var velocity: Vector3 = Vector3.ZERO
 var owner_player: Node3D = null
 var last_kicker: Node3D = null
 var last_touch_player: Node3D = null
+var all_players_ref: Array = []
 var pickup_cooldown: float = 0.0
 var steal_immunity: float = 0.0
 var curve_spin: float = 0.0
@@ -304,8 +305,8 @@ func _check_deadlock_failsafe(delta: float) -> void:
 		owner_team = (owner_player as PlayerController).team
 
 	var opponent_nearby: bool = false
-	for node in get_tree().get_nodes_in_group("players"):
-		if not (node is PlayerController):
+	for node in all_players_ref:
+		if not is_instance_valid(node) or not (node is PlayerController):
 			continue
 		var p: PlayerController = node as PlayerController
 		var d := Vector2(p.global_position.x - global_position.x, p.global_position.z - global_position.z).length()

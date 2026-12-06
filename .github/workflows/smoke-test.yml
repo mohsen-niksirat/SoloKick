@@ -1,0 +1,36 @@
+name: SoloKick Headless Smoke Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  godot-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot 4.7.2-stable (Linux x86_64)
+        run: |
+          curl -fL -o godot.zip "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          chmod +x Godot_v4.7.2-stable_linux.x86_64
+
+      - name: Import project & run smoke test suite
+        run: |
+          ./Godot_v4.7.2-stable_linux.x86_64 --headless --path . --import --quit
+          ./Godot_v4.7.2-stable_linux.x86_64 --headless --path . -s res://test/solokick_check.gd
+
+  economy-api-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies & run API auth tests
+        run: |
+          pip install -r server/economy_api/requirements.txt pytest httpx
+          pytest server/economy_api/test_economy_api.py
