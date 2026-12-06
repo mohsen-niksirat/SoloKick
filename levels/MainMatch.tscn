@@ -1,0 +1,26 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://levels/MainMatch.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://levels/Pitch5v5.tscn" id="2_pitch"]
+[ext_resource type="PackedScene" path="res://entities/ball/Ball.tscn" id="3_ball"]
+[ext_resource type="PackedScene" path="res://camera/CameraRig.tscn" id="4_cam"]
+[ext_resource type="PackedScene" path="res://ui/MatchHUD.tscn" id="5_hud"]
+[ext_resource type="PackedScene" path="res://ui/TouchControls.tscn" id="6_touch"]
+
+[node name="MainMatch" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="Pitch5v5" parent="." instance=ExtResource("2_pitch")]
+
+[node name="Ball" parent="." instance=ExtResource("3_ball")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, 0)
+
+[node name="CameraRig" parent="." instance=ExtResource("4_cam")]
+
+[node name="MatchHUD" parent="." instance=ExtResource("5_hud")]
+
+[node name="TouchControls" parent="." instance=ExtResource("6_touch")]
+
+[node name="Players" type="Node3D" parent="."]
+
+[node name="AI" type="Node" parent="."]

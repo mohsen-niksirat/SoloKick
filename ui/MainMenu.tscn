@@ -1,0 +1,220 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://ui/MainMenu.gd" id="1_menu"]
+
+[node name="MainMenu" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_menu")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.07, 0.11, 0.18, 1)
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 8
+
+[node name="RootVBox" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Header" type="HBoxContainer" parent="Margin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="TitleLabel" type="Label" parent="Margin/RootVBox/Header"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 26
+text = "SOLOKICK"
+
+[node name="ActiveInfoLabel" type="Label" parent="Margin/RootVBox/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 20
+text = "Striker #10 [FWD] LV 1"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="CreditsLabel" type="Label" parent="Margin/RootVBox/Header"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "CREDITS: 200 CR"
+vertical_alignment = 1
+
+[node name="BodyHBox" type="HBoxContainer" parent="Margin/RootVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 24
+
+[node name="RosterPanel" type="PanelContainer" parent="Margin/RootVBox/BodyHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="RosterVBox" type="VBoxContainer" parent="Margin/RootVBox/BodyHBox/RosterPanel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="RosterTitle" type="Label" parent="Margin/RootVBox/BodyHBox/RosterPanel/RosterVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "5-PLAYER ROSTER"
+horizontal_alignment = 1
+
+[node name="SlotsList" type="VBoxContainer" parent="Margin/RootVBox/BodyHBox/RosterPanel/RosterVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 10
+
+[node name="PreviewPanel" type="PanelContainer" parent="Margin/RootVBox/BodyHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="PreviewViewportContainer" type="SubViewportContainer" parent="Margin/RootVBox/BodyHBox/PreviewPanel"]
+layout_mode = 2
+stretch = true
+
+[node name="PreviewViewport" type="SubViewport" parent="Margin/RootVBox/BodyHBox/PreviewPanel/PreviewViewportContainer"]
+own_world_3d = true
+handle_input_locally = false
+size = Vector2i(320, 440)
+render_target_update_mode = 4
+
+[node name="PreviewStage" type="Node3D" parent="Margin/RootVBox/BodyHBox/PreviewPanel/PreviewViewportContainer/PreviewViewport"]
+
+[node name="UpgradePanel" type="PanelContainer" parent="Margin/RootVBox/BodyHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="UpgradeVBox" type="VBoxContainer" parent="Margin/RootVBox/BodyHBox/UpgradePanel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TabRow" type="HBoxContainer" parent="Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+alignment = 1
+
+[node name="UpgradeTabBtn" type="Button" parent="Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/TabRow"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+text = "UPGRADE LAB"
+
+[node name="CustomizeTabBtn" type="Button" parent="Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/TabRow"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+text = "CUSTOMIZE LOOK"
+
+[node name="StatsList" type="VBoxContainer" parent="Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 12
+
+[node name="CustomizeBox" type="VBoxContainer" parent="Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 10
+
+[node name="Footer" type="HBoxContainer" parent="Margin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="PlayBtn" type="Button" parent="Margin/RootVBox/Footer"]
+custom_minimum_size = Vector2(240, 46)
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+text = "PLAY 5v5 OFFLINE"
+
+[node name="PlayOnlineBtn" type="Button" parent="Margin/RootVBox/Footer"]
+custom_minimum_size = Vector2(230, 46)
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+text = "PLAY ONLINE (5v5)"
+
+[node name="CreateModal" type="PanelContainer" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -150.0
+offset_right = 200.0
+offset_bottom = 150.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="ModalVBox" type="VBoxContainer" parent="CreateModal"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="ModalTitle" type="Label" parent="CreateModal/ModalVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "CREATE NEW PLAYER"
+horizontal_alignment = 1
+
+[node name="NameInput" type="LineEdit" parent="CreateModal/ModalVBox"]
+layout_mode = 2
+placeholder_text = "Player Name"
+
+[node name="RoleOption" type="OptionButton" parent="CreateModal/ModalVBox"]
+layout_mode = 2
+
+[node name="JerseyRow" type="HBoxContainer" parent="CreateModal/ModalVBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="JerseyLabel" type="Label" parent="CreateModal/ModalVBox/JerseyRow"]
+layout_mode = 2
+text = "Jersey #:"
+
+[node name="JerseySpin" type="SpinBox" parent="CreateModal/ModalVBox/JerseyRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 1.0
+max_value = 99.0
+value = 10.0
+
+[node name="ModalBtns" type="HBoxContainer" parent="CreateModal/ModalVBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="ConfirmBtn" type="Button" parent="CreateModal/ModalVBox/ModalBtns"]
+custom_minimum_size = Vector2(120, 42)
+layout_mode = 2
+text = "CREATE"
+
+[node name="CancelBtn" type="Button" parent="CreateModal/ModalVBox/ModalBtns"]
+custom_minimum_size = Vector2(120, 42)
+layout_mode = 2
+text = "CANCEL"

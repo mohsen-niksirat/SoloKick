@@ -1,0 +1,53 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://entities/ball/BallController.gd" id="1_ball"]
+
+[sub_resource type="SphereMesh" id="SphereMesh_ball"]
+radius = 0.22
+height = 0.44
+radial_segments = 16
+rings = 8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ball"]
+albedo_color = Color(0.96, 0.96, 0.94, 1)
+roughness = 0.35
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_shadow"]
+size = Vector2(0.55, 0.55)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_shadow"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0, 0, 0, 0.42)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_spark"]
+shading_mode = 0
+albedo_color = Color(1.0, 0.94, 0.65, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_spark"]
+material = SubResource("StandardMaterial3D_spark")
+size = Vector3(0.06, 0.06, 0.06)
+
+[node name="Ball" type="Node3D"]
+script = ExtResource("1_ball")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = SubResource("SphereMesh_ball")
+surface_material_override/0 = SubResource("StandardMaterial3D_ball")
+
+[node name="Shadow" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.2, 0)
+mesh = SubResource("PlaneMesh_shadow")
+surface_material_override/0 = SubResource("StandardMaterial3D_shadow")
+
+[node name="KickParticles" type="CPUParticles3D" parent="."]
+emitting = false
+amount = 10
+lifetime = 0.32
+one_shot = true
+explosiveness = 0.9
+mesh = SubResource("BoxMesh_spark")
+spread = 65.0
+gravity = Vector3(0, -6, 0)
+initial_velocity_min = 2.5
+initial_velocity_max = 5.5

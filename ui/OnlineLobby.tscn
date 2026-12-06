@@ -1,0 +1,148 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://ui/OnlineLobby.gd" id="1_lobby"]
+
+[node name="OnlineLobby" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_lobby")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.06, 0.09, 0.15, 1)
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 32
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 32
+theme_override_constants/margin_bottom = 24
+
+[node name="RootVBox" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Header" type="HBoxContainer" parent="Margin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="TitleLabel" type="Label" parent="Margin/RootVBox/Header"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+text = "ONLINE 5v5 LOBBY"
+
+[node name="StatusLabel" type="Label" parent="Margin/RootVBox/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 18
+text = "Choose HOST or enter IP to JOIN"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="ConnectBar" type="HBoxContainer" parent="Margin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="HostBtn" type="Button" parent="Margin/RootVBox/ConnectBar"]
+custom_minimum_size = Vector2(180, 48)
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+text = "HOST MATCH"
+
+[node name="IpInput" type="LineEdit" parent="Margin/RootVBox/ConnectBar"]
+custom_minimum_size = Vector2(240, 48)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "127.0.0.1"
+placeholder_text = "Server IP (e.g. 127.0.0.1)"
+
+[node name="PortSpin" type="SpinBox" parent="Margin/RootVBox/ConnectBar"]
+custom_minimum_size = Vector2(120, 48)
+layout_mode = 2
+min_value = 1024.0
+max_value = 65535.0
+value = 7777.0
+
+[node name="JoinBtn" type="Button" parent="Margin/RootVBox/ConnectBar"]
+custom_minimum_size = Vector2(180, 48)
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+text = "JOIN MATCH"
+
+[node name="RosterHBox" type="HBoxContainer" parent="Margin/RootVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 24
+
+[node name="BluePanel" type="PanelContainer" parent="Margin/RootVBox/RosterHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="BlueVBox" type="VBoxContainer" parent="Margin/RootVBox/RosterHBox/BluePanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="BlueTitle" type="Label" parent="Margin/RootVBox/RosterHBox/BluePanel/BlueVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "BLUE TEAM (Slots 1-5)"
+horizontal_alignment = 1
+
+[node name="BlueList" type="VBoxContainer" parent="Margin/RootVBox/RosterHBox/BluePanel/BlueVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="RedPanel" type="PanelContainer" parent="Margin/RootVBox/RosterHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="RedVBox" type="VBoxContainer" parent="Margin/RootVBox/RosterHBox/RedPanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="RedTitle" type="Label" parent="Margin/RootVBox/RosterHBox/RedPanel/RedVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "RED TEAM (Slots 6-10)"
+horizontal_alignment = 1
+
+[node name="RedList" type="VBoxContainer" parent="Margin/RootVBox/RosterHBox/RedPanel/RedVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="Footer" type="HBoxContainer" parent="Margin/RootVBox"]
+layout_mode = 2
+theme_override_constants/separation = 24
+alignment = 1
+
+[node name="BackBtn" type="Button" parent="Margin/RootVBox/Footer"]
+custom_minimum_size = Vector2(220, 56)
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 20
+text = "BACK"
+
+[node name="StartBtn" type="Button" parent="Margin/RootVBox/Footer"]
+custom_minimum_size = Vector2(280, 56)
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 22
+text = "START MATCH"

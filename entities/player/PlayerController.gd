@@ -1,0 +1,1384 @@
+class_name PlayerController
+extends CharacterBody3D
+
+const DEFAULT_MODEL_PATH: String = "res://assets/models/player_base.glb"
+static var _shared_shadow_tex: ImageTexture = null
+
+@export var team: int = 0
+@export var role: String = "MID"
+var sub_role: String = ""
+@export var is_human: bool = false
+@export var stats: PlayerStats = null
+
+var current_stamina: float = 100.0
+var ball_ref: BallController = null
+var is_gk_holding: bool = false
+var gk_hold_timer: float = 0.0
+var is_on_fire: bool = false
+var on_fire_timer: float = 0.0
+var net_slot_id: int = -1
+var peer_owner_id: int = 0
+var is_remote_client: bool = false
+
+var _tackle_timer: float = 0.0
+var _tackle_cooldown: float = 0.0
+var _tackle_dir: Vector3 = Vector3.FORWARD
+var _call_pass_cooldown: float = 0.0
+var _facing_dir: Vector3 = Vector3.FORWARD
+var _gk_dive_timer: float = 0.0
+var _gk_dive_cooldown: float = 0.0
+var _gk_dive_dir_x: float = 0.0
+var _gk_dive_target_x: float = 0.0
+var _shoot_buffer_timer: float = 0.0
+var _buffered_shoot_power: float = 1.0
+var _skill_dash_timer: float = 0.0
+var _skill_dash_cooldown: float = 0.0
+var _net_target_pos: Vector3 = Vector3.ZERO
+var _net_target_rot_y: float = 0.0
+var _run_phase: float = 0.0
+var _kick_anim_timer: float = 0.0
+var _volley_anim_timer: float = 0.0
+var _celebrate_timer: float = 0.0
+var _prev_pos: Vector3 = Vector3.ZERO
+var _appearance_applied: bool = false
+var _loaded_model_path: String = ""
+var _model_root: Node3D = null
+var _anim_player: AnimationPlayer = null
+var _anim_idle: String = ""
+var _anim_walk: String = ""
+var _anim_run: String = ""
+var _anim_kick: String = ""
+var _skeleton: Skeleton3D = null
+var _head_attach: BoneAttachment3D = null
+var _spine_attach: BoneAttachment3D = null
+var _last_dna: Dictionary = {}
+var _dust_particles: CPUParticles3D = null
+var _pass_target_ring: MeshInstance3D = null
+
+@onready var _visuals: Node3D = $VisualRoot
+@onready var _torso: MeshInstance3D = $VisualRoot/Torso
+@onready var _left_arm: Node3D = $VisualRoot/LeftArm
+@onready var _right_arm: Node3D = $VisualRoot/RightArm
+@onready var _left_leg: Node3D = $VisualRoot/LeftLeg
+@onready var _right_leg: Node3D = $VisualRoot/RightLeg
+@onready var _indicator_ring: MeshInstance3D = $IndicatorRing
+
+
+func _ready() -> void:
+	if stats == null:
+		stats = PlayerStats.new()
+	if not is_in_group("players"):
+		add_to_group("players")
+	_net_target_pos = global_position
+	_net_target_rot_y = rotation.y
+	_prev_pos = global_position
+	_setup_dust_particles()
+	_setup_pass_target_ring()
+	apply_visual_setup()
+	if not is_human and not _appearance_applied:
+		apply_appearance(_generate_random_bot_dna())
+
+
+func _setup_dust_particles() -> void:
+	_dust_particles = CPUParticles3D.new()
+	_dust_particles.name = "TurfDust"
+	_dust_particles.position = Vector3(0.0, 0.08, 0.18)
+	_dust_particles.emitting = false
+	_dust_particles.amount = 8
+	_dust_particles.lifetime = 0.28
+	_dust_particles.direction = Vector3(0.0, 0.6, 1.0)
+	_dust_particles.spread = 40.0
+	_dust_particles.gravity = Vector3(0.0, -3.0, 0.0)
+	_dust_particles.initial_velocity_min = 0.8
+	_dust_particles.initial_velocity_max = 2.0
+	var p_mesh := BoxMesh.new()
+	p_mesh.size = Vector3(0.07, 0.07, 0.07)
+	var p_mat := StandardMaterial3D.new()
+	p_mat.albedo_color = Color(0.88, 0.96, 0.82, 0.65)
+	p_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	p_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	p_mesh.material = p_mat
+	_dust_particles.mesh = p_mesh
+	add_child(_dust_particles)
+
+
+func _setup_pass_target_ring() -> void:
+	_pass_target_ring = MeshInstance3D.new()
+	_pass_target_ring.name = "PassTargetRing"
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.44
+	torus.outer_radius = 0.54
+	torus.rings = 16
+	torus.ring_segments = 6
+	_pass_target_ring.mesh = torus
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.55, 1.0, 0.25, 0.8)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.emission_enabled = true
+	mat.emission = Color(0.45, 0.95, 0.15)
+	mat.emission_energy_multiplier = 1.5
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pass_target_ring.material_override = mat
+	_pass_target_ring.position = Vector3(0.0, 0.04, 0.0)
+	_pass_target_ring.visible = false
+	add_child(_pass_target_ring)
+
+
+func set_pass_target_highlighted(active: bool) -> void:
+	if _pass_target_ring != null:
+		_pass_target_ring.visible = active and not is_human
+
+
+func find_best_pass_target(aim_dir: Vector3) -> Node3D:
+	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
+	var pass_dir := flat_aim.normalized() if flat_aim.length_squared() > 0.05 else _facing_dir
+	return _find_best_teammate(pass_dir)
+
+
+func _physics_process(delta: float) -> void:
+	if is_remote_client:
+		global_position = global_position.lerp(_net_target_pos, clampf(18.0 * delta, 0.0, 1.0))
+		rotation.y = lerp_angle(rotation.y, _net_target_rot_y, clampf(18.0 * delta, 0.0, 1.0))
+
+	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
+	if is_remote_client and delta > 0.0001:
+		var disp := global_position - _prev_pos
+		horiz_speed = Vector2(disp.x, disp.z).length() / delta
+	_prev_pos = global_position
+	_update_procedural_anim(delta, horiz_speed)
+
+
+func trigger_celebration(duration: float = 1.4) -> void:
+	_celebrate_timer = duration
+
+
+func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
+	if _kick_anim_timer > 0.0:
+		_kick_anim_timer = maxf(0.0, _kick_anim_timer - delta)
+	if _volley_anim_timer > 0.0:
+		_volley_anim_timer = maxf(0.0, _volley_anim_timer - delta)
+
+	if _dust_particles != null:
+		_dust_particles.emitting = (horiz_speed > 6.6 or _skill_dash_timer > 0.0) and not is_remote_client
+
+	if _visuals == null:
+		return
+
+	if _celebrate_timer > 0.0:
+		_celebrate_timer = maxf(0.0, _celebrate_timer - delta)
+		_visuals.position.y = absf(sin(_celebrate_timer * 9.0)) * 0.45
+		_visuals.rotation.x = 0.0
+		_visuals.rotation.z = 0.0
+		rotation.y += 5.0 * delta
+		var c_blend: float = clampf(delta * 16.0, 0.0, 1.0)
+		if _left_arm != null:
+			_left_arm.rotation.x = lerpf(_left_arm.rotation.x, -2.4, c_blend)
+			_left_arm.rotation.z = lerpf(_left_arm.rotation.z, -0.35, c_blend)
+		if _right_arm != null:
+			_right_arm.rotation.x = lerpf(_right_arm.rotation.x, -2.4, c_blend)
+			_right_arm.rotation.z = lerpf(_right_arm.rotation.z, 0.35, c_blend)
+		return
+
+	if _anim_player != null:
+		if _gk_dive_timer > 0.0:
+			_visuals.rotation.z = lerpf(_visuals.rotation.z, -_gk_dive_dir_x * deg_to_rad(65.0), clampf(delta * 16.0, 0.0, 1.0))
+			_visuals.rotation.x = lerpf(_visuals.rotation.x, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+		else:
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
+			var lean: float = -0.10 if horiz_speed > 6.5 else 0.0
+			_visuals.rotation.x = lerpf(_visuals.rotation.x, lean, clampf(delta * 14.0, 0.0, 1.0))
+
+		var desired_anim: String = _anim_idle
+		var desired_speed: float = 1.0
+		if _kick_anim_timer > 0.0 and _anim_kick != "":
+			desired_anim = _anim_kick
+			desired_speed = 1.4
+		elif horiz_speed > 4.0 and _anim_run != "":
+			desired_anim = _anim_run
+			desired_speed = clampf(horiz_speed / 5.5, 0.85, 1.5)
+		elif horiz_speed > 0.35 and _anim_walk != "":
+			desired_anim = _anim_walk
+			desired_speed = clampf(horiz_speed / 2.6, 0.75, 1.85)
+		elif horiz_speed > 0.35 and _anim_run != "":
+			desired_anim = _anim_run
+			desired_speed = clampf(horiz_speed / 4.5, 0.65, 1.4)
+		elif desired_anim == "" and _anim_walk != "":
+			desired_anim = _anim_walk
+			desired_speed = 0.0
+
+		if desired_anim != "" and _anim_player.current_animation != desired_anim:
+			_anim_player.play(desired_anim, 0.12)
+		_anim_player.speed_scale = desired_speed
+		return
+
+	# Static .glb fallback (e.g. mbappe_player.glb, low_poly_soccer_player.glb): lively procedural hop/lean/kick tilt
+	if _model_root != null:
+		var s_blend: float = clampf(delta * 16.0, 0.0, 1.0)
+		if _gk_dive_timer > 0.0:
+			_visuals.rotation.z = lerpf(_visuals.rotation.z, -_gk_dive_dir_x * deg_to_rad(65.0), s_blend)
+			_visuals.rotation.x = lerpf(_visuals.rotation.x, 0.0, s_blend)
+			_visuals.position.y = lerpf(_visuals.position.y, 0.0, s_blend)
+		elif _kick_anim_timer > 0.0:
+			_visuals.rotation.x = lerpf(_visuals.rotation.x, -0.26, s_blend)
+			_visuals.position.y = lerpf(_visuals.position.y, 0.06, s_blend)
+		elif horiz_speed > 0.35:
+			_run_phase += delta * (1.5 + horiz_speed * 1.25)
+			_visuals.position.y = lerpf(_visuals.position.y, absf(sin(_run_phase)) * 0.08, s_blend)
+			_visuals.rotation.x = lerpf(_visuals.rotation.x, -0.14 if horiz_speed > 6.5 else -0.07, s_blend)
+			_visuals.rotation.z = lerpf(_visuals.rotation.z, sin(_run_phase) * 0.07, s_blend)
+		else:
+			var t_z: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+			_visuals.position.y = lerpf(_visuals.position.y, 0.0, s_blend)
+			_visuals.rotation.x = lerpf(_visuals.rotation.x, 0.0, s_blend)
+			_visuals.rotation.z = lerpf(_visuals.rotation.z, t_z, s_blend)
+		return
+
+	if _gk_dive_timer > 0.0:
+		_visuals.rotation.z = lerpf(_visuals.rotation.z, -_gk_dive_dir_x * deg_to_rad(65.0), clampf(delta * 16.0, 0.0, 1.0))
+		_visuals.rotation.x = lerpf(_visuals.rotation.x, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+		if _left_arm != null:
+			_left_arm.rotation.z = lerpf(_left_arm.rotation.z, -1.2, clampf(delta * 16.0, 0.0, 1.0))
+			_left_arm.rotation.x = lerpf(_left_arm.rotation.x, -1.1, clampf(delta * 16.0, 0.0, 1.0))
+		if _right_arm != null:
+			_right_arm.rotation.z = lerpf(_right_arm.rotation.z, 1.2, clampf(delta * 16.0, 0.0, 1.0))
+			_right_arm.rotation.x = lerpf(_right_arm.rotation.x, -1.1, clampf(delta * 16.0, 0.0, 1.0))
+		return
+
+	var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+	_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
+
+	var target_lean: float = 0.0
+	var leg_l_x: float = 0.0
+	var leg_r_x: float = 0.0
+	var arm_l_x: float = 0.0
+	var arm_r_x: float = 0.0
+
+	if horiz_speed > 0.35:
+		_run_phase += delta * (1.2 + horiz_speed * 1.15)
+		var swing: float = sin(_run_phase) * clampf(horiz_speed / 8.0, 0.18, 0.58)
+		leg_l_x = swing
+		leg_r_x = -swing
+		arm_l_x = -swing * 0.75
+		arm_r_x = swing * 0.75
+		target_lean = -0.14 if horiz_speed > 6.8 else -0.06
+
+	if _kick_anim_timer > 0.0:
+		leg_r_x = 0.95
+		arm_l_x = 0.45
+		arm_r_x = -0.45
+
+	var blend: float = clampf(delta * 18.0, 0.0, 1.0)
+	var target_bob: float = absf(sin(_run_phase)) * 0.045 if horiz_speed > 0.35 else 0.0
+	_visuals.position.y = lerpf(_visuals.position.y, target_bob, blend)
+	_visuals.rotation.x = lerpf(_visuals.rotation.x, target_lean, blend)
+	if _torso != null:
+		var target_twist: float = sin(_run_phase) * 0.09 if horiz_speed > 0.35 else 0.0
+		_torso.rotation.y = lerpf(_torso.rotation.y, target_twist, blend)
+	if _left_leg != null:
+		_left_leg.rotation.x = lerpf(_left_leg.rotation.x, leg_l_x, blend)
+	if _right_leg != null:
+		_right_leg.rotation.x = lerpf(_right_leg.rotation.x, leg_r_x, blend)
+	if _left_arm != null:
+		_left_arm.rotation.x = lerpf(_left_arm.rotation.x, arm_l_x, blend)
+		_left_arm.rotation.z = lerpf(_left_arm.rotation.z, 0.0, blend)
+	if _right_arm != null:
+		_right_arm.rotation.x = lerpf(_right_arm.rotation.x, arm_r_x, blend)
+		_right_arm.rotation.z = lerpf(_right_arm.rotation.z, 0.0, blend)
+
+
+func get_net_state() -> Dictionary:
+	return {
+		"p": global_position,
+		"ry": rotation.y,
+		"st": current_stamina,
+		"gk": is_gk_holding,
+	}
+
+
+func apply_net_state(state: Dictionary) -> void:
+	var target_pos: Vector3 = state.get("p", global_position)
+	_net_target_pos = target_pos
+	_net_target_rot_y = float(state.get("ry", rotation.y))
+	current_stamina = float(state.get("st", current_stamina))
+	is_gk_holding = bool(state.get("gk", is_gk_holding))
+	if global_position.distance_to(target_pos) > 4.0:
+		global_position = target_pos
+		rotation.y = _net_target_rot_y
+
+
+static func _get_soft_shadow_texture() -> ImageTexture:
+	if _shared_shadow_tex != null:
+		return _shared_shadow_tex
+	var size := 48
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	for y in size:
+		for x in size:
+			var dx := (float(x) - size * 0.5) / (size * 0.5)
+			var dy := (float(y) - size * 0.5) / (size * 0.5)
+			var d := sqrt(dx * dx + dy * dy)
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			a = a * a * 0.52
+			img.set_pixel(x, y, Color(0.0, 0.0, 0.0, a))
+	_shared_shadow_tex = ImageTexture.create_from_image(img)
+	return _shared_shadow_tex
+
+
+func apply_visual_setup() -> void:
+	var primary_col := Color(0.14, 0.44, 0.95)
+	var secondary_col := Color(0.96, 0.96, 0.96)
+	var shorts_col := Color(0.96, 0.96, 0.96)
+	var socks_col := Color(0.96, 0.96, 0.96)
+	var is_striped: bool = false
+
+	if team == MatchRules.TEAM_BLUE:
+		if role == "GK":
+			primary_col = Color(0.10, 0.72, 0.85)
+			shorts_col = Color(0.12, 0.16, 0.22)
+		elif EconomyGateway and EconomyGateway.has_method("get_kit_palette"):
+			var pal: Dictionary = EconomyGateway.get_kit_palette(EconomyGateway.get_equipped_kit())
+			primary_col = pal.get("primary", primary_col)
+			secondary_col = pal.get("secondary", secondary_col)
+			shorts_col = pal.get("shorts", shorts_col)
+			socks_col = pal.get("socks", socks_col)
+			is_striped = bool(pal.get("striped", false))
+	else:
+		primary_col = Color(0.95, 0.62, 0.12) if role == "GK" else Color(0.92, 0.22, 0.22)
+		shorts_col = Color(0.14, 0.14, 0.18)
+		socks_col = primary_col
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = primary_col
+	mat.roughness = 0.68
+
+	var torso_mat: Material = mat
+	if ResourceLoader.exists("res://shaders/football_kit.gdshader"):
+		var sh := load("res://shaders/football_kit.gdshader") as Shader
+		if sh != null:
+			var smat := ShaderMaterial.new()
+			smat.shader = sh
+			smat.set_shader_parameter("primary_color", primary_col)
+			smat.set_shader_parameter("secondary_color", secondary_col)
+			smat.set_shader_parameter("stripe_count", 6.0)
+			smat.set_shader_parameter("is_striped", is_striped)
+			torso_mat = smat
+
+	if _torso != null:
+		_torso.set_surface_override_material(0, torso_mat)
+		var stripe := _torso.get_node_or_null("Stripe") as MeshInstance3D
+		if stripe != null:
+			stripe.visible = not is_striped
+			var s_mat := StandardMaterial3D.new()
+			s_mat.albedo_color = secondary_col
+			s_mat.roughness = 0.68
+			stripe.set_surface_override_material(0, s_mat)
+
+	var left_sleeve := get_node_or_null("VisualRoot/LeftArm/Sleeve") as MeshInstance3D
+	if left_sleeve != null:
+		left_sleeve.set_surface_override_material(0, mat)
+	var right_sleeve := get_node_or_null("VisualRoot/RightArm/Sleeve") as MeshInstance3D
+	if right_sleeve != null:
+		right_sleeve.set_surface_override_material(0, mat)
+
+	var shorts_mat := StandardMaterial3D.new()
+	shorts_mat.albedo_color = shorts_col
+	shorts_mat.roughness = 0.72
+	for path in ["VisualRoot/LeftLeg/Short", "VisualRoot/RightLeg/Short"]:
+		var mi := get_node_or_null(path) as MeshInstance3D
+		if mi != null:
+			mi.set_surface_override_material(0, shorts_mat)
+
+	var socks_mat := StandardMaterial3D.new()
+	socks_mat.albedo_color = socks_col
+	socks_mat.roughness = 0.72
+	for path in ["VisualRoot/LeftLeg/Sock", "VisualRoot/RightLeg/Sock"]:
+		var mi := get_node_or_null(path) as MeshInstance3D
+		if mi != null:
+			mi.set_surface_override_material(0, socks_mat)
+
+	var shadow := get_node_or_null("Shadow") as MeshInstance3D
+	if shadow != null:
+		var sh_mat := StandardMaterial3D.new()
+		sh_mat.albedo_texture = _get_soft_shadow_texture()
+		sh_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sh_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		shadow.set_surface_override_material(0, sh_mat)
+
+	if _indicator_ring != null:
+		_indicator_ring.visible = is_human
+		if is_human:
+			var ring_mat := StandardMaterial3D.new()
+			ring_mat.albedo_color = Color(0.15, 0.95, 0.85)
+			ring_mat.emission_enabled = true
+			ring_mat.emission = Color(0.10, 0.85, 0.95)
+			ring_mat.emission_energy_multiplier = 1.4
+			ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_indicator_ring.set_surface_override_material(0, ring_mat)
+			if _indicator_ring.get_node_or_null("AimChevron") == null:
+				var chev := MeshInstance3D.new()
+				chev.name = "AimChevron"
+				var prism := PrismMesh.new()
+				prism.size = Vector3(0.32, 0.36, 0.02)
+				chev.mesh = prism
+				var c_mat := StandardMaterial3D.new()
+				c_mat.albedo_color = Color(0.25, 1.0, 0.90, 0.88)
+				c_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				c_mat.emission_enabled = true
+				c_mat.emission = Color(0.2, 0.95, 1.0)
+				c_mat.emission_energy_multiplier = 1.6
+				c_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				chev.material_override = c_mat
+				chev.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+				chev.position = Vector3(0.0, 0.01, -0.78)
+				_indicator_ring.add_child(chev)
+
+	_apply_team_color_to_model()
+
+
+func apply_appearance(dna: Dictionary) -> void:
+	_appearance_applied = true
+	_last_dna = dna.duplicate(true)
+	if _visuals == null:
+		return
+
+	var height_scale: float = clampf(float(dna.get("height_scale", 1.0)), 0.85, 1.15)
+	var build_scale: float = clampf(float(dna.get("build_scale", 1.0)), 0.88, 1.15)
+	_visuals.scale = Vector3(build_scale, height_scale, build_scale)
+
+	var custom_id: String = str(dna.get("custom_model_id", ""))
+	if custom_id == "":
+		for dropin_path in ["res://assets/models/king_football_player.glb", "res://assets/models/mbappe_player.glb", "res://assets/models/low_poly_soccer_player.glb"]:
+			if ResourceLoader.exists(dropin_path):
+				custom_id = dropin_path
+				break
+	if custom_id != "" and _setup_glb_model(custom_id):
+		_apply_team_color_to_model()
+		var hair_col_glb := Color.html(str(dna.get("hair_color", "#1E1E1E")))
+		if _head_attach != null:
+			_build_hair_on(_head_attach.get_node_or_null("HairRoot"), str(dna.get("hair_style", "short_fade")), hair_col_glb, true)
+			_build_beard_on(_head_attach.get_node_or_null("BeardRoot"), str(dna.get("beard_style", "none")), hair_col_glb, true)
+		if _spine_attach != null:
+			var num_lbl := _spine_attach.get_node_or_null("JerseyNumber") as Label3D
+			if num_lbl != null:
+				num_lbl.text = str(dna.get("jersey_number", 10))
+		return
+
+	_clear_glb_model()
+	for child in _visuals.get_children():
+		if child is Node3D:
+			(child as Node3D).visible = true
+
+	_update_procedural_jersey_number(str(dna.get("jersey_number", 10)))
+
+	var skin_col := Color.html(str(dna.get("skin_tone", "#E0AC69")))
+	var hair_col := Color.html(str(dna.get("hair_color", "#1E1E1E")))
+	var boot_col := Color.html(str(dna.get("boot_color", "#FF3B30")))
+
+	var skin_mat := StandardMaterial3D.new()
+	skin_mat.albedo_color = skin_col
+	skin_mat.roughness = 0.65
+
+	for path in [
+		"VisualRoot/Head/Skull",
+		"VisualRoot/Head/LeftEar",
+		"VisualRoot/Head/RightEar",
+		"VisualRoot/LeftArm/Forearm",
+		"VisualRoot/LeftArm/Hand",
+		"VisualRoot/RightArm/Forearm",
+		"VisualRoot/RightArm/Hand",
+		"VisualRoot/LeftLeg/Knee",
+		"VisualRoot/RightLeg/Knee",
+	]:
+		var mi := get_node_or_null(path) as MeshInstance3D
+		if mi != null:
+			mi.set_surface_override_material(0, skin_mat)
+
+	var boot_mat := StandardMaterial3D.new()
+	boot_mat.albedo_color = boot_col
+	boot_mat.roughness = 0.4
+	for path in ["VisualRoot/LeftLeg/Boot", "VisualRoot/RightLeg/Boot"]:
+		var mi := get_node_or_null(path) as MeshInstance3D
+		if mi != null:
+			mi.set_surface_override_material(0, boot_mat)
+
+	_build_hair(str(dna.get("hair_style", "short_fade")), hair_col)
+	_build_beard(str(dna.get("beard_style", "none")), hair_col)
+
+
+func _build_hair(style: String, hair_col: Color) -> void:
+	_build_hair_on(get_node_or_null("VisualRoot/Head/HairRoot"), style, hair_col, false)
+
+
+func _build_hair_on(hair_root: Node, style: String, hair_col: Color, is_skeletal: bool) -> void:
+	if hair_root == null:
+		return
+	for c in hair_root.get_children():
+		c.queue_free()
+	if style == "bald":
+		return
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = hair_col
+	mat.roughness = 0.75
+	var y_off: float = 0.08 if is_skeletal else 0.0
+	var z_sign: float = -1.0 if is_skeletal else 1.0
+
+	match style:
+		"short_fade":
+			var cap := MeshInstance3D.new()
+			var sph := SphereMesh.new()
+			sph.radius = 0.14 if is_skeletal else 0.19
+			sph.height = 0.16 if is_skeletal else 0.22
+			sph.radial_segments = 12
+			sph.rings = 5
+			cap.mesh = sph
+			cap.material_override = mat
+			cap.position = Vector3(0.0, 0.08 + y_off, 0.015 * z_sign)
+			hair_root.add_child(cap)
+		"spiky":
+			for offset in [
+				Vector3(0.0, 0.16 + y_off, -0.02 * z_sign),
+				Vector3(-0.07, 0.14 + y_off, 0.0),
+				Vector3(0.07, 0.14 + y_off, 0.0),
+				Vector3(0.0, 0.14 + y_off, 0.07 * z_sign),
+			]:
+				var spike := MeshInstance3D.new()
+				var cyl := CylinderMesh.new()
+				cyl.top_radius = 0.01
+				cyl.bottom_radius = 0.055 if is_skeletal else 0.065
+				cyl.height = 0.13
+				cyl.radial_segments = 8
+				spike.mesh = cyl
+				spike.material_override = mat
+				spike.position = offset
+				hair_root.add_child(spike)
+		"long_flow":
+			var top := MeshInstance3D.new()
+			var sph := SphereMesh.new()
+			sph.radius = 0.145 if is_skeletal else 0.195
+			sph.height = 0.20 if is_skeletal else 0.26
+			sph.radial_segments = 12
+			sph.rings = 6
+			top.mesh = sph
+			top.material_override = mat
+			top.position = Vector3(0.0, 0.07 + y_off, 0.02 * z_sign)
+			hair_root.add_child(top)
+			var back := MeshInstance3D.new()
+			var cap := CapsuleMesh.new()
+			cap.radius = 0.11 if is_skeletal else 0.14
+			cap.height = 0.28 if is_skeletal else 0.34
+			cap.radial_segments = 10
+			cap.rings = 4
+			back.mesh = cap
+			back.material_override = mat
+			back.position = Vector3(0.0, -0.02 + y_off, 0.10 * z_sign)
+			hair_root.add_child(back)
+		"afro":
+			var puff := MeshInstance3D.new()
+			var sph := SphereMesh.new()
+			sph.radius = 0.20 if is_skeletal else 0.255
+			sph.height = 0.34 if is_skeletal else 0.44
+			sph.radial_segments = 14
+			sph.rings = 7
+			puff.mesh = sph
+			puff.material_override = mat
+			puff.position = Vector3(0.0, 0.10 + y_off, 0.015 * z_sign)
+			hair_root.add_child(puff)
+		"mohawk":
+			var crest := MeshInstance3D.new()
+			var cap := CapsuleMesh.new()
+			cap.radius = 0.045 if is_skeletal else 0.055
+			cap.height = 0.24 if is_skeletal else 0.28
+			cap.radial_segments = 8
+			cap.rings = 4
+			crest.mesh = cap
+			crest.material_override = mat
+			crest.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+			crest.position = Vector3(0.0, 0.17 + y_off, 0.01 * z_sign)
+			hair_root.add_child(crest)
+
+
+func _build_beard(style: String, hair_col: Color) -> void:
+	_build_beard_on(get_node_or_null("VisualRoot/Head/BeardRoot"), style, hair_col, false)
+
+
+func _build_beard_on(beard_root: Node, style: String, hair_col: Color, is_skeletal: bool) -> void:
+	if beard_root == null:
+		return
+	for c in beard_root.get_children():
+		c.queue_free()
+	if style == "none":
+		return
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = hair_col.darkened(0.15)
+	mat.roughness = 0.85
+	var y_off: float = 0.04 if is_skeletal else 0.0
+	var z_sign: float = -1.0 if is_skeletal else 1.0
+
+	if style == "stubble":
+		var jaw := MeshInstance3D.new()
+		var sph := SphereMesh.new()
+		sph.radius = 0.115 if is_skeletal else 0.155
+		sph.height = 0.11 if is_skeletal else 0.14
+		sph.radial_segments = 10
+		sph.rings = 4
+		jaw.mesh = sph
+		jaw.material_override = mat
+		jaw.position = Vector3(0.0, -0.05 + y_off, -0.055 * z_sign)
+		beard_root.add_child(jaw)
+	elif style == "full_beard":
+		var beard := MeshInstance3D.new()
+		var cap := CapsuleMesh.new()
+		cap.radius = 0.11 if is_skeletal else 0.145
+		cap.height = 0.19 if is_skeletal else 0.24
+		cap.radial_segments = 10
+		cap.rings = 4
+		beard.mesh = cap
+		beard.material_override = mat
+		beard.position = Vector3(0.0, -0.07 + y_off, -0.065 * z_sign)
+		beard_root.add_child(beard)
+
+
+func _clear_glb_model() -> void:
+	if _visuals != null:
+		var existing := _visuals.get_node_or_null("CustomModel")
+		if existing != null:
+			_visuals.remove_child(existing)
+			existing.queue_free()
+	_model_root = null
+	_loaded_model_path = ""
+	_anim_player = null
+	_skeleton = null
+	_head_attach = null
+	_spine_attach = null
+
+
+func _update_procedural_jersey_number(num_text: String) -> void:
+	if _torso == null:
+		return
+	var num_lbl := _torso.get_node_or_null("JerseyNumber") as Label3D
+	if num_lbl == null:
+		num_lbl = Label3D.new()
+		num_lbl.name = "JerseyNumber"
+		num_lbl.font_size = 60
+		num_lbl.pixel_size = 0.0038
+		num_lbl.outline_size = 8
+		num_lbl.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		num_lbl.outline_modulate = Color(0.05, 0.08, 0.14, 1.0)
+		num_lbl.position = Vector3(0.0, 0.02, 0.213)
+		_torso.add_child(num_lbl)
+	num_lbl.text = num_text
+
+
+func _setup_glb_model(model_path: String) -> bool:
+	if model_path == "" or not ResourceLoader.exists(model_path):
+		return false
+	if _loaded_model_path == model_path and _model_root != null and is_instance_valid(_model_root):
+		return true
+
+	var existing := _visuals.get_node_or_null("CustomModel")
+	if existing != null:
+		_visuals.remove_child(existing)
+		existing.queue_free()
+
+	var res := load(model_path)
+	if not (res is PackedScene):
+		return false
+
+	for child in _visuals.get_children():
+		if child is Node3D:
+			(child as Node3D).visible = false
+
+	var inst := (res as PackedScene).instantiate() as Node3D
+	if inst == null:
+		return false
+
+	inst.name = "CustomModel"
+	# Auto-normalize model height to 1.75m with feet flush on y = 0
+	var aabb := _compute_model_aabb(inst)
+	if aabb.size.y > 0.01:
+		var norm_s: float = 1.75 / aabb.size.y
+		inst.scale = Vector3(norm_s, norm_s, norm_s)
+		inst.position = Vector3(0.0, -aabb.position.y * norm_s, 0.0)
+	else:
+		inst.position = Vector3.ZERO
+	# king_football_player.glb and cyber_alien.glb already face -Z; Mixamo models face +Z
+	inst.rotation.y = 0.0 if (model_path.contains("cyber_alien") or model_path.contains("king_football")) else PI
+	_visuals.add_child(inst)
+
+	_model_root = inst
+	_loaded_model_path = model_path
+	_anim_player = _find_animation_player(inst)
+	_skeleton = _find_skeleton(inst)
+	_head_attach = null
+	_spine_attach = null
+	_setup_skeleton_attachments()
+	_anim_idle = ""
+	_anim_walk = ""
+	_anim_run = ""
+	_anim_kick = ""
+
+	if _anim_player != null:
+		var first_anim: String = ""
+		for anim_name in _anim_player.get_animation_list():
+			var low: String = anim_name.to_lower()
+			if low == "reset":
+				continue
+			if first_anim == "":
+				first_anim = anim_name
+			var anim: Animation = _anim_player.get_animation(anim_name)
+			if low.contains("idle"):
+				_anim_idle = anim_name
+				if anim != null:
+					anim.loop_mode = Animation.LOOP_LINEAR
+			elif low.contains("run"):
+				_anim_run = anim_name
+				if anim != null:
+					anim.loop_mode = Animation.LOOP_LINEAR
+			elif low.contains("walk"):
+				_anim_walk = anim_name
+				if anim != null:
+					anim.loop_mode = Animation.LOOP_LINEAR
+			elif low.contains("kick"):
+				_anim_kick = anim_name
+				if anim != null:
+					anim.loop_mode = Animation.LOOP_NONE
+		if _anim_walk == "" and _anim_run == "" and first_anim != "":
+			_anim_walk = first_anim
+			var fallback_anim: Animation = _anim_player.get_animation(first_anim)
+			if fallback_anim != null:
+				fallback_anim.loop_mode = Animation.LOOP_LINEAR
+		if _anim_idle != "":
+			_anim_player.play(_anim_idle)
+		elif _anim_walk != "":
+			_anim_player.play(_anim_walk)
+			_anim_player.speed_scale = 0.0
+
+	return true
+
+
+func _compute_model_aabb(node: Node) -> AABB:
+	var result := AABB()
+	var has_any: bool = false
+	var stack: Array[Node] = [node]
+	while stack.size() > 0:
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			var local_aabb := mi.get_aabb()
+			if local_aabb.size.length_squared() > 0.0001:
+				var xf := Transform3D.IDENTITY
+				var p: Node = mi
+				while p != null and p != node:
+					if p is Node3D:
+						xf = (p as Node3D).transform * xf
+					p = p.get_parent()
+				var transformed := xf * local_aabb
+				result = transformed if not has_any else result.merge(transformed)
+				has_any = true
+		for c in cur.get_children():
+			stack.append(c)
+	return result
+
+
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for c in node.get_children():
+		var found := _find_animation_player(c)
+		if found != null:
+			return found
+	return null
+
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for c in node.get_children():
+		var found := _find_skeleton(c)
+		if found != null:
+			return found
+	return null
+
+
+func _setup_skeleton_attachments() -> void:
+	if _skeleton == null:
+		return
+	var head_idx: int = -1
+	var spine_idx: int = -1
+	for i in range(_skeleton.get_bone_count()):
+		var bname: String = _skeleton.get_bone_name(i).to_lower()
+		if head_idx == -1 and bname.contains("head") and not bname.contains("top") and not bname.contains("end"):
+			head_idx = i
+		if bname.contains("spine2"):
+			spine_idx = i
+		elif spine_idx == -1 and bname.contains("spine1"):
+			spine_idx = i
+		elif spine_idx == -1 and bname.contains("spine"):
+			spine_idx = i
+
+	var is_neg_z_rig: bool = _loaded_model_path.contains("king_football") or _loaded_model_path.contains("cyber_alien")
+
+	if head_idx != -1:
+		_head_attach = BoneAttachment3D.new()
+		_head_attach.name = "HeadAttachment"
+		_head_attach.bone_idx = head_idx
+		_skeleton.add_child(_head_attach)
+		var hair_root := Node3D.new()
+		hair_root.name = "HairRoot"
+		if is_neg_z_rig:
+			hair_root.rotation.y = PI
+		_head_attach.add_child(hair_root)
+		var beard_root := Node3D.new()
+		beard_root.name = "BeardRoot"
+		if is_neg_z_rig:
+			beard_root.rotation.y = PI
+		_head_attach.add_child(beard_root)
+
+	if spine_idx != -1:
+		_spine_attach = BoneAttachment3D.new()
+		_spine_attach.name = "SpineAttachment"
+		_spine_attach.bone_idx = spine_idx
+		_skeleton.add_child(_spine_attach)
+		var num_lbl := Label3D.new()
+		num_lbl.name = "JerseyNumber"
+		num_lbl.text = str(_last_dna.get("jersey_number", 10))
+		num_lbl.font_size = 72
+		num_lbl.pixel_size = 0.0045
+		num_lbl.outline_size = 12
+		num_lbl.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		num_lbl.outline_modulate = Color(0.05, 0.08, 0.14, 1.0)
+		if is_neg_z_rig:
+			num_lbl.position = Vector3(0.0, 0.06, 0.135)
+			num_lbl.rotation_degrees = Vector3(0.0, 0.0, 0.0)
+		else:
+			num_lbl.position = Vector3(0.0, 0.06, -0.115)
+			num_lbl.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+		_spine_attach.add_child(num_lbl)
+
+
+func _apply_team_color_to_model() -> void:
+	if _model_root == null or not is_instance_valid(_model_root):
+		return
+	# Preserve authentic baked cartoon/realistic textures on Mbappe, Man Player, and Elshenawy
+	if _loaded_model_path.contains("mbappe") or _loaded_model_path.contains("man_player") or _loaded_model_path.contains("elshenawy"):
+		if team == MatchRules.TEAM_RED:
+			var red_tint := Color(1.0, 0.55, 0.55) if role != "GK" else Color(1.0, 0.82, 0.45)
+			_tint_textured_torso_only(_model_root, red_tint)
+		return
+	var primary_col := Color(0.14, 0.44, 0.95)
+	var secondary_col := Color(0.96, 0.96, 0.96)
+	var shorts_col := Color(0.96, 0.96, 0.96)
+	var socks_col := Color(0.96, 0.96, 0.96)
+	var is_striped: bool = false
+
+	if team == MatchRules.TEAM_BLUE:
+		if role == "GK":
+			primary_col = Color(0.10, 0.72, 0.85)
+			shorts_col = Color(0.12, 0.16, 0.22)
+		elif EconomyGateway and EconomyGateway.has_method("get_kit_palette"):
+			var pal: Dictionary = EconomyGateway.get_kit_palette(EconomyGateway.get_equipped_kit())
+			primary_col = pal.get("primary", primary_col)
+			secondary_col = pal.get("secondary", secondary_col)
+			shorts_col = pal.get("shorts", shorts_col)
+			socks_col = pal.get("socks", socks_col)
+			is_striped = bool(pal.get("striped", false))
+	else:
+		primary_col = Color(0.95, 0.62, 0.12) if role == "GK" else Color(0.92, 0.22, 0.22)
+		shorts_col = Color(0.14, 0.14, 0.18)
+		socks_col = primary_col
+
+	var jersey_mat: Material
+	if ResourceLoader.exists("res://shaders/football_kit.gdshader"):
+		var sh := load("res://shaders/football_kit.gdshader") as Shader
+		if sh != null:
+			var smat := ShaderMaterial.new()
+			smat.shader = sh
+			smat.set_shader_parameter("primary_color", primary_col)
+			smat.set_shader_parameter("secondary_color", secondary_col)
+			smat.set_shader_parameter("stripe_count", 6.0)
+			smat.set_shader_parameter("is_striped", is_striped)
+			jersey_mat = smat
+	if jersey_mat == null:
+		var std := StandardMaterial3D.new()
+		std.albedo_color = primary_col
+		std.roughness = 0.65
+		jersey_mat = std
+
+	var skin_mat := StandardMaterial3D.new()
+	skin_mat.albedo_color = Color.html(str(_last_dna.get("skin_tone", "#E0AC69")))
+	skin_mat.roughness = 0.68
+
+	var shorts_mat := StandardMaterial3D.new()
+	shorts_mat.albedo_color = shorts_col
+	shorts_mat.roughness = 0.72
+
+	var socks_mat := StandardMaterial3D.new()
+	socks_mat.albedo_color = socks_col
+	socks_mat.roughness = 0.72
+
+	var boot_mat := StandardMaterial3D.new()
+	boot_mat.albedo_color = Color.html(str(_last_dna.get("boot_color", "#FF3B30")))
+	boot_mat.roughness = 0.4
+
+	_tint_meshes_recursive(_model_root, jersey_mat, skin_mat, shorts_mat, socks_mat, boot_mat)
+
+
+func _tint_textured_torso_only(node: Node, tint_col: Color) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var m_name: String = mi.name.to_lower()
+		if not (m_name.contains("head") or m_name.contains("face") or m_name.contains("hair") or m_name.contains("eye")):
+			var base_mat: Material = mi.get_active_material(0)
+			if base_mat is StandardMaterial3D:
+				var dup := (base_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				dup.albedo_color = tint_col
+				mi.material_override = dup
+	for c in node.get_children():
+		_tint_textured_torso_only(c, tint_col)
+
+
+func _tint_meshes_recursive(node: Node, jersey_mat: Material, skin_mat: Material, shorts_mat: Material, socks_mat: Material, boot_mat: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var m_name: String = mi.name.to_lower()
+		var aabb := mi.get_aabb()
+		var center_y: float = aabb.get_center().y
+		var top_y: float = aabb.position.y + aabb.size.y
+		if m_name.contains("joint") or m_name.contains("head") or m_name.contains("face") or m_name.contains("skin") or m_name.contains("eye") or m_name.contains("brow") or m_name.contains("nose") or m_name.contains("mouth") or m_name.contains("ear") or m_name.contains("hand") or m_name.contains("arm") or m_name.contains("neck"):
+			mi.material_override = skin_mat
+		elif m_name.contains("shoe") or m_name.contains("boot") or m_name.contains("foot") or m_name.contains("cleat"):
+			mi.material_override = boot_mat
+		elif m_name.contains("short") or m_name.contains("pant") or m_name.contains("hip"):
+			mi.material_override = shorts_mat
+		elif m_name.contains("sock"):
+			mi.material_override = socks_mat
+		elif m_name.contains("shirt") or m_name.contains("torso") or m_name.contains("jersey") or m_name.contains("chest"):
+			mi.material_override = jersey_mat
+		else:
+			# Fallback by vertical body region (ensure head/face meshes NEVER get jersey color)
+			if center_y > 1.32 or top_y > 1.52:
+				mi.material_override = skin_mat
+			elif center_y > 0.85:
+				mi.material_override = jersey_mat
+			elif center_y > 0.52:
+				mi.material_override = shorts_mat
+			elif center_y > 0.20:
+				mi.material_override = socks_mat
+			else:
+				mi.material_override = boot_mat
+	for c in node.get_children():
+		_tint_meshes_recursive(c, jersey_mat, skin_mat, shorts_mat, socks_mat, boot_mat)
+
+
+func _generate_random_bot_dna() -> Dictionary:
+	var skins := ["#F5CBA7", "#E0AC69", "#C68642", "#8D5524", "#5C3A21"]
+	var hairs := ["#1E1E1E", "#4A3123", "#B58143", "#7A2E1D", "#D9D9D9"]
+	var styles := ["bald", "short_fade", "spiky", "long_flow", "afro", "mohawk"]
+	var beards := ["none", "none", "stubble", "full_beard"]
+	var boots := ["#FF3B30", "#00E5FF", "#FFD60A", "#34C759", "#AF52DE", "#FFFFFF"]
+	return {
+		"height_scale": randf_range(0.90, 1.10),
+		"build_scale": randf_range(0.92, 1.08),
+		"skin_tone": skins[randi() % skins.size()],
+		"hair_style": styles[randi() % styles.size()],
+		"hair_color": hairs[randi() % hairs.size()],
+		"beard_style": beards[randi() % beards.size()],
+		"boot_color": boots[randi() % boots.size()],
+		"jersey_number": randi_range(1, 99),
+		"custom_model_id": "",
+	}
+
+
+func apply_command(cmd: PlayerCommand, delta: float) -> void:
+	if cmd == null:
+		return
+	if stats == null:
+		stats = PlayerStats.new()
+
+	if _tackle_cooldown > 0.0:
+		_tackle_cooldown = maxf(0.0, _tackle_cooldown - delta)
+	if _call_pass_cooldown > 0.0:
+		_call_pass_cooldown = maxf(0.0, _call_pass_cooldown - delta)
+	if _gk_dive_cooldown > 0.0:
+		_gk_dive_cooldown = maxf(0.0, _gk_dive_cooldown - delta)
+	if _shoot_buffer_timer > 0.0:
+		_shoot_buffer_timer = maxf(0.0, _shoot_buffer_timer - delta)
+	if _skill_dash_timer > 0.0:
+		_skill_dash_timer = maxf(0.0, _skill_dash_timer - delta)
+	if _skill_dash_cooldown > 0.0:
+		_skill_dash_cooldown = maxf(0.0, _skill_dash_cooldown - delta)
+	if is_on_fire:
+		on_fire_timer = maxf(0.0, on_fire_timer - delta)
+		current_stamina = 100.0
+		if on_fire_timer <= 0.0:
+			is_on_fire = false
+			_restore_indicator_ring_color()
+	if cmd.kick_shoot:
+		_shoot_buffer_timer = 0.25
+		_buffered_shoot_power = cmd.shoot_power
+
+	var owns_ball: bool = ball_ref != null and ball_ref.owner_player == self
+	if cmd.skill_dash and owns_ball and current_stamina >= 18.0 and _skill_dash_cooldown <= 0.0:
+		current_stamina = maxf(0.0, current_stamina - 18.0)
+		_skill_dash_cooldown = 1.6
+		_skill_dash_timer = 0.35
+		if ball_ref != null:
+			ball_ref.steal_immunity = maxf(ball_ref.steal_immunity, 0.45)
+		if is_human:
+			EventBus.match_event.emit("SKILL DASH!", Color(0.2, 0.95, 1.0))
+		if AudioManager:
+			AudioManager.play_tackle()
+	if is_gk_holding:
+		if not owns_ball or not _is_in_own_penalty_box():
+			is_gk_holding = false
+			gk_hold_timer = 0.0
+		else:
+			gk_hold_timer = maxf(0.0, gk_hold_timer - delta)
+			if gk_hold_timer <= 0.0:
+				_perform_pass(Vector3(0.0, 0.0, GameManager.get_attack_dir_z(team)))
+				owns_ball = false
+
+	# Movement, GK dive, or active tackle lunge
+	if _gk_dive_timer > 0.0:
+		_gk_dive_timer = maxf(0.0, _gk_dive_timer - delta)
+		var rem_x: float = _gk_dive_target_x - global_position.x
+		var dive_speed: float = clampf(absf(rem_x) * 8.0, 0.0, stats.get_max_speed() * 1.35)
+		velocity = Vector3(signf(rem_x) * dive_speed if absf(rem_x) > 0.05 else 0.0, 0.0, 0.0)
+		if _visuals != null:
+			_visuals.rotation.z = lerpf(_visuals.rotation.z, -_gk_dive_dir_x * deg_to_rad(65.0), clampf(delta * 16.0, 0.0, 1.0))
+	elif _tackle_timer > 0.0:
+		_tackle_timer = maxf(0.0, _tackle_timer - delta)
+		var lunge_speed: float = stats.get_max_speed() * 1.65
+		velocity = Vector3(_tackle_dir.x * lunge_speed, 0.0, _tackle_dir.z * lunge_speed)
+		_try_steal_ball()
+		if _visuals != null:
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
+	else:
+		if _visuals != null:
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
+		var move_vec := Vector3(cmd.move_dir.x, 0.0, cmd.move_dir.y)
+		var move_len := move_vec.length()
+		if move_len > 1.0:
+			move_vec /= move_len
+			move_len = 1.0
+
+		var wants_sprint: bool = cmd.sprint and move_len > 0.1 and current_stamina > 5.0
+		if wants_sprint:
+			current_stamina = maxf(0.0, current_stamina - stats.get_stamina_drain_rate() * delta)
+		else:
+			current_stamina = minf(100.0, current_stamina + stats.get_stamina_regen_rate() * delta)
+
+		var target_speed: float = stats.get_max_speed()
+		if not is_human:
+			target_speed *= GameManager.get_ai_difficulty_speed_mult()
+		if wants_sprint:
+			target_speed *= stats.get_sprint_multiplier()
+		if owns_ball:
+			target_speed *= 0.88
+		if _skill_dash_timer > 0.0:
+			target_speed *= 1.45
+		if is_on_fire:
+			target_speed *= 1.12
+
+		var target_vel := move_vec * target_speed
+		var accel: float = 14.0 if move_len > 0.05 else 18.0
+		velocity.x = move_toward(velocity.x, target_vel.x, accel * target_speed * delta)
+		velocity.z = move_toward(velocity.z, target_vel.z, accel * target_speed * delta)
+		velocity.y = 0.0
+
+		if move_len > 0.05:
+			_facing_dir = move_vec.normalized()
+
+	_apply_player_separation(delta)
+	move_and_slide()
+	_clamp_to_pitch()
+	_update_facing(delta)
+
+	# Auto-pickup loose ball (with GK catch/parry in own penalty box)
+	if ball_ref != null and ball_ref.owner_player == null:
+		var to_ball := ball_ref.global_position - global_position
+		var horiz_dist := Vector2(to_ball.x, to_ball.z).length()
+		if role == "GK" and _is_in_own_penalty_box():
+			var gk_reach: float = (1.32 if _gk_dive_timer > 0.0 else 0.98) * GameManager.get_gk_reach_mult()
+			if horiz_dist < gk_reach and ball_ref.global_position.y < 2.15:
+				var ball_speed: float = ball_ref.velocity.length()
+				if ball_speed > 16.0:
+					# Parry hard shot outward away from goal
+					var out_z: float = GameManager.get_attack_dir_z(team)
+					var side_x: float = signf(to_ball.x) if absf(to_ball.x) > 0.1 else (1.0 if global_position.x >= 0.0 else -1.0)
+					var deflect_dir := Vector3(side_x * 0.75, 0.35, out_z * 0.85).normalized()
+					ball_ref.kick(deflect_dir * (ball_speed * 0.55), self)
+					ball_ref.pickup_cooldown = 0.35
+					EventBus.match_event.emit("GREAT SAVE!", Color(0.2, 0.9, 1.0))
+				elif ball_ref.claim(self):
+					owns_ball = true
+					is_gk_holding = true
+					gk_hold_timer = 2.0
+					ball_ref.steal_immunity = 2.2
+					if ball_speed > 10.0:
+						EventBus.match_event.emit("GREAT SAVE!", Color(0.2, 0.9, 1.0))
+		elif horiz_dist < 1.15 and ball_ref.global_position.y < 1.1:
+			if ball_ref.claim(self):
+				owns_ball = true
+
+	# 0.25s Shot Input Buffer (executes if owning OR within 1.55m of a loose ball)
+	if _shoot_buffer_timer > 0.0 and ball_ref != null:
+		if owns_ball:
+			_shoot_buffer_timer = 0.0
+			_perform_shoot(cmd.aim_dir, _buffered_shoot_power, cmd.curve_input)
+			owns_ball = false
+		elif ball_ref.owner_player == null:
+			var to_b := ball_ref.global_position - global_position
+			var h_dist := Vector2(to_b.x, to_b.z).length()
+			if ball_ref.global_position.y > 0.55 and ball_ref.global_position.y < 2.2 and h_dist < 1.75:
+				_shoot_buffer_timer = 0.0
+				_perform_shoot(cmd.aim_dir, _buffered_shoot_power, cmd.curve_input, true)
+			elif h_dist <= 1.55 and ball_ref.global_position.y < 1.35:
+				_shoot_buffer_timer = 0.0
+				_perform_shoot(cmd.aim_dir, _buffered_shoot_power, cmd.curve_input, false)
+
+	# Ball actions
+	if owns_ball:
+		if cmd.kick_pass:
+			_perform_pass(cmd.aim_dir)
+	else:
+		if cmd.tackle and _tackle_cooldown <= 0.0 and _tackle_timer <= 0.0:
+			_start_tackle(cmd.aim_dir)
+		if cmd.call_pass and _call_pass_cooldown <= 0.0:
+			_call_pass_cooldown = 0.75
+			EventBus.pass_requested.emit(self)
+
+
+func _apply_player_separation(delta: float) -> void:
+	var sep := Vector3.ZERO
+	for node in get_tree().get_nodes_in_group("players"):
+		if node == self or not (node is PlayerController):
+			continue
+		var other: PlayerController = node as PlayerController
+		var diff := global_position - other.global_position
+		diff.y = 0.0
+		var dist_sq := diff.length_squared()
+		if dist_sq < 0.72 and dist_sq > 0.0001:
+			var dist := sqrt(dist_sq)
+			sep += (diff / dist) * (0.85 - dist)
+	if sep.length_squared() > 0.0001:
+		velocity.x += sep.x * 6.0
+		velocity.z += sep.z * 6.0
+
+
+func _get_pitch_length() -> float:
+	if GameManager and GameManager.has_method("get_pitch_length"):
+		return GameManager.get_pitch_length()
+	return MatchRules.PITCH_LENGTH
+
+
+func _get_pitch_width() -> float:
+	if GameManager and GameManager.has_method("get_pitch_width"):
+		return GameManager.get_pitch_width()
+	return MatchRules.PITCH_WIDTH
+
+
+func _clamp_to_pitch() -> void:
+	var half_w: float = _get_pitch_width() * 0.5 - 0.5
+	var half_l: float = _get_pitch_length() * 0.5 - 0.55
+	global_position.x = clampf(global_position.x, -half_w, half_w)
+	global_position.z = clampf(global_position.z, -half_l, half_l)
+	global_position.y = 0.0
+
+
+func ignite_on_fire(duration: float = 12.0) -> void:
+	is_on_fire = true
+	on_fire_timer = duration
+	current_stamina = 100.0
+	if _indicator_ring != null:
+		_indicator_ring.visible = true
+		var fire_mat := StandardMaterial3D.new()
+		fire_mat.albedo_color = Color(1.0, 0.58, 0.12)
+		fire_mat.emission_enabled = true
+		fire_mat.emission = Color(1.0, 0.35, 0.05)
+		fire_mat.emission_energy_multiplier = 2.4
+		fire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_indicator_ring.set_surface_override_material(0, fire_mat)
+	EventBus.match_event.emit("ON FIRE! +12% BOOST", Color(1.0, 0.45, 0.1))
+
+
+func _restore_indicator_ring_color() -> void:
+	if _indicator_ring == null:
+		return
+	_indicator_ring.visible = is_human
+	if is_human:
+		var ring_mat := StandardMaterial3D.new()
+		ring_mat.albedo_color = Color(0.15, 0.95, 0.85)
+		ring_mat.emission_enabled = true
+		ring_mat.emission = Color(0.10, 0.85, 0.95)
+		ring_mat.emission_energy_multiplier = 1.4
+		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_indicator_ring.set_surface_override_material(0, ring_mat)
+
+
+func _update_facing(delta: float) -> void:
+	if _facing_dir.length_squared() < 0.001:
+		return
+	var target_yaw: float = atan2(-_facing_dir.x, -_facing_dir.z)
+	rotation.y = lerp_angle(rotation.y, target_yaw, clampf(delta * 14.0, 0.0, 1.0))
+
+
+func trigger_gk_dive(target_x: float) -> void:
+	if role != "GK" or _gk_dive_cooldown > 0.0 or _gk_dive_timer > 0.0 or is_gk_holding:
+		return
+	var max_goal_x: float = MatchRules.GOAL_WIDTH * 0.46
+	var clamped_x: float = clampf(target_x, -max_goal_x, max_goal_x)
+	var lunge_target: float = clampf(clamped_x, global_position.x - 1.8, global_position.x + 1.8)
+	_gk_dive_target_x = clampf(lunge_target, -max_goal_x, max_goal_x)
+	var dx: float = _gk_dive_target_x - global_position.x
+	if absf(dx) < 0.15:
+		return
+	_gk_dive_dir_x = signf(dx)
+	_gk_dive_timer = 0.45
+	_gk_dive_cooldown = 0.85
+
+
+func _is_in_own_penalty_box() -> bool:
+	var own_goal_z: float = -GameManager.get_attack_dir_z(team) * _get_pitch_length() * 0.5
+	return absf(global_position.x) < 6.0 and absf(global_position.z - own_goal_z) < 6.0
+
+
+func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: float = 0.0, is_volley: bool = false) -> void:
+	if ball_ref == null:
+		return
+	var was_gk_holding: bool = is_gk_holding
+	is_gk_holding = false
+	gk_hold_timer = 0.0
+	var target_goal_z: float = GameManager.get_attack_dir_z(team) * _get_pitch_length() * 0.5
+	var goal_pos := Vector3(0.0, 0.0, target_goal_z)
+	var to_goal := goal_pos - global_position
+	to_goal.y = 0.0
+	var shoot_dir := to_goal.normalized() if to_goal.length_squared() > 0.01 else _facing_dir
+
+	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
+	if flat_aim.length_squared() > 0.05:
+		shoot_dir = shoot_dir.lerp(flat_aim.normalized(), 0.45).normalized()
+
+	var power_mult: float = clampf(shoot_power, 0.85, 2.0)
+	var charge_t: float = clampf((power_mult - 0.95) / 1.0, 0.0, 1.0)
+	var stat_bonus: float = lerpf(0.90, 1.15, clampf(float(stats.shot - 1) / 98.0, 0.0, 1.0))
+	var horiz_speed: float = lerpf(21.0, 36.0, charge_t) * stat_bonus
+	if is_on_fire:
+		horiz_speed *= 1.12
+	if is_volley:
+		horiz_speed *= 1.18
+	var vert_loft: float = lerpf(3.5, 6.8, charge_t) + (1.2 if was_gk_holding else 0.0)
+	var impulse := Vector3(shoot_dir.x * horiz_speed, vert_loft, shoot_dir.z * horiz_speed)
+	var is_power_shot: bool = power_mult >= 1.35 or is_volley
+	ball_ref.kick(impulse, self, is_power_shot, curve_spin)
+	_kick_anim_timer = 0.24
+	if is_volley:
+		_volley_anim_timer = 0.3
+		if AudioManager:
+			AudioManager.play_kick(1.8)
+		EventBus.match_event.emit("⚡ VOLLEY SHOT!", Color(1.0, 0.35, 0.85))
+		EventBus.camera_shake_requested.emit(0.32, 0.22)
+	else:
+		if AudioManager:
+			AudioManager.play_kick(power_mult)
+		if is_power_shot:
+			EventBus.match_event.emit("POWER SHOT!", Color(1.0, 0.65, 0.15))
+			EventBus.camera_shake_requested.emit(0.28, 0.18)
+
+
+func _perform_pass(aim_dir: Vector3) -> void:
+	if ball_ref == null:
+		return
+	var was_gk_holding: bool = is_gk_holding
+	is_gk_holding = false
+	gk_hold_timer = 0.0
+	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
+	var pass_dir := flat_aim.normalized() if flat_aim.length_squared() > 0.05 else _facing_dir
+
+	var best_teammate: PlayerController = _find_best_teammate(pass_dir)
+	var power: float = stats.get_pass_power()
+
+	if best_teammate != null:
+		# Smart leading through-ball: aim ahead of teammate's run
+		var lead_pos := best_teammate.global_position + best_teammate.velocity * 0.35
+		var to_mate := lead_pos - global_position
+		to_mate.y = 0.0
+		var dist := to_mate.length()
+		if dist > 0.1:
+			pass_dir = to_mate / dist
+			power = clampf(dist * 1.25, 10.5, stats.get_pass_power() * 1.15)
+
+	var lift: float = 0.22 if was_gk_holding else 0.08
+	var impulse := (pass_dir + Vector3(0.0, lift, 0.0)).normalized() * power
+	ball_ref.kick(impulse, self)
+	_kick_anim_timer = 0.2
+	if AudioManager:
+		AudioManager.play_kick(0.85)
+
+
+func _find_best_teammate(aim_dir: Vector3) -> PlayerController:
+	var best: PlayerController = null
+	var best_score: float = -1.0
+	for node in get_tree().get_nodes_in_group("players"):
+		if not (node is PlayerController):
+			continue
+		var p: PlayerController = node as PlayerController
+		if p == self or p.team != team:
+			continue
+		var to_p := p.global_position - global_position
+		to_p.y = 0.0
+		var dist := to_p.length()
+		if dist < 1.5 or dist > 22.0:
+			continue
+		var alignment := aim_dir.dot(to_p / dist)
+		if alignment <= 0.45:
+			continue
+		var score := alignment * 2.5 - (dist / 26.0)
+		if score > best_score:
+			best_score = score
+			best = p
+	return best
+
+
+func _start_tackle(aim_dir: Vector3) -> void:
+	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
+	if flat_aim.length_squared() > 0.05:
+		_tackle_dir = flat_aim.normalized()
+	elif ball_ref != null:
+		var to_ball := ball_ref.global_position - global_position
+		to_ball.y = 0.0
+		_tackle_dir = to_ball.normalized() if to_ball.length_squared() > 0.01 else _facing_dir
+	else:
+		_tackle_dir = _facing_dir
+
+	_facing_dir = _tackle_dir
+	_tackle_timer = 0.22
+	_tackle_cooldown = 0.85
+	if AudioManager:
+		AudioManager.play_tackle()
+	_try_steal_ball()
+
+
+func _try_steal_ball() -> void:
+	if ball_ref == null or ball_ref.owner_player == null:
+		return
+	if ball_ref.owner_player == self or ball_ref.steal_immunity > 0.0:
+		return
+	if ball_ref.owner_player.get("is_gk_holding") == true:
+		return
+	if ball_ref.owner_player is PlayerController:
+		var carrier: PlayerController = ball_ref.owner_player as PlayerController
+		if carrier.team == team or carrier.is_gk_holding:
+			return
+	var dist := Vector2(
+		ball_ref.global_position.x - global_position.x,
+		ball_ref.global_position.z - global_position.z
+	).length()
+	var effective_reach: float = stats.get_tackle_reach() if is_human else 1.35
+	if dist <= effective_reach:
+		if ball_ref.force_claim(self):
+			_tackle_timer = 0.0

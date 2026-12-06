@@ -1,0 +1,1787 @@
+extends Control
+
+const PLAYER_PREVIEW_SCENE: PackedScene = preload("res://entities/player/Player.tscn")
+const STAT_KEYS: Array[String] = ["speed", "shot", "pass", "dribble", "stamina", "tackling"]
+const STAT_LABELS: Dictionary = {
+	"speed": "SPEED",
+	"shot": "SHOT",
+	"pass": "PASS",
+	"dribble": "DRIBBLE",
+	"stamina": "STAMINA",
+	"tackling": "TACKLING"
+}
+const ROLES: Array[String] = ["FWD", "MID", "DEF", "GK"]
+const HAIR_STYLES: Array[String] = ["short_fade", "spiky", "long_flow", "afro", "mohawk", "bald"]
+const BEARD_STYLES: Array[String] = ["none", "stubble", "full_beard"]
+const SKIN_SWATCHES: Array[String] = ["#F5CBA7", "#E0AC69", "#C68642", "#8D5524", "#5C3317"]
+const HAIR_SWATCHES: Array[String] = ["#1E1E1E", "#4A2E1B", "#D4AF37", "#B83B28", "#E8E8E8"]
+const BOOT_SWATCHES: Array[String] = ["#FF3B30", "#007AFF", "#34C759", "#FFCC00", "#FFFFFF"]
+
+@onready var active_info_label: Label = $Margin/RootVBox/Header/ActiveInfoLabel
+@onready var credits_label: Label = $Margin/RootVBox/Header/CreditsLabel
+@onready var slots_list: VBoxContainer = $Margin/RootVBox/BodyHBox/RosterPanel/RosterVBox/SlotsList
+@onready var preview_stage: Node3D = $Margin/RootVBox/BodyHBox/PreviewPanel/PreviewViewportContainer/PreviewViewport/PreviewStage
+@onready var upgrade_tab_btn: Button = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/TabRow/UpgradeTabBtn
+@onready var customize_tab_btn: Button = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/TabRow/CustomizeTabBtn
+@onready var stats_list: VBoxContainer = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/StatsList
+@onready var customize_box: VBoxContainer = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/CustomizeBox
+@onready var play_btn: Button = $Margin/RootVBox/Footer/PlayBtn
+@onready var play_online_btn: Button = $Margin/RootVBox/Footer/PlayOnlineBtn
+
+@onready var create_modal: PanelContainer = $CreateModal
+@onready var name_input: LineEdit = $CreateModal/ModalVBox/NameInput
+@onready var role_option: OptionButton = $CreateModal/ModalVBox/RoleOption
+@onready var jersey_spin: SpinBox = $CreateModal/ModalVBox/JerseyRow/JerseySpin
+@onready var confirm_create_btn: Button = $CreateModal/ModalVBox/ModalBtns/ConfirmBtn
+@onready var cancel_create_btn: Button = $CreateModal/ModalVBox/ModalBtns/CancelBtn
+
+var _pending_create_slot: int = -1
+var _active_right_tab: int = 0 # 0=Upgrade, 1=Customize, 2=Shop, 3=Quests, 4=Market
+var _shop_tab_btn: Button = null
+var _shop_scroll: ScrollContainer = null
+var _shop_box: VBoxContainer = null
+var _quests_tab_btn: Button = null
+var _quests_scroll: ScrollContainer = null
+var _quests_box: VBoxContainer = null
+var _market_tab_btn: Button = null
+var _market_scroll: ScrollContainer = null
+var _market_box: VBoxContainer = null
+var _market_status_text: String = ""
+var _mystery_result_text: String = ""
+var _mystery_result_color: Color = Color(1.0, 0.88, 0.35, 1.0)
+var _preview_turntable: Node3D = null
+var _preview_player: Node3D = null
+var _is_dragging_preview: bool = false
+var _user_rotated_preview: bool = false
+var _radar_chart: RadarChart = null
+var _difficulty_btn: Button = null
+var _time_btn: Button = null
+var _practice_btn: Button = null
+var _boss_btn: Button = null
+var _settings_btn: Button = null
+var _settings_panel: PanelContainer = null
+var _sfx_btn: Button = null
+var _haptics_btn: Button = null
+var _perf_btn: Button = null
+var _cam_btn: Button = null
+var _weather_btn: Button = null
+var _division_badge: Label = null
+var _league_label: Label = null
+var _match_setup_panel: PanelContainer = null
+var _ms_preview_card: PanelContainer = null
+var _ms_preview_label: Label = null
+var _ms_env: Environment = null
+var _ms_sun: DirectionalLight3D = null
+var _ms_lamp_mat: StandardMaterial3D = null
+var _ms_cage_group: Node3D = null
+var _ms_court_group: Node3D = null
+var _ms_grand_group: Node3D = null
+var _ms_weather_2d: Control = null
+var _ms_format_btn: Button = null
+
+class WeatherOverlay2D extends Control:
+	var weather_mode: int = 0 # 0=CLEAR, 1=RAIN, 2=SNOW
+	var _t: float = 0.0
+	func _process(delta: float) -> void:
+		if visible and weather_mode > 0:
+			_t += delta
+			queue_redraw()
+	func _draw() -> void:
+		if weather_mode == 1:
+			# Crisp 2D diagonal rain streaks (zero GPU overhead)
+			var col: Color = Color(0.75, 0.90, 1.0, 0.55)
+			for i in range(32):
+				var fi: float = float(i)
+				var x: float = fmod(fi * 37.3 + _t * 95.0, size.x + 20.0) - 10.0
+				var y: float = fmod(fi * 23.7 + _t * 280.0, size.y + 20.0) - 10.0
+				draw_line(Vector2(x, y), Vector2(x - 4.0, y + 14.0), col, 1.3)
+		elif weather_mode == 2:
+			# Gentle 2D drifting snowflakes
+			var col: Color = Color(0.95, 0.98, 1.0, 0.80)
+			for i in range(36):
+				var fi: float = float(i)
+				var x: float = fmod(fi * 41.1 + sin(_t * 1.8 + fi) * 14.0 + size.x, size.x)
+				var y: float = fmod(fi * 19.3 + _t * 42.0, size.y)
+				draw_circle(Vector2(x, y), 2.0 + fmod(fi, 1.5), col)
+var _ms_stadium_btn: Button = null
+var _ms_pos_btn: Button = null
+var _ms_diff_btn: Button = null
+var _ms_time_btn: Button = null
+var _ms_wx_btn: Button = null
+
+func _ready() -> void:
+	if create_modal != null:
+		create_modal.visible = false
+
+	if role_option != null:
+		role_option.clear()
+		for r in ROLES:
+			role_option.add_item(r)
+
+	if upgrade_tab_btn != null:
+		upgrade_tab_btn.pressed.connect(func():
+			_active_right_tab = 0
+			_update_right_panel_tabs()
+		)
+	if customize_tab_btn != null:
+		customize_tab_btn.pressed.connect(func():
+			_active_right_tab = 1
+			_update_right_panel_tabs()
+		)
+
+	_setup_shop_tab()
+
+	if play_btn != null:
+		play_btn.pressed.connect(_on_play_pressed)
+	if play_online_btn != null:
+		play_online_btn.pressed.connect(_on_play_online_pressed)
+	if confirm_create_btn != null:
+		confirm_create_btn.pressed.connect(_on_confirm_create)
+	if cancel_create_btn != null:
+		cancel_create_btn.pressed.connect(func(): create_modal.visible = false)
+
+	_apply_modern_theme()
+	_setup_radar_chart()
+	_setup_league_and_difficulty_ui()
+	_setup_settings_modal()
+	_setup_match_setup_modal()
+	_refresh_ui()
+	call_deferred("_setup_locker_room_preview")
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if _match_setup_panel != null and _match_setup_panel.visible:
+			_match_setup_panel.visible = false
+		elif _settings_panel != null and _settings_panel.visible:
+			_settings_panel.visible = false
+		elif create_modal != null and create_modal.visible:
+			create_modal.visible = false
+
+func _setup_match_setup_modal() -> void:
+	_match_setup_panel = PanelContainer.new()
+	_match_setup_panel.name = "MatchSetupPanel"
+	_match_setup_panel.visible = false
+	_match_setup_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_match_setup_panel.offset_left = -245.0
+	_match_setup_panel.offset_top = -255.0
+	_match_setup_panel.offset_right = 245.0
+	_match_setup_panel.offset_bottom = 255.0
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.09, 0.14, 0.97)
+	sb.border_color = Color(0.22, 0.94, 0.68, 0.85)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(16)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 16
+	sb.content_margin_bottom = 16
+	_match_setup_panel.add_theme_stylebox_override("panel", sb)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	_match_setup_panel.add_child(vbox)
+
+	var title: Label = Label.new()
+	title.text = "MATCH SETUP"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color(0.32, 0.95, 0.62, 1.0))
+	vbox.add_child(title)
+
+	# Live 3/4 Angled 3D Miniature Stadium & Weather Preview
+	_ms_preview_card = PanelContainer.new()
+	_ms_preview_card.custom_minimum_size = Vector2(420, 148)
+	var card_sb: StyleBoxFlat = StyleBoxFlat.new()
+	card_sb.bg_color = Color(0.03, 0.06, 0.10, 1.0)
+	card_sb.border_color = Color(0.28, 0.92, 0.68, 0.7)
+	card_sb.set_border_width_all(2)
+	card_sb.set_corner_radius_all(10)
+	_ms_preview_card.add_theme_stylebox_override("panel", card_sb)
+
+	var vpc: SubViewportContainer = SubViewportContainer.new()
+	vpc.stretch = true
+	vpc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vpc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var vp: SubViewport = SubViewport.new()
+	vp.own_world_3d = true
+	vp.size = Vector2i(420, 148)
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vpc.add_child(vp)
+	_ms_preview_card.add_child(vpc)
+	_build_mini_stadium_3d(vp)
+
+	var wx2d: WeatherOverlay2D = WeatherOverlay2D.new()
+	wx2d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ms_preview_card.add_child(wx2d)
+	_ms_weather_2d = wx2d
+
+	_ms_preview_label = Label.new()
+	_ms_preview_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_ms_preview_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_ms_preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ms_preview_label.add_theme_font_size_override("font_size", 12)
+	_ms_preview_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.95))
+	_ms_preview_label.add_theme_constant_override("outline_size", 4)
+	_ms_preview_label.add_theme_color_override("font_outline_color", Color(0.02, 0.05, 0.10, 0.92))
+	_ms_preview_card.add_child(_ms_preview_label)
+	vbox.add_child(_ms_preview_card)
+
+	_ms_format_btn = Button.new()
+	_ms_format_btn.custom_minimum_size = Vector2(0, 38)
+	_ms_format_btn.focus_mode = Control.FOCUS_NONE
+	_ms_format_btn.pressed.connect(func():
+		if GameManager != null:
+			var cur_s: int = int(GameManager.get("team_size"))
+			var next_s: int = 7 if cur_s == 5 else (11 if cur_s == 7 else 5)
+			GameManager.set("team_size", next_s)
+		_refresh_match_setup_ui()
+	)
+	vbox.add_child(_ms_format_btn)
+
+	_ms_stadium_btn = Button.new()
+	_ms_stadium_btn.custom_minimum_size = Vector2(0, 38)
+	_ms_stadium_btn.focus_mode = Control.FOCUS_NONE
+	_ms_stadium_btn.pressed.connect(func():
+		if GameManager != null:
+			var cur_st: int = int(GameManager.get("selected_stadium"))
+			GameManager.set("selected_stadium", (cur_st + 1) % 3)
+		_refresh_match_setup_ui()
+	)
+	vbox.add_child(_ms_stadium_btn)
+
+	_ms_pos_btn = Button.new()
+	_ms_pos_btn.custom_minimum_size = Vector2(0, 38)
+	_ms_pos_btn.focus_mode = Control.FOCUS_NONE
+	_ms_pos_btn.pressed.connect(func():
+		if ProfileManager != null:
+			var prof: Dictionary = ProfileManager.get_active_profile()
+			var cur_r: String = str(prof.get("role", "FWD"))
+			var idx: int = ROLES.find(cur_r)
+			prof["role"] = ROLES[(idx + 1) % ROLES.size()]
+			if ProfileManager.has_method("save_profiles"):
+				ProfileManager.save_profiles()
+			_refresh_ui()
+		_refresh_match_setup_ui()
+	)
+	vbox.add_child(_ms_pos_btn)
+
+	_ms_diff_btn = Button.new()
+	_ms_diff_btn.custom_minimum_size = Vector2(0, 38)
+	_ms_diff_btn.focus_mode = Control.FOCUS_NONE
+	_ms_diff_btn.pressed.connect(func():
+		_on_cycle_difficulty()
+		_refresh_match_setup_ui()
+	)
+	vbox.add_child(_ms_diff_btn)
+
+	var env_row: HBoxContainer = HBoxContainer.new()
+	env_row.add_theme_constant_override("separation", 10)
+	_ms_time_btn = Button.new()
+	_ms_time_btn.custom_minimum_size = Vector2(0, 38)
+	_ms_time_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ms_time_btn.focus_mode = Control.FOCUS_NONE
+	_ms_time_btn.pressed.connect(func():
+		_on_cycle_time()
+		_refresh_match_setup_ui()
+	)
+	env_row.add_child(_ms_time_btn)
+
+	_ms_wx_btn = Button.new()
+	_ms_wx_btn.custom_minimum_size = Vector2(0, 38)
+	_ms_wx_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ms_wx_btn.focus_mode = Control.FOCUS_NONE
+	_ms_wx_btn.pressed.connect(func():
+		if GameManager != null:
+			var cur_w: int = int(GameManager.get("weather_mode"))
+			GameManager.set("weather_mode", (cur_w + 1) % 3)
+		_refresh_match_setup_ui()
+	)
+	env_row.add_child(_ms_wx_btn)
+	vbox.add_child(env_row)
+
+	var btn_row: HBoxContainer = HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 12)
+	var cancel_b: Button = Button.new()
+	cancel_b.custom_minimum_size = Vector2(120, 46)
+	cancel_b.focus_mode = Control.FOCUS_NONE
+	cancel_b.text = "CANCEL"
+	cancel_b.pressed.connect(func(): _match_setup_panel.visible = false)
+	btn_row.add_child(cancel_b)
+
+	var kick_b: Button = Button.new()
+	kick_b.custom_minimum_size = Vector2(0, 46)
+	kick_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kick_b.focus_mode = Control.FOCUS_NONE
+	kick_b.text = "KICK OFF!"
+	_style_cta_button(kick_b, Color(0.12, 0.74, 0.42, 1.0), Color(0.18, 0.88, 0.52, 1.0))
+	kick_b.pressed.connect(_launch_offline_match)
+	btn_row.add_child(kick_b)
+	vbox.add_child(btn_row)
+
+	add_child(_match_setup_panel)
+	_refresh_match_setup_ui()
+
+func _refresh_match_setup_ui() -> void:
+	if _ms_format_btn != null and GameManager != null:
+		var ts: int = int(GameManager.get("team_size"))
+		if ts != 5 and ts != 7 and ts != 11:
+			ts = 5
+		_ms_format_btn.text = "FORMAT: %dv%d" % [ts, ts]
+	if _ms_stadium_btn != null and GameManager != null:
+		var st_name: String = GameManager.get_stadium_name() if GameManager.has_method("get_stadium_name") else "STREET CAGE"
+		_ms_stadium_btn.text = "STADIUM: %s" % st_name
+	if _ms_pos_btn != null and ProfileManager != null:
+		var prof: Dictionary = ProfileManager.get_active_profile()
+		_ms_pos_btn.text = "YOUR POSITION: %s" % str(prof.get("role", "FWD"))
+	if _ms_diff_btn != null and GameManager != null and GameManager.has_method("get_ai_difficulty_name"):
+		_ms_diff_btn.text = "DIFFICULTY: %s" % GameManager.get_ai_difficulty_name()
+	if _ms_time_btn != null and GameManager != null and GameManager.has_method("get_stadium_time_name"):
+		_ms_time_btn.text = "TIME: %s" % GameManager.get_stadium_time_name()
+	if _ms_wx_btn != null and GameManager != null and GameManager.has_method("get_weather_name"):
+		_ms_wx_btn.text = "WX: %s" % GameManager.get_weather_name()
+
+	if _ms_preview_card != null and _ms_preview_label != null and GameManager != null:
+		var st_idx: int = int(GameManager.get("selected_stadium"))
+		var t_idx: int = int(GameManager.get("stadium_time_mode"))
+		var w_idx: int = int(GameManager.get("weather_mode"))
+		var st_name: String = GameManager.get_stadium_name() if GameManager.has_method("get_stadium_name") else "STREET CAGE"
+		var t_name: String = GameManager.get_stadium_time_name() if GameManager.has_method("get_stadium_time_name") else "DAY"
+		var w_name: String = GameManager.get_weather_name() if GameManager.has_method("get_weather_name") else "CLEAR"
+		_ms_preview_label.text = "  %s  •  %s  •  %s" % [st_name, t_name, w_name]
+
+		# Toggle stadium 3D style
+		if _ms_cage_group != null:
+			_ms_cage_group.visible = (st_idx == 0)
+		if _ms_court_group != null:
+			_ms_court_group.visible = (st_idx == 1)
+		if _ms_grand_group != null:
+			_ms_grand_group.visible = (st_idx == 2)
+
+		# Update live lighting & sky for DAY / SUNSET / NIGHT
+		if _ms_env != null and _ms_sun != null:
+			if t_idx == 0: # DAY
+				_ms_env.background_color = Color(0.32, 0.68, 0.95, 1.0)
+				_ms_env.ambient_light_color = Color(0.85, 0.92, 1.0, 1.0)
+				_ms_env.ambient_light_energy = 0.85
+				_ms_sun.light_color = Color(1.0, 0.98, 0.92, 1.0)
+				_ms_sun.light_energy = 1.2
+			elif t_idx == 1: # SUNSET
+				_ms_env.background_color = Color(0.82, 0.42, 0.28, 1.0)
+				_ms_env.ambient_light_color = Color(1.0, 0.72, 0.55, 1.0)
+				_ms_env.ambient_light_energy = 0.72
+				_ms_sun.light_color = Color(1.0, 0.68, 0.35, 1.0)
+				_ms_sun.light_energy = 1.1
+			else: # NIGHT
+				_ms_env.background_color = Color(0.03, 0.05, 0.14, 1.0)
+				_ms_env.ambient_light_color = Color(0.35, 0.45, 0.68, 1.0)
+				_ms_env.ambient_light_energy = 0.55
+				_ms_sun.light_color = Color(0.82, 0.90, 1.0, 1.0)
+				_ms_sun.light_energy = 0.85
+		if _ms_lamp_mat != null:
+			_ms_lamp_mat.emission_energy_multiplier = 5.5 if t_idx == 2 else (2.5 if t_idx == 1 else 0.6)
+		if _ms_weather_2d != null:
+			_ms_weather_2d.set("weather_mode", w_idx)
+			_ms_weather_2d.queue_redraw()
+
+func _build_mini_stadium_3d(vp: SubViewport) -> void:
+	var stage: Node3D = Node3D.new()
+	vp.add_child(stage)
+
+	var we: WorldEnvironment = WorldEnvironment.new()
+	_ms_env = Environment.new()
+	_ms_env.background_mode = Environment.BG_COLOR
+	_ms_env.background_color = Color(0.32, 0.68, 0.95, 1.0)
+	_ms_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_ms_env.ambient_light_energy = 0.85
+	we.environment = _ms_env
+	stage.add_child(we)
+
+	_ms_sun = DirectionalLight3D.new()
+	_ms_sun.rotation_degrees = Vector3(-42.0, 32.0, 0.0)
+	_ms_sun.shadow_enabled = false
+	stage.add_child(_ms_sun)
+
+	# 3/4 angled aerial camera ("سه رخ")
+	var cam: Camera3D = Camera3D.new()
+	cam.fov = 38.0
+	cam.current = true
+	stage.add_child(cam)
+	cam.look_at_from_position(Vector3(9.5, 6.8, 10.2), Vector3(0.0, 0.3, 0.0), Vector3.UP)
+
+	# Miniature green striped pitch (7.5m wide x 12m long)
+	var pitch_mat_a: StandardMaterial3D = StandardMaterial3D.new()
+	pitch_mat_a.albedo_color = Color(0.14, 0.56, 0.26, 1.0)
+	var pitch_mat_b: StandardMaterial3D = StandardMaterial3D.new()
+	pitch_mat_b.albedo_color = Color(0.11, 0.48, 0.22, 1.0)
+	for i in range(6):
+		var stripe: MeshInstance3D = MeshInstance3D.new()
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = Vector3(7.5, 0.1, 2.0)
+		stripe.mesh = bm
+		stripe.position = Vector3(0.0, -0.05, -5.0 + float(i) * 2.0)
+		stripe.material_override = pitch_mat_a if (i % 2 == 0) else pitch_mat_b
+		stage.add_child(stripe)
+
+	# Crisp white pitch lines + 2 goals
+	var white_mat: StandardMaterial3D = StandardMaterial3D.new()
+	white_mat.albedo_color = Color(0.96, 0.98, 1.0, 1.0)
+	var mid_line: MeshInstance3D = MeshInstance3D.new()
+	var mlm: BoxMesh = BoxMesh.new()
+	mlm.size = Vector3(7.4, 0.02, 0.08)
+	mid_line.mesh = mlm
+	mid_line.position = Vector3(0.0, 0.01, 0.0)
+	mid_line.material_override = white_mat
+	stage.add_child(mid_line)
+
+	for gz in [-5.9, 5.9]:
+		var goal: MeshInstance3D = MeshInstance3D.new()
+		var gm: BoxMesh = BoxMesh.new()
+		gm.size = Vector3(2.2, 0.85, 0.5)
+		goal.mesh = gm
+		goal.position = Vector3(0.0, 0.42, gz)
+		goal.material_override = white_mat
+		stage.add_child(goal)
+
+	# 4 Corner Floodlights
+	var pole_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pole_mat.albedo_color = Color(0.25, 0.28, 0.34, 1.0)
+	_ms_lamp_mat = StandardMaterial3D.new()
+	_ms_lamp_mat.albedo_color = Color(1.0, 0.98, 0.85, 1.0)
+	_ms_lamp_mat.emission_enabled = true
+	_ms_lamp_mat.emission = Color(1.0, 0.95, 0.80, 1.0)
+	for cx in [-4.2, 4.2]:
+		for cz in [-6.4, 6.4]:
+			var pole: MeshInstance3D = MeshInstance3D.new()
+			var pm: CylinderMesh = CylinderMesh.new()
+			pm.top_radius = 0.06
+			pm.bottom_radius = 0.08
+			pm.height = 3.2
+			pole.mesh = pm
+			pole.position = Vector3(cx, 1.6, cz)
+			pole.material_override = pole_mat
+			stage.add_child(pole)
+
+			var lamp: MeshInstance3D = MeshInstance3D.new()
+			var lm: BoxMesh = BoxMesh.new()
+			lm.size = Vector3(0.5, 0.22, 0.22)
+			lamp.mesh = lm
+			lamp.position = Vector3(cx, 3.25, cz)
+			lamp.material_override = _ms_lamp_mat
+			stage.add_child(lamp)
+
+	# Style 0: STREET CAGE (low translucent side boards + compact stands)
+	_ms_cage_group = Node3D.new()
+	stage.add_child(_ms_cage_group)
+	var board_mat: StandardMaterial3D = StandardMaterial3D.new()
+	board_mat.albedo_color = Color(0.10, 0.24, 0.44, 1.0)
+	for sx in [-3.85, 3.85]:
+		var b: MeshInstance3D = MeshInstance3D.new()
+		var bmesh: BoxMesh = BoxMesh.new()
+		bmesh.size = Vector3(0.15, 0.55, 12.0)
+		b.mesh = bmesh
+		b.position = Vector3(sx, 0.28, 0.0)
+		b.material_override = board_mat
+		_ms_cage_group.add_child(b)
+
+	# Style 1: FOOTBALL COURT (warm urban court surround)
+	_ms_court_group = Node3D.new()
+	_ms_court_group.visible = false
+	stage.add_child(_ms_court_group)
+	var court_mat: StandardMaterial3D = StandardMaterial3D.new()
+	court_mat.albedo_color = Color(0.68, 0.34, 0.18, 1.0)
+	for sx in [-4.1, 4.1]:
+		var wall: MeshInstance3D = MeshInstance3D.new()
+		var wm: BoxMesh = BoxMesh.new()
+		wm.size = Vector3(0.3, 1.1, 12.4)
+		wall.mesh = wm
+		wall.position = Vector3(sx, 0.55, 0.0)
+		wall.material_override = court_mat
+		_ms_court_group.add_child(wall)
+
+	# Style 2: GRAND STADIUM (multi-tier stands)
+	_ms_grand_group = Node3D.new()
+	_ms_grand_group.visible = false
+	stage.add_child(_ms_grand_group)
+	var stand_mat: StandardMaterial3D = StandardMaterial3D.new()
+	stand_mat.albedo_color = Color(0.18, 0.22, 0.30, 1.0)
+	for sx in [-4.8, 4.8]:
+		for tier in range(2):
+			var st: MeshInstance3D = MeshInstance3D.new()
+			var stm: BoxMesh = BoxMesh.new()
+			stm.size = Vector3(1.1, 0.7 + float(tier) * 0.7, 12.8)
+			st.mesh = stm
+			st.position = Vector3(sx + signf(sx) * float(tier) * 0.9, 0.35 + float(tier) * 0.6, 0.0)
+			st.material_override = stand_mat
+			_ms_grand_group.add_child(st)
+
+func _setup_settings_modal() -> void:
+	var header: HBoxContainer = get_node_or_null("Margin/RootVBox/Header") as HBoxContainer
+	if header != null:
+		_division_badge = Label.new()
+		_division_badge.name = "DivisionBadge"
+		_division_badge.text = "★ BRONZE"
+		_division_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_division_badge.add_theme_font_size_override("font_size", 16)
+		if ResourceLoader.exists("res://assets/fonts/Sora-VF.subset.woff2"):
+			_division_badge.add_theme_font_override("font", load("res://assets/fonts/Sora-VF.subset.woff2"))
+		header.add_child(_division_badge)
+		header.move_child(_division_badge, 1)
+
+		_settings_btn = Button.new()
+		_settings_btn.name = "SettingsBtn"
+		_settings_btn.custom_minimum_size = Vector2(120, 40)
+		_settings_btn.focus_mode = Control.FOCUS_NONE
+		_settings_btn.text = "SETTINGS"
+		_settings_btn.pressed.connect(func():
+			_refresh_settings_ui()
+			if _settings_panel != null:
+				_settings_panel.visible = true
+		)
+		header.add_child(_settings_btn)
+
+	_settings_panel = PanelContainer.new()
+	_settings_panel.name = "SettingsPanel"
+	_settings_panel.visible = false
+	_settings_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_settings_panel.offset_left = -220.0
+	_settings_panel.offset_top = -170.0
+	_settings_panel.offset_right = 220.0
+	_settings_panel.offset_bottom = 170.0
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.09, 0.14, 0.96)
+	sb.border_color = Color(0.32, 0.95, 0.62, 0.7)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(16)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 18
+	sb.content_margin_bottom = 18
+	_settings_panel.add_theme_stylebox_override("panel", sb)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	_settings_panel.add_child(vbox)
+
+	var title: Label = Label.new()
+	title.text = "SETTINGS"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	vbox.add_child(title)
+
+	_sfx_btn = Button.new()
+	_sfx_btn.custom_minimum_size = Vector2(0, 42)
+	_sfx_btn.focus_mode = Control.FOCUS_NONE
+	_sfx_btn.pressed.connect(func():
+		var cur: bool = bool(_get_setting("sfx_enabled", true))
+		_patch_setting({"sfx_enabled": not cur})
+	)
+	vbox.add_child(_sfx_btn)
+
+	_haptics_btn = Button.new()
+	_haptics_btn.custom_minimum_size = Vector2(0, 42)
+	_haptics_btn.focus_mode = Control.FOCUS_NONE
+	_haptics_btn.pressed.connect(func():
+		var cur: bool = bool(_get_setting("haptics_enabled", true))
+		_patch_setting({"haptics_enabled": not cur})
+	)
+	vbox.add_child(_haptics_btn)
+
+	_perf_btn = Button.new()
+	_perf_btn.custom_minimum_size = Vector2(0, 42)
+	_perf_btn.focus_mode = Control.FOCUS_NONE
+	_perf_btn.pressed.connect(func():
+		var cur: bool = bool(_get_setting("performance_mode", false))
+		_patch_setting({"performance_mode": not cur})
+	)
+	vbox.add_child(_perf_btn)
+
+	_cam_btn = Button.new()
+	_cam_btn.custom_minimum_size = Vector2(0, 42)
+	_cam_btn.focus_mode = Control.FOCUS_NONE
+	_cam_btn.pressed.connect(func():
+		var cur: int = int(_get_setting("default_camera", 0))
+		_patch_setting({"default_camera": (cur + 1) % 4})
+	)
+	vbox.add_child(_cam_btn)
+
+	_weather_btn = Button.new()
+	_weather_btn.custom_minimum_size = Vector2(0, 40)
+	_weather_btn.focus_mode = Control.FOCUS_NONE
+	_weather_btn.pressed.connect(func():
+		if GameManager != null:
+			var cur_w: int = int(GameManager.get("weather_mode"))
+			GameManager.set("weather_mode", (cur_w + 1) % 3)
+		_refresh_settings_ui()
+	)
+	vbox.add_child(_weather_btn)
+
+	var close_btn: Button = Button.new()
+	close_btn.custom_minimum_size = Vector2(0, 42)
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.text = "CLOSE"
+	close_btn.pressed.connect(func(): _settings_panel.visible = false)
+	vbox.add_child(close_btn)
+
+	add_child(_settings_panel)
+	_refresh_settings_ui()
+
+func _get_setting(key: String, default_val: Variant) -> Variant:
+	if ProfileManager != null:
+		var st: Variant = ProfileManager.get("settings")
+		if st is Dictionary:
+			return st.get(key, default_val)
+	return default_val
+
+func _patch_setting(patch: Dictionary) -> void:
+	if ProfileManager != null and ProfileManager.has_method("update_settings"):
+		ProfileManager.update_settings(patch)
+	_refresh_settings_ui()
+
+func _refresh_settings_ui() -> void:
+	var cam_names: Array[String] = ["THIRD_PERSON", "BROADCAST", "PRO_HIGH", "TOP_DOWN"]
+	if _sfx_btn != null:
+		_sfx_btn.text = "SFX AUDIO: %s" % ("ON" if bool(_get_setting("sfx_enabled", true)) else "OFF")
+	if _haptics_btn != null:
+		_haptics_btn.text = "VIBRATION (HAPTICS): %s" % ("ON" if bool(_get_setting("haptics_enabled", true)) else "OFF")
+	if _perf_btn != null:
+		_perf_btn.text = "GRAPHICS: %s" % ("PERFORMANCE (30 FPS)" if bool(_get_setting("performance_mode", false)) else "HIGH (60 FPS)")
+	if _cam_btn != null:
+		var cid: int = clampi(int(_get_setting("default_camera", 0)), 0, 3)
+		_cam_btn.text = "DEFAULT CAMERA: %s" % cam_names[cid]
+	if _weather_btn != null:
+		var w_name: String = GameManager.get_weather_name() if (GameManager != null and GameManager.has_method("get_weather_name")) else "CLEAR"
+		_weather_btn.text = "WEATHER: %s" % w_name
+
+func _apply_modern_theme() -> void:
+	var body_font: Font = load("res://assets/fonts/Figtree-VF.subset.woff2") if ResourceLoader.exists("res://assets/fonts/Figtree-VF.subset.woff2") else null
+	var display_font: Font = load("res://assets/fonts/Sora-VF.subset.woff2") if ResourceLoader.exists("res://assets/fonts/Sora-VF.subset.woff2") else null
+
+	if body_font != null:
+		var ui_theme: Theme = Theme.new()
+		ui_theme.default_font = body_font
+		ui_theme.default_font_size = 15
+		theme = ui_theme
+
+	if display_font != null:
+		var title_lbl: Label = get_node_or_null("Margin/RootVBox/Header/TitleLabel") as Label
+		if title_lbl != null:
+			title_lbl.add_theme_font_override("font", display_font)
+			title_lbl.add_theme_color_override("font_color", Color(0.32, 0.95, 0.62, 1.0))
+		if credits_label != null:
+			credits_label.add_theme_font_override("font", display_font)
+			credits_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30, 1.0))
+		if play_btn != null:
+			play_btn.add_theme_font_override("font", display_font)
+		if play_online_btn != null:
+			play_online_btn.add_theme_font_override("font", display_font)
+
+	# Top glowing emerald/cyan broadcast accent bar
+	var top_bar_accent: ColorRect = ColorRect.new()
+	top_bar_accent.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_bar_accent.offset_bottom = 3.0
+	top_bar_accent.color = Color(0.22, 0.94, 0.68, 0.95)
+	top_bar_accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(top_bar_accent)
+
+	# Sleek dark-glass rounded panels
+	var panel_paths: Array[String] = [
+		"Margin/RootVBox/BodyHBox/RosterPanel",
+		"Margin/RootVBox/BodyHBox/PreviewPanel",
+		"Margin/RootVBox/BodyHBox/UpgradePanel",
+		"CreateModal"
+	]
+	for p_path in panel_paths:
+		var p: PanelContainer = get_node_or_null(p_path) as PanelContainer
+		if p != null:
+			var sb: StyleBoxFlat = StyleBoxFlat.new()
+			sb.bg_color = Color(0.04, 0.09, 0.14, 0.94)
+			sb.border_color = Color(0.25, 0.80, 0.92, 0.38)
+			sb.set_border_width_all(2)
+			sb.set_corner_radius_all(16)
+			sb.content_margin_left = 10
+			sb.content_margin_right = 10
+			sb.content_margin_top = 8
+			sb.content_margin_bottom = 8
+			p.add_theme_stylebox_override("panel", sb)
+
+	# Gold/Cyan FUT-style border on Active Roster Panel
+	var roster_panel: PanelContainer = get_node_or_null("Margin/RootVBox/BodyHBox/RosterPanel") as PanelContainer
+	if roster_panel != null:
+		var rsb: StyleBoxFlat = roster_panel.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+		rsb.border_color = Color(1.0, 0.84, 0.28, 0.55)
+		roster_panel.add_theme_stylebox_override("panel", rsb)
+
+	# Subtle holo shader on 3D Locker Room preview panel + DRAG 360° pill hint
+	var preview_panel: PanelContainer = get_node_or_null("Margin/RootVBox/BodyHBox/PreviewPanel") as PanelContainer
+	if preview_panel != null:
+		if ResourceLoader.exists("res://shaders/holo_panel.gdshader"):
+			var holo_mat: ShaderMaterial = ShaderMaterial.new()
+			holo_mat.shader = load("res://shaders/holo_panel.gdshader")
+			preview_panel.material = holo_mat
+		var drag_hint: Label = Label.new()
+		drag_hint.text = "⟲ DRAG 360°"
+		drag_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		drag_hint.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		drag_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		drag_hint.add_theme_font_size_override("font_size", 12)
+		drag_hint.add_theme_color_override("font_color", Color(0.70, 0.92, 1.0, 0.72))
+		preview_panel.add_child(drag_hint)
+
+	# Accent CTA buttons
+	_style_cta_button(play_btn, Color(0.12, 0.72, 0.42, 1.0), Color(0.18, 0.86, 0.50, 1.0))
+	_style_cta_button(play_online_btn, Color(0.10, 0.50, 0.88, 1.0), Color(0.16, 0.62, 0.98, 1.0))
+
+func _style_cta_button(btn: Button, bg: Color, hover_bg: Color) -> void:
+	if btn == null:
+		return
+	var normal: StyleBoxFlat = StyleBoxFlat.new()
+	normal.bg_color = bg
+	normal.set_corner_radius_all(12)
+	normal.border_color = Color(1.0, 1.0, 1.0, 0.28)
+	normal.set_border_width_all(2)
+	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
+	hover.bg_color = hover_bg
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", hover)
+
+func _setup_radar_chart() -> void:
+	var roster_vbox: VBoxContainer = $Margin/RootVBox/BodyHBox/RosterPanel/RosterVBox
+	if roster_vbox != null:
+		_radar_chart = RadarChart.new()
+		_radar_chart.custom_minimum_size = Vector2(200, 140)
+		roster_vbox.add_child(_radar_chart)
+
+func _update_radar_chart(profile: Dictionary) -> void:
+	if _radar_chart == null or ProfileManager == null:
+		return
+	var eff: Dictionary = ProfileManager.get_effective_attributes(profile) if ProfileManager.has_method("get_effective_attributes") else profile.get("attributes", {})
+	var ovr: float = ProfileManager.get_overall_rating_10(eff) if ProfileManager.has_method("get_overall_rating_10") else 5.0
+	_radar_chart.set_stats(eff, ovr)
+
+func _setup_league_and_difficulty_ui() -> void:
+	var footer: HBoxContainer = $Margin/RootVBox/Footer
+	if footer != null:
+		_practice_btn = Button.new()
+		_practice_btn.custom_minimum_size = Vector2(130, 46)
+		_practice_btn.focus_mode = Control.FOCUS_NONE
+		_practice_btn.add_theme_font_size_override("font_size", 16)
+		_practice_btn.text = "PRACTICE"
+		_style_cta_button(_practice_btn, Color(0.55, 0.36, 0.85, 1.0), Color(0.68, 0.46, 0.96, 1.0))
+		_practice_btn.pressed.connect(_on_practice_pressed)
+		footer.add_child(_practice_btn)
+
+		_boss_btn = Button.new()
+		_boss_btn.custom_minimum_size = Vector2(132, 46)
+		_boss_btn.focus_mode = Control.FOCUS_NONE
+		_boss_btn.add_theme_font_size_override("font_size", 15)
+		_boss_btn.text = "BOSS DUEL"
+		_style_cta_button(_boss_btn, Color(0.88, 0.52, 0.10, 1.0), Color(1.0, 0.65, 0.16, 1.0))
+		_boss_btn.pressed.connect(_on_boss_duel_pressed)
+		footer.add_child(_boss_btn)
+
+		_difficulty_btn = Button.new()
+		_difficulty_btn.custom_minimum_size = Vector2(150, 46)
+		_difficulty_btn.focus_mode = Control.FOCUS_NONE
+		_difficulty_btn.add_theme_font_size_override("font_size", 15)
+		_difficulty_btn.pressed.connect(_on_cycle_difficulty)
+		footer.add_child(_difficulty_btn)
+
+		_time_btn = Button.new()
+		_time_btn.custom_minimum_size = Vector2(130, 46)
+		_time_btn.focus_mode = Control.FOCUS_NONE
+		_time_btn.add_theme_font_size_override("font_size", 15)
+		_time_btn.pressed.connect(_on_cycle_time)
+		footer.add_child(_time_btn)
+
+	var root_vbox: VBoxContainer = $Margin/RootVBox
+	if root_vbox != null:
+		_league_label = Label.new()
+		_league_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_league_label.add_theme_font_size_override("font_size", 16)
+		_league_label.add_theme_color_override("font_color", Color(0.98, 0.84, 0.35, 1.0))
+		root_vbox.add_child(_league_label)
+		root_vbox.move_child(_league_label, 1)
+
+func _on_practice_pressed() -> void:
+	if NetworkManager != null and NetworkManager.has_method("disconnect_match") and NetworkManager.is_online():
+		NetworkManager.disconnect_match()
+	if GameManager != null:
+		GameManager.set("is_practice_mode", true)
+		GameManager.set("is_boss_duel", false)
+	get_tree().change_scene_to_file("res://ui/LoadingScreen.tscn")
+
+func _on_boss_duel_pressed() -> void:
+	if NetworkManager != null and NetworkManager.has_method("disconnect_match") and NetworkManager.is_online():
+		NetworkManager.disconnect_match()
+	if GameManager != null:
+		GameManager.set("is_practice_mode", false)
+		GameManager.set("is_boss_duel", true)
+	get_tree().change_scene_to_file("res://ui/LoadingScreen.tscn")
+
+func _on_cycle_difficulty() -> void:
+	if GameManager != null:
+		GameManager.ai_difficulty = (int(GameManager.ai_difficulty) + 1) % 3
+		_update_league_and_difficulty_ui()
+
+func _on_cycle_time() -> void:
+	if GameManager != null:
+		var cur_t: int = int(GameManager.get("stadium_time_mode"))
+		GameManager.set("stadium_time_mode", (cur_t + 1) % 3)
+		_update_league_and_difficulty_ui()
+
+func _update_league_and_difficulty_ui() -> void:
+	if _difficulty_btn != null and GameManager != null and GameManager.has_method("get_ai_difficulty_name"):
+		_difficulty_btn.text = "AI: %s" % GameManager.get_ai_difficulty_name()
+	if _time_btn != null and GameManager != null and GameManager.has_method("get_stadium_time_name"):
+		_time_btn.text = "TIME: %s" % GameManager.get_stadium_time_name()
+	if _league_label != null and ProfileManager != null:
+		var lg: Variant = ProfileManager.get("league")
+		var career: Variant = ProfileManager.get("career")
+		var txt: String = ""
+		if lg is Dictionary:
+			txt = "LEAGUE S%d (%d/%d) PTS: %d" % [
+				int(lg.get("season", 1)),
+				int(lg.get("matchday", 1)),
+				int(lg.get("total_matchdays", 5)),
+				int(lg.get("points", 0))
+			]
+		if career is Dictionary:
+			txt += "  |  TROPHIES: %d  |  GOALS: %d  |  BEST: %.1f" % [
+				int(career.get("league_titles", 0)),
+				int(career.get("total_goals", 0)),
+				float(career.get("best_rating", 0.0))
+			]
+		_league_label.text = txt
+
+func _process(delta: float) -> void:
+	if _preview_turntable != null and is_instance_valid(_preview_turntable) and not _user_rotated_preview:
+		_preview_turntable.rotation.y += delta * 0.45
+
+func _on_preview_gui_input(event: InputEvent) -> void:
+	if _preview_turntable == null or not is_instance_valid(_preview_turntable):
+		return
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_is_dragging_preview = mb.pressed
+			if mb.pressed:
+				_user_rotated_preview = true
+	elif event is InputEventMouseMotion and _is_dragging_preview:
+		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		_preview_turntable.rotation.y += mm.relative.x * 0.012
+	elif event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event as InputEventScreenDrag
+		_user_rotated_preview = true
+		_preview_turntable.rotation.y += sd.relative.x * 0.012
+
+func _setup_locker_room_preview() -> void:
+	var vpc: SubViewportContainer = $Margin/RootVBox/BodyHBox/PreviewPanel/PreviewViewportContainer
+	if vpc != null:
+		vpc.mouse_filter = Control.MOUSE_FILTER_STOP
+		vpc.gui_input.connect(_on_preview_gui_input)
+	if preview_stage == null:
+		return
+
+	# Clean stadium locker room environment
+	var world_env: WorldEnvironment = WorldEnvironment.new()
+	var env: Environment = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.08, 0.13, 0.22, 1.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.75, 0.82, 0.95, 1.0)
+	env.ambient_light_energy = 0.85
+	world_env.environment = env
+	preview_stage.add_child(world_env)
+
+	# Key light
+	var light: DirectionalLight3D = DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-35.0, 35.0, 0.0)
+	light.light_energy = 1.2
+	light.shadow_enabled = false
+	preview_stage.add_child(light)
+
+	# Camera
+	var cam: Camera3D = Camera3D.new()
+	cam.position = Vector3(0.0, 1.32, 3.15)
+	cam.fov = 38.0
+	cam.current = true
+	preview_stage.add_child(cam)
+	cam.look_at(Vector3(0.0, 0.95, 0.0), Vector3.UP)
+
+	# Emerald stadium turf backdrop floor under the pedestal
+	var turf_floor: MeshInstance3D = MeshInstance3D.new()
+	var turf_plane: PlaneMesh = PlaneMesh.new()
+	turf_plane.size = Vector2(14.0, 14.0)
+	turf_floor.mesh = turf_plane
+	turf_floor.position = Vector3(0.0, -0.145, 0.0)
+	var turf_mat: StandardMaterial3D = StandardMaterial3D.new()
+	turf_mat.albedo_color = Color(0.08, 0.34, 0.18, 1.0)
+	turf_mat.roughness = 0.85
+	turf_floor.material_override = turf_mat
+	preview_stage.add_child(turf_floor)
+
+	# Circular stadium pedestal
+	var pedestal: MeshInstance3D = MeshInstance3D.new()
+	var cyl: CylinderMesh = CylinderMesh.new()
+	cyl.top_radius = 0.82
+	cyl.bottom_radius = 0.92
+	cyl.height = 0.14
+	pedestal.mesh = cyl
+	pedestal.position = Vector3(0.0, -0.07, 0.0)
+	var ped_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ped_mat.albedo_color = Color(0.12, 0.20, 0.34, 1.0)
+	ped_mat.roughness = 0.35
+	pedestal.material_override = ped_mat
+	preview_stage.add_child(pedestal)
+
+	# Glowing cyan rim around stadium pedestal
+	var rim: MeshInstance3D = MeshInstance3D.new()
+	var rim_mesh: CylinderMesh = CylinderMesh.new()
+	rim_mesh.top_radius = 0.86
+	rim_mesh.bottom_radius = 0.86
+	rim_mesh.height = 0.025
+	rim.mesh = rim_mesh
+	rim.position = Vector3(0.0, 0.005, 0.0)
+	var rim_mat: StandardMaterial3D = StandardMaterial3D.new()
+	rim_mat.albedo_color = Color(0.22, 0.95, 0.85, 1.0)
+	rim_mat.emission_enabled = true
+	rim_mat.emission = Color(0.22, 0.95, 0.85, 1.0)
+	rim_mat.emission_energy_multiplier = 2.0
+	rim.material_override = rim_mat
+	preview_stage.add_child(rim)
+
+	# Turntable + preview footballer
+	_preview_turntable = Node3D.new()
+	preview_stage.add_child(_preview_turntable)
+
+	_preview_player = PLAYER_PREVIEW_SCENE.instantiate() as Node3D
+	_preview_player.set("team", MatchRules.TEAM_BLUE)
+	_preview_player.set("is_human", true)
+	_preview_player.set("role", "FWD")
+	_preview_turntable.add_child(_preview_player)
+	_preview_player.set_physics_process(false)
+	_preview_player.position = Vector3.ZERO
+	if ProfileManager != null:
+		_update_preview_player(ProfileManager.get_active_profile())
+
+func _update_preview_player(profile: Dictionary) -> void:
+	if _preview_player == null or not is_instance_valid(_preview_player):
+		return
+	var dna: Dictionary = profile.get("appearance", {}).duplicate(true)
+	dna["jersey_number"] = int(profile.get("jersey_number", 10))
+	if _preview_player.has_method("apply_appearance"):
+		_preview_player.apply_appearance(dna)
+
+func _refresh_ui() -> void:
+	if ProfileManager == null:
+		return
+
+	var profile: Dictionary = ProfileManager.get_active_profile()
+	if active_info_label != null:
+		var p_name: String = str(profile.get("name", "Player"))
+		var p_role: String = str(profile.get("role", "FWD"))
+		var p_num: int = int(profile.get("jersey_number", 10))
+		var p_lvl: int = int(profile.get("level", 1))
+		active_info_label.text = "%s  #%d  [%s]  LV %d" % [p_name, p_num, p_role, p_lvl]
+
+	if credits_label != null:
+		credits_label.text = "CREDITS: %d CR" % int(profile.get("credits", 0))
+
+	if _division_badge != null and ProfileManager.has_method("get_club_division"):
+		var div: Dictionary = ProfileManager.get_club_division()
+		_division_badge.text = "★ %s" % str(div.get("name", "BRONZE"))
+		_division_badge.add_theme_color_override("font_color", div.get("color", Color(0.85, 0.55, 0.32)))
+
+	_rebuild_slots_ui()
+	_rebuild_upgrade_lab_ui(profile)
+	_rebuild_customize_ui(profile)
+	_rebuild_shop_ui(profile)
+	_rebuild_quests_ui()
+	_rebuild_market_ui(profile)
+	_update_right_panel_tabs()
+	_update_preview_player(profile)
+	_update_radar_chart(profile)
+	_update_league_and_difficulty_ui()
+
+func _setup_shop_tab() -> void:
+	var tab_row: HBoxContainer = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/TabRow
+	var upgrade_vbox: VBoxContainer = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox
+	if upgrade_tab_btn != null:
+		upgrade_tab_btn.text = "UPGRADE"
+	if customize_tab_btn != null:
+		customize_tab_btn.text = "LOOK"
+	if tab_row != null:
+		_shop_tab_btn = Button.new()
+		_shop_tab_btn.custom_minimum_size = Vector2(0, 36)
+		_shop_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_shop_tab_btn.focus_mode = Control.FOCUS_NONE
+		_shop_tab_btn.text = "SHOP"
+		_shop_tab_btn.pressed.connect(func():
+			_active_right_tab = 2
+			_update_right_panel_tabs()
+		)
+		tab_row.add_child(_shop_tab_btn)
+
+		_quests_tab_btn = Button.new()
+		_quests_tab_btn.custom_minimum_size = Vector2(0, 36)
+		_quests_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_quests_tab_btn.focus_mode = Control.FOCUS_NONE
+		_quests_tab_btn.text = "QUESTS"
+		_quests_tab_btn.pressed.connect(func():
+			_active_right_tab = 3
+			_update_right_panel_tabs()
+		)
+		tab_row.add_child(_quests_tab_btn)
+
+		_market_tab_btn = Button.new()
+		_market_tab_btn.custom_minimum_size = Vector2(0, 36)
+		_market_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_market_tab_btn.focus_mode = Control.FOCUS_NONE
+		_market_tab_btn.text = "MARKET"
+		_market_tab_btn.pressed.connect(func():
+			_active_right_tab = 4
+			_update_right_panel_tabs()
+		)
+		tab_row.add_child(_market_tab_btn)
+
+	if upgrade_vbox != null:
+		_shop_scroll = ScrollContainer.new()
+		_shop_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_shop_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_shop_scroll.visible = false
+		_shop_box = VBoxContainer.new()
+		_shop_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_shop_box.add_theme_constant_override("separation", 8)
+		_shop_scroll.add_child(_shop_box)
+		upgrade_vbox.add_child(_shop_scroll)
+
+		_quests_scroll = ScrollContainer.new()
+		_quests_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_quests_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_quests_scroll.visible = false
+		_quests_box = VBoxContainer.new()
+		_quests_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_quests_box.add_theme_constant_override("separation", 12)
+		_quests_scroll.add_child(_quests_box)
+		upgrade_vbox.add_child(_quests_scroll)
+
+		_market_scroll = ScrollContainer.new()
+		_market_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_market_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_market_scroll.visible = false
+		_market_box = VBoxContainer.new()
+		_market_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_market_box.add_theme_constant_override("separation", 10)
+		_market_scroll.add_child(_market_box)
+		upgrade_vbox.add_child(_market_scroll)
+
+func _update_right_panel_tabs() -> void:
+	if stats_list != null:
+		stats_list.visible = (_active_right_tab == 0)
+	if customize_box != null:
+		customize_box.visible = (_active_right_tab == 1)
+	if _shop_scroll != null:
+		_shop_scroll.visible = (_active_right_tab == 2)
+	if _quests_scroll != null:
+		_quests_scroll.visible = (_active_right_tab == 3)
+	if _market_scroll != null:
+		_market_scroll.visible = (_active_right_tab == 4)
+	if upgrade_tab_btn != null:
+		upgrade_tab_btn.disabled = (_active_right_tab == 0)
+	if customize_tab_btn != null:
+		customize_tab_btn.disabled = (_active_right_tab == 1)
+	if _shop_tab_btn != null:
+		_shop_tab_btn.disabled = (_active_right_tab == 2)
+	if _quests_tab_btn != null:
+		_quests_tab_btn.disabled = (_active_right_tab == 3)
+	if _market_tab_btn != null:
+		_market_tab_btn.disabled = (_active_right_tab == 4)
+
+func _rebuild_shop_ui(profile: Dictionary) -> void:
+	if _shop_box == null or EconomyGateway == null:
+		return
+	for c in _shop_box.get_children():
+		c.queue_free()
+
+	var credits: int = int(profile.get("credits", 0))
+
+	# 0a. UNLOCK ALL (TEST) Button
+	if EconomyGateway.has_method("unlock_all_for_testing"):
+		var unlock_btn: Button = Button.new()
+		unlock_btn.custom_minimum_size = Vector2(0, 34)
+		unlock_btn.focus_mode = Control.FOCUS_NONE
+		unlock_btn.text = "🔓 UNLOCK ALL (TEST) +5000 CR"
+		_style_cta_button(unlock_btn, Color(0.75, 0.55, 0.08, 1.0), Color(0.95, 0.72, 0.14, 1.0))
+		unlock_btn.pressed.connect(func():
+			EconomyGateway.unlock_all_for_testing()
+			_refresh_ui()
+		)
+		_shop_box.add_child(unlock_btn)
+
+	# 0b. Mystery Pack Loot Crate Card
+	if EconomyGateway.has_method("open_mystery_pack"):
+		var pack_row: HBoxContainer = HBoxContainer.new()
+		pack_row.add_theme_constant_override("separation", 10)
+		var pack_lbl: Label = Label.new()
+		pack_lbl.text = "MYSTERY PACK (Stats / Credits / Epic Skins!)"
+		pack_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.25, 1.0))
+		pack_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pack_row.add_child(pack_lbl)
+
+		var pack_btn: Button = Button.new()
+		pack_btn.custom_minimum_size = Vector2(162, 36)
+		pack_btn.focus_mode = Control.FOCUS_NONE
+		pack_btn.text = "OPEN PACK (150 CR)"
+		pack_btn.disabled = (credits < 150)
+		_style_cta_button(pack_btn, Color(0.85, 0.56, 0.08, 1.0), Color(1.0, 0.70, 0.14, 1.0))
+		pack_btn.pressed.connect(func():
+			var res: Dictionary = EconomyGateway.open_mystery_pack()
+			if bool(res.get("ok", false)):
+				var rar: String = str(res.get("rarity", "COMMON"))
+				var rtxt: String = str(res.get("reward_text", ""))
+				_mystery_result_text = "★ %s! %s" % [rar, rtxt]
+				if rar == "EPIC":
+					_mystery_result_color = Color(1.0, 0.84, 0.20, 1.0)
+					if AudioManager != null and AudioManager.has_method("play_goal_cheer"):
+						AudioManager.play_goal_cheer()
+				elif rar == "RARE":
+					_mystery_result_color = Color(0.28, 0.92, 1.0, 1.0)
+					if AudioManager != null and AudioManager.has_method("play_kick"):
+						AudioManager.play_kick(1.2)
+				else:
+					_mystery_result_color = Color(0.35, 0.95, 0.55, 1.0)
+					if AudioManager != null and AudioManager.has_method("play_kick"):
+						AudioManager.play_kick(1.0)
+			else:
+				_mystery_result_text = str(res.get("reason", "Not enough credits"))
+				_mystery_result_color = Color(1.0, 0.4, 0.4, 1.0)
+			_refresh_ui()
+		)
+		pack_row.add_child(pack_btn)
+		_shop_box.add_child(pack_row)
+
+		if not _mystery_result_text.is_empty():
+			var res_lbl: Label = Label.new()
+			res_lbl.text = _mystery_result_text
+			res_lbl.add_theme_color_override("font_color", _mystery_result_color)
+			_shop_box.add_child(res_lbl)
+
+	# 1. Stadium Upgrades
+	var st_hdr: Label = Label.new()
+	st_hdr.text = "STADIUM UPGRADES (Ticket Bonus: +%d CR/match)" % EconomyGateway.get_match_ticket_bonus()
+	st_hdr.add_theme_color_override("font_color", Color(0.55, 0.9, 1.0, 1.0))
+	_shop_box.add_child(st_hdr)
+
+	var stadium: Dictionary = EconomyGateway.get_stadium_state()
+	var facilities: Array = [
+		{"key": "turf_level", "name": "Turf (+15 CR)"},
+		{"key": "stands_level", "name": "Stands (+25 CR)"},
+		{"key": "lights_level", "name": "Floodlights"},
+		{"key": "training_level", "name": "Training Ground"}
+	]
+	for f in facilities:
+		var key: String = f["key"]
+		var lvl: int = int(stadium.get(key, 1))
+		var cost: int = EconomyGateway.get_stadium_upgrade_cost(key)
+
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl: Label = Label.new()
+		lbl.text = "%s — Lv.%d/5" % [f["name"], lvl]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+
+		var btn: Button = Button.new()
+		btn.custom_minimum_size = Vector2(148, 34)
+		btn.focus_mode = Control.FOCUS_NONE
+		if lvl >= 5:
+			btn.text = "MAX"
+			btn.disabled = true
+		else:
+			btn.text = "UPGRADE (%d CR)" % cost
+			btn.disabled = (credits < cost)
+			var k_copy: String = key
+			btn.pressed.connect(func():
+				if EconomyGateway.upgrade_stadium(k_copy):
+					_refresh_ui()
+			)
+		row.add_child(btn)
+		_shop_box.add_child(row)
+
+	# 2. Cosmetics Shop
+	var shop_hdr: Label = Label.new()
+	shop_hdr.text = "COSMETICS SHOP (Balls & Kits)"
+	shop_hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4, 1.0))
+	_shop_box.add_child(shop_hdr)
+
+	var inv: Dictionary = ProfileManager.get("inventory") if (ProfileManager != null and ProfileManager.get("inventory") is Dictionary) else {}
+	var owned_balls: Array = inv.get("owned_balls", ["classic"])
+	var owned_kits: Array = inv.get("owned_kits", ["blue_classic"])
+	var eq_ball: String = EconomyGateway.get_equipped_ball()
+	var eq_kit: String = EconomyGateway.get_equipped_kit()
+
+	for item in EconomyGateway.get_shop_catalog():
+		if not (item is Dictionary):
+			continue
+		var item_id: String = str(item.get("id", ""))
+		var item_name: String = str(item.get("name", item_id))
+		var cat: String = str(item.get("category", "ball"))
+		var cost: int = int(item.get("cost", 0))
+		var is_owned: bool = (item_id in owned_balls) if cat == "ball" else (item_id in owned_kits)
+		var is_equipped: bool = (item_id == eq_ball) if cat == "ball" else (item_id == eq_kit)
+
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl: Label = Label.new()
+		lbl.text = "[%s] %s" % [cat.to_upper(), item_name]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.clip_text = true
+		row.add_child(lbl)
+
+		var btn: Button = Button.new()
+		btn.custom_minimum_size = Vector2(96, 32)
+		btn.focus_mode = Control.FOCUS_NONE
+		if is_equipped:
+			btn.text = "EQUIPPED"
+			btn.disabled = true
+		elif is_owned:
+			btn.text = "EQUIP"
+		else:
+			btn.text = "BUY (%d CR)" % cost
+			btn.disabled = (credits < cost)
+
+		var cat_copy: String = cat
+		var id_copy: String = item_id
+		btn.pressed.connect(func():
+			if EconomyGateway.buy_or_equip_item(cat_copy, id_copy):
+				_refresh_ui()
+		)
+		row.add_child(btn)
+		_shop_box.add_child(row)
+
+	# 3. Special Character Skins
+	if EconomyGateway.has_method("get_character_skins"):
+		var skins_hdr: Label = Label.new()
+		skins_hdr.text = "SPECIAL SKINS (Buy or Unlock via Quests)"
+		skins_hdr.add_theme_color_override("font_color", Color(0.5, 1.0, 0.72, 1.0))
+		_shop_box.add_child(skins_hdr)
+
+		var owned_skins: Array = inv.get("owned_skins", ["human_pro"])
+		var active_model_path: String = str(profile.get("appearance", {}).get("custom_model_id", ""))
+
+		for skin in EconomyGateway.get_character_skins():
+			if not (skin is Dictionary):
+				continue
+			var s_id: String = str(skin.get("id", ""))
+			var s_name: String = str(skin.get("name", s_id))
+			var s_cost: int = int(skin.get("cost", 0))
+			var s_path: String = str(skin.get("model_path", ""))
+			var is_owned: bool = (s_id in owned_skins) or (s_cost == 0)
+			var is_equipped: bool = (active_model_path == s_path)
+
+			var row: HBoxContainer = HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			var lbl: Label = Label.new()
+			lbl.text = "[SKIN] %s" % s_name
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(lbl)
+
+			var btn: Button = Button.new()
+			btn.custom_minimum_size = Vector2(148, 34)
+			btn.focus_mode = Control.FOCUS_NONE
+			if is_equipped:
+				btn.text = "EQUIPPED"
+				btn.disabled = true
+			elif is_owned:
+				btn.text = "EQUIP"
+			else:
+				btn.text = "BUY (%d CR)" % s_cost
+				btn.disabled = (credits < s_cost)
+
+			var sid_copy: String = s_id
+			btn.pressed.connect(func():
+				if EconomyGateway.has_method("buy_or_equip_skin") and EconomyGateway.buy_or_equip_skin(sid_copy):
+					_refresh_ui()
+			)
+			row.add_child(btn)
+			_shop_box.add_child(row)
+
+func _rebuild_quests_ui() -> void:
+	if _quests_box == null or EconomyGateway == null or not EconomyGateway.has_method("get_quests"):
+		return
+	for c in _quests_box.get_children():
+		c.queue_free()
+
+	var hdr: Label = Label.new()
+	hdr.text = "CAREER QUESTS & SKIN UNLOCKS"
+	hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35, 1.0))
+	_quests_box.add_child(hdr)
+
+	for q in EconomyGateway.get_quests():
+		if not (q is Dictionary):
+			continue
+		var q_id: String = str(q.get("id", ""))
+		var q_title: String = str(q.get("title", "Quest"))
+		var q_cur: int = int(q.get("current", 0))
+		var q_target: int = maxi(1, int(q.get("target", 1)))
+		var q_rew: String = str(q.get("reward_text", ""))
+		var q_claimed: bool = bool(q.get("claimed", false))
+
+		var card: VBoxContainer = VBoxContainer.new()
+		card.add_theme_constant_override("separation", 4)
+
+		var top_row: HBoxContainer = HBoxContainer.new()
+		var t_lbl: Label = Label.new()
+		t_lbl.text = "%s  (%d / %d)  —  %s" % [q_title, mini(q_cur, q_target), q_target, q_rew]
+		t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top_row.add_child(t_lbl)
+
+		var btn: Button = Button.new()
+		btn.custom_minimum_size = Vector2(124, 34)
+		btn.focus_mode = Control.FOCUS_NONE
+		if q_claimed:
+			btn.text = "CLAIMED"
+			btn.disabled = true
+		elif q_cur >= q_target:
+			btn.text = "CLAIM"
+			var qid_copy: String = q_id
+			btn.pressed.connect(func():
+				if EconomyGateway.has_method("claim_quest") and EconomyGateway.claim_quest(qid_copy):
+					_refresh_ui()
+			)
+		else:
+			btn.text = "IN PROGRESS"
+			btn.disabled = true
+		top_row.add_child(btn)
+		card.add_child(top_row)
+
+		var bar: ProgressBar = ProgressBar.new()
+		bar.min_value = 0.0
+		bar.max_value = float(q_target)
+		bar.value = float(mini(q_cur, q_target))
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(0, 14)
+		card.add_child(bar)
+
+		_quests_box.add_child(card)
+
+func _rebuild_market_ui(profile: Dictionary) -> void:
+	if _market_box == null or EconomyGateway == null or not EconomyGateway.has_method("get_market_listings"):
+		return
+	for c in _market_box.get_children():
+		c.queue_free()
+
+	var credits: int = int(profile.get("credits", 0))
+	var filled_slots: int = 0
+	if ProfileManager != null:
+		for s in ProfileManager.slots:
+			if s != null:
+				filled_slots += 1
+	var has_free_slot: bool = (filled_slots < 5)
+
+	var hdr: Label = Label.new()
+	hdr.text = "STAR TRANSFER MARKET (%d/5 Roster Slots)" % filled_slots
+	hdr.add_theme_color_override("font_color", Color(0.32, 0.95, 0.62, 1.0))
+	_market_box.add_child(hdr)
+
+	if not _market_status_text.is_empty():
+		var st_lbl: Label = Label.new()
+		st_lbl.text = _market_status_text
+		st_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35, 1.0))
+		_market_box.add_child(st_lbl)
+
+	for star in EconomyGateway.get_market_listings():
+		if not (star is Dictionary):
+			continue
+		var s_id: String = str(star.get("id", ""))
+		var s_name: String = str(star.get("name", "Star"))
+		var s_role: String = str(star.get("role", "FWD"))
+		var s_ovr: float = float(star.get("ovr", 7.0))
+		var s_cost: int = int(star.get("cost", 400))
+
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var lbl: Label = Label.new()
+		lbl.text = "%s [%s]  OVR %.1f" % [s_name, s_role, s_ovr]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+
+		var btn: Button = Button.new()
+		btn.custom_minimum_size = Vector2(140, 36)
+		btn.focus_mode = Control.FOCUS_NONE
+		if not has_free_slot:
+			btn.text = "ROSTER FULL"
+			btn.disabled = true
+		else:
+			btn.text = "SIGN (%d CR)" % s_cost
+			btn.disabled = (credits < s_cost)
+
+		var id_copy: String = s_id
+		btn.pressed.connect(func():
+			if EconomyGateway.has_method("buy_market_player"):
+				var res: Dictionary = EconomyGateway.buy_market_player(id_copy)
+				if bool(res.get("ok", false)):
+					var new_slot: int = int(res.get("slot_id", 0))
+					_market_status_text = "Signed %s into Slot %d!" % [s_name, new_slot + 1]
+					if ProfileManager != null:
+						ProfileManager.set_active_slot(new_slot)
+				else:
+					_market_status_text = str(res.get("reason", "Cannot sign player."))
+				_refresh_ui()
+		)
+		row.add_child(btn)
+		_market_box.add_child(row)
+
+	# Sell Active Player card
+	if ProfileManager != null and EconomyGateway.has_method("get_player_sell_value"):
+		var active_id: int = ProfileManager.active_slot_id
+		var sell_val: int = EconomyGateway.get_player_sell_value(active_id)
+		var sell_hdr: Label = Label.new()
+		sell_hdr.text = "SELL ACTIVE PLAYER"
+		sell_hdr.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45, 1.0))
+		_market_box.add_child(sell_hdr)
+
+		var sell_row: HBoxContainer = HBoxContainer.new()
+		sell_row.add_theme_constant_override("separation", 8)
+		var sell_lbl: Label = Label.new()
+		sell_lbl.text = "%s #%d" % [str(profile.get("name", "Player")), int(profile.get("jersey_number", 10))]
+		sell_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sell_row.add_child(sell_lbl)
+
+		var sell_btn: Button = Button.new()
+		sell_btn.custom_minimum_size = Vector2(168, 36)
+		sell_btn.focus_mode = Control.FOCUS_NONE
+		sell_btn.text = "SELL (+%d CR)" % sell_val
+		sell_btn.disabled = (filled_slots <= 1)
+		sell_btn.pressed.connect(func():
+			if EconomyGateway.has_method("sell_roster_player"):
+				var res: Dictionary = EconomyGateway.sell_roster_player(active_id)
+				if bool(res.get("ok", false)):
+					_market_status_text = "Sold player for +%d CR!" % int(res.get("credits_gained", 0))
+				else:
+					_market_status_text = "Cannot sell your last player."
+				_refresh_ui()
+		)
+		sell_row.add_child(sell_btn)
+		_market_box.add_child(sell_row)
+
+func _rebuild_customize_ui(profile: Dictionary) -> void:
+	if customize_box == null:
+		return
+	for c in customize_box.get_children():
+		c.queue_free()
+
+	var dna: Dictionary = profile.get("appearance", {
+		"height_scale": 1.0,
+		"build_scale": 1.0,
+		"skin_tone": "#E0AC69",
+		"hair_style": "short_fade",
+		"hair_color": "#1E1E1E",
+		"beard_style": "none",
+		"boot_color": "#FF3B30",
+		"custom_model_id": ""
+	}).duplicate(true)
+
+	# Height slider
+	_add_slider_row("HEIGHT", 0.85, 1.15, 0.02, float(dna.get("height_scale", 1.0)), func(val: float):
+		dna["height_scale"] = val
+		_save_appearance(dna)
+	)
+	# Build slider
+	_add_slider_row("BUILD", 0.88, 1.15, 0.02, float(dna.get("build_scale", 1.0)), func(val: float):
+		dna["build_scale"] = val
+		_save_appearance(dna)
+	)
+	# Hair Style selector
+	_add_option_row("HAIR", HAIR_STYLES, str(dna.get("hair_style", "short_fade")), func(choice: String):
+		dna["hair_style"] = choice
+		_save_appearance(dna)
+	)
+	# Beard selector
+	_add_option_row("BEARD", BEARD_STYLES, str(dna.get("beard_style", "none")), func(choice: String):
+		dna["beard_style"] = choice
+		_save_appearance(dna)
+	)
+	# Quick KIT selector (owned + free iconic kits)
+	if EconomyGateway != null and EconomyGateway.has_method("get_equipped_kit"):
+		var kit_choices: Array[String] = []
+		var inv_k: Dictionary = ProfileManager.get("inventory") if (ProfileManager != null and ProfileManager.get("inventory") is Dictionary) else {}
+		var owned_k: Array = inv_k.get("owned_kits", ["blue_classic"])
+		for item in EconomyGateway.get_shop_catalog():
+			if item is Dictionary and str(item.get("category", "")) == "kit":
+				var kid: String = str(item.get("id", ""))
+				if (kid in owned_k) or int(item.get("cost", 0)) == 0:
+					if not (kid in kit_choices):
+						kit_choices.append(kid)
+		if kit_choices.is_empty():
+			kit_choices.append("blue_classic")
+		var cur_kit: String = EconomyGateway.get_equipped_kit()
+		_add_option_row("KIT", kit_choices, cur_kit, func(choice: String):
+			if EconomyGateway.buy_or_equip_item("kit", choice):
+				_refresh_ui()
+		)
+	# Color Swatches
+	_add_swatch_row("SKIN", SKIN_SWATCHES, str(dna.get("skin_tone", "#E0AC69")), func(hex: String):
+		dna["skin_tone"] = hex
+		_save_appearance(dna)
+		_refresh_ui()
+	)
+	_add_swatch_row("HAIR CLR", HAIR_SWATCHES, str(dna.get("hair_color", "#1E1E1E")), func(hex: String):
+		dna["hair_color"] = hex
+		_save_appearance(dna)
+		_refresh_ui()
+	)
+	_add_swatch_row("BOOTS", BOOT_SWATCHES, str(dna.get("boot_color", "#FF3B30")), func(hex: String):
+		dna["boot_color"] = hex
+		_save_appearance(dna)
+		_refresh_ui()
+	)
+
+func _save_appearance(dna: Dictionary) -> void:
+	if ProfileManager != null and ProfileManager.has_method("update_active_appearance"):
+		ProfileManager.update_active_appearance(dna)
+		var updated_prof: Dictionary = ProfileManager.get_active_profile()
+		_update_preview_player(updated_prof)
+		_update_radar_chart(updated_prof)
+
+func _add_slider_row(label_text: String, min_v: float, max_v: float, step_v: float, current_v: float, on_change: Callable) -> void:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var lbl: Label = Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(92, 30)
+	row.add_child(lbl)
+
+	var slider: HSlider = HSlider.new()
+	slider.min_value = min_v
+	slider.max_value = max_v
+	slider.step = step_v
+	slider.value = current_v
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(slider)
+
+	var val_lbl: Label = Label.new()
+	val_lbl.text = "%.2f" % current_v
+	val_lbl.custom_minimum_size = Vector2(44, 30)
+	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(val_lbl)
+
+	slider.value_changed.connect(func(v: float):
+		val_lbl.text = "%.2f" % v
+		on_change.call(v)
+	)
+	customize_box.add_child(row)
+
+func _add_option_row(label_text: String, items: Array[String], current: String, on_change: Callable) -> void:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var lbl: Label = Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(92, 32)
+	row.add_child(lbl)
+
+	var opt: OptionButton = OptionButton.new()
+	opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opt.focus_mode = Control.FOCUS_NONE
+	var selected_idx: int = 0
+	for i in range(items.size()):
+		opt.add_item(items[i].replace("_", " ").capitalize())
+		if items[i] == current:
+			selected_idx = i
+	opt.select(selected_idx)
+	opt.item_selected.connect(func(idx: int):
+		on_change.call(items[idx])
+	)
+	row.add_child(opt)
+	customize_box.add_child(row)
+
+func _add_swatch_row(label_text: String, hexes: Array[String], current_hex: String, on_pick: Callable) -> void:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var lbl: Label = Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(92, 32)
+	row.add_child(lbl)
+
+	for hex in hexes:
+		var btn: Button = Button.new()
+		btn.custom_minimum_size = Vector2(40, 32)
+		btn.focus_mode = Control.FOCUS_NONE
+		var sb: StyleBoxFlat = StyleBoxFlat.new()
+		sb.bg_color = Color.from_string(hex, Color.WHITE)
+		sb.set_corner_radius_all(6)
+		if hex.to_upper() == current_hex.to_upper():
+			sb.border_color = Color(0.2, 0.95, 1.0, 1.0)
+			sb.set_border_width_all(3)
+		else:
+			sb.border_color = Color(1.0, 1.0, 1.0, 0.35)
+			sb.set_border_width_all(1)
+		btn.add_theme_stylebox_override("normal", sb)
+		btn.add_theme_stylebox_override("hover", sb)
+		btn.add_theme_stylebox_override("pressed", sb)
+		var hex_copy: String = hex
+		btn.pressed.connect(func(): on_pick.call(hex_copy))
+		row.add_child(btn)
+	customize_box.add_child(row)
+
+func _rebuild_slots_ui() -> void:
+	if slots_list == null:
+		return
+	for child in slots_list.get_children():
+		child.queue_free()
+
+	var filled_count: int = 0
+	for s in ProfileManager.slots:
+		if s != null:
+			filled_count += 1
+
+	for i in range(ProfileManager.slots.size()):
+		var slot_data: Variant = ProfileManager.slots[i]
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+
+		var btn: Button = Button.new()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 36)
+		btn.focus_mode = Control.FOCUS_NONE
+
+		if slot_data == null:
+			btn.text = "Slot %d  —  [ + Create Player ]" % (i + 1)
+			var slot_idx: int = i
+			btn.pressed.connect(func(): _open_create_modal(slot_idx))
+			row.add_child(btn)
+		else:
+			var is_active: bool = (i == ProfileManager.active_slot_id)
+			var marker: String = "★ " if is_active else ""
+			btn.text = "%s%s #%d  [%s]  LV %d" % [
+				marker,
+				str(slot_data.get("name", "Player")),
+				int(slot_data.get("jersey_number", 10)),
+				str(slot_data.get("role", "FWD")),
+				int(slot_data.get("level", 1))
+			]
+			var slot_idx: int = i
+			btn.pressed.connect(func():
+				ProfileManager.set_active_slot(slot_idx)
+				_refresh_ui()
+			)
+			row.add_child(btn)
+
+			var del_btn: Button = Button.new()
+			del_btn.text = "X"
+			del_btn.custom_minimum_size = Vector2(36, 36)
+			del_btn.focus_mode = Control.FOCUS_NONE
+			del_btn.disabled = (filled_count <= 1)
+			del_btn.pressed.connect(func():
+				ProfileManager.delete_slot(slot_idx)
+				_refresh_ui()
+			)
+			row.add_child(del_btn)
+
+		slots_list.add_child(row)
+
+func _rebuild_upgrade_lab_ui(profile: Dictionary) -> void:
+	if stats_list == null:
+		return
+	for child in stats_list.get_children():
+		child.queue_free()
+
+	var attrs: Dictionary = profile.get("attributes", {})
+	var credits: int = int(profile.get("credits", 0))
+
+	for stat_key in STAT_KEYS:
+		var val: int = int(attrs.get(stat_key, 50))
+		var cost: int = ProfileManager.get_upgrade_cost(stat_key)
+
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+
+		var lbl: Label = Label.new()
+		lbl.text = STAT_LABELS.get(stat_key, stat_key.to_upper())
+		lbl.custom_minimum_size = Vector2(96, 36)
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(lbl)
+
+		var bar: ProgressBar = ProgressBar.new()
+		bar.min_value = 0.0
+		bar.max_value = 99.0
+		bar.value = float(val)
+		bar.show_percentage = false
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.custom_minimum_size = Vector2(140, 24)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(bar)
+
+		var val_lbl: Label = Label.new()
+		val_lbl.text = "%d" % val
+		val_lbl.custom_minimum_size = Vector2(36, 36)
+		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		val_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(val_lbl)
+
+		var upg_btn: Button = Button.new()
+		upg_btn.custom_minimum_size = Vector2(128, 40)
+		upg_btn.focus_mode = Control.FOCUS_NONE
+		if val >= 99:
+			upg_btn.text = "MAX"
+			upg_btn.disabled = true
+		else:
+			upg_btn.text = "+2 (%d CR)" % cost
+			upg_btn.disabled = (credits < cost)
+			var key_copy: String = stat_key
+			upg_btn.pressed.connect(func():
+				if ProfileManager.upgrade_stat(key_copy):
+					_refresh_ui()
+			)
+		row.add_child(upg_btn)
+
+		stats_list.add_child(row)
+
+func _open_create_modal(slot_idx: int) -> void:
+	_pending_create_slot = slot_idx
+	if name_input != null:
+		name_input.text = "Player %d" % (slot_idx + 1)
+	if role_option != null:
+		role_option.select(0)
+	if jersey_spin != null:
+		jersey_spin.value = 7 + slot_idx
+	if create_modal != null:
+		create_modal.visible = true
+
+func _on_confirm_create() -> void:
+	if _pending_create_slot < 0:
+		return
+	var p_name: String = name_input.text.strip_edges() if name_input != null else "Player"
+	if p_name.is_empty():
+		p_name = "Player %d" % (_pending_create_slot + 1)
+	var p_role: String = ROLES[role_option.selected] if (role_option != null and role_option.selected >= 0) else "FWD"
+	var p_jersey: int = int(jersey_spin.value) if jersey_spin != null else 10
+
+	ProfileManager.create_slot(_pending_create_slot, p_name, p_role, p_jersey)
+	ProfileManager.set_active_slot(_pending_create_slot)
+	_pending_create_slot = -1
+	if create_modal != null:
+		create_modal.visible = false
+	_refresh_ui()
+
+func _on_play_pressed() -> void:
+	if _match_setup_panel != null:
+		_refresh_match_setup_ui()
+		_match_setup_panel.visible = true
+	else:
+		_launch_offline_match()
+
+func _launch_offline_match() -> void:
+	if NetworkManager != null and NetworkManager.has_method("disconnect_match") and NetworkManager.is_online():
+		NetworkManager.disconnect_match()
+	if GameManager != null:
+		GameManager.set("is_practice_mode", false)
+		GameManager.set("is_boss_duel", false)
+	get_tree().change_scene_to_file("res://ui/LoadingScreen.tscn")
+
+func _on_play_online_pressed() -> void:
+	get_tree().change_scene_to_file("res://ui/OnlineLobby.tscn")

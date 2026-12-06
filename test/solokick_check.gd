@@ -1,0 +1,448 @@
+extends SceneTree
+## End-to-end automated gameplay & systems smoke test for SoloKick.
+## Run with:
+##   godot --headless --path . --script test/solokick_check.gd
+
+var state: int = 0
+var t: float = 0.0
+var total: float = 0.0
+var checks: int = 0
+var failures: Array[String] = []
+var bot_start: Dictionary = {}
+var gm: Node
+var started: bool = false
+
+
+func _initialize() -> void:
+	Engine.time_scale = 4.0
+
+
+func expect(cond: bool, label: String) -> void:
+	checks += 1
+	if cond:
+		print("  ok   ", label)
+	else:
+		failures.append(label)
+		print("  FAIL ", label)
+
+
+func _process(delta: float) -> bool:
+	t += delta
+	total += delta
+	if total > 180.0:
+		expect(false, "timeout in state %d" % state)
+		_finish()
+		return true
+
+	gm = root.get_node_or_null("GameManager")
+	if gm == null:
+		return false
+
+	if not started:
+		started = true
+		change_scene_to_file("res://levels/MainMatch.tscn")
+		return false
+
+	var scene: Node = current_scene
+	if scene == null:
+		return false
+
+	var players: Array = scene.get("all_players") if scene.get("all_players") != null else []
+	var ball: Node = scene.get("ball")
+
+	match state:
+		0:
+			if t < 0.4 or players.size() < 10:
+				if t > 20.0:
+					expect(false, "MainMatch scene loaded with 10 players")
+					_finish()
+					return true
+				return false
+			expect(scene != null, "MainMatch scene loaded")
+			expect(players.size() == 10, "10 players spawned (5v5)")
+			var human: Variant = scene.get("human_player")
+			expect(human != null and bool(human.get("is_human")), "human controls exactly one player")
+			var humans: int = 0
+			var gks: int = 0
+			for p in players:
+				if bool(p.get("is_human")):
+					humans += 1
+				if str(p.get("role")) == "GK":
+					gks += 1
+			expect(humans == 1, "single-player lock: 9 AI bots + 1 human")
+			expect(gks == 2, "one goalkeeper per team")
+			expect(ball != null, "ball exists")
+			expect(bool(scene.get("_countdown_active")), "kickoff countdown started")
+			state = 1
+			t = 0.0
+
+		1:
+			if bool(scene.get("_countdown_active")) or not bool(gm.get("is_match_active")):
+				return false
+			expect(true, "countdown finished into active match")
+			for p in players:
+				if not bool(p.get("is_human")):
+					bot_start[p] = p.get("global_position")
+			state = 2
+			t = 0.0
+
+		2:
+			if t < 2.0:
+				return false
+			var moved: int = 0
+			for p in players:
+				if not bool(p.get("is_human")) and bot_start.has(p):
+					if p.get("global_position").distance_to(bot_start[p]) > 0.5:
+						moved += 1
+			expect(moved >= 5, "AI bots move on their own (%d/9)" % moved)
+
+			var on_pitch: bool = true
+			for p in players:
+				var pos: Vector3 = p.get("global_position")
+				if absf(pos.x) > 13.0 or absf(pos.z) > 21.5:
+					on_pitch = false
+			expect(on_pitch, "all players stay inside pitch bounds")
+
+			# Trigger a deterministic goal for TEAM_BLUE (attacks -Z in Half 1, past the GK)
+			var human: Variant = scene.get("human_player")
+			if ball.has_method("release"):
+				ball.call("release")
+			ball.set("global_position", Vector3(1.8, 0.25, -19.85))
+			ball.call("kick", Vector3(0.0, 0.0, -22.0), human)
+			state = 3
+			t = 0.0
+
+		3:
+			if int(gm.get("score_blue")) >= 1:
+				expect(true, "ball crossing goal line scores for TEAM_BLUE")
+				state = 4
+				t = 0.0
+				return false
+			if t > 8.0:
+				expect(false, "ball crossing goal line scores (score_blue=%d, ball_z=%.2f)" % [int(gm.get("score_blue")), ball.get("global_position").z])
+				_finish()
+				return true
+
+		4:
+			if bool(scene.get("_countdown_active")):
+				expect(true, "kickoff reset triggered after goal")
+				_check_second_half_swap()
+				_check_profiles_and_body_stats()
+				_check_economy_and_quests()
+				_check_transfer_market()
+				_check_hud_v050(scene)
+				_check_stage_abc()
+				_check_v090_v095()
+				_check_v105_iterations(scene, ball)
+				_check_v114_batch2(scene)
+				_check_wide_shot_regression(ball)
+				_check_radar_chart()
+				_check_scenes_instantiate()
+				_finish()
+				return true
+			if t > 12.0:
+				expect(false, "kickoff reset triggered after goal")
+				_finish()
+				return true
+
+	return false
+
+
+func _check_second_half_swap() -> void:
+	var prev_half: int = int(gm.get("current_half"))
+	gm.set("current_half", 1)
+	var dir_h1: float = float(gm.call("get_attack_dir_z", 0))
+	gm.set("current_half", 2)
+	var dir_h2: float = float(gm.call("get_attack_dir_z", 0))
+	gm.set("current_half", prev_half)
+	expect(dir_h1 != dir_h2, "2nd-half side swap flips attack direction (%.0f -> %.0f)" % [dir_h1, dir_h2])
+
+
+func _check_profiles_and_body_stats() -> void:
+	var pm: Node = root.get_node_or_null("ProfileManager")
+	expect(pm != null, "ProfileManager autoload exists")
+	if pm == null:
+		return
+	var slots: Array = pm.get("slots")
+	expect(slots.size() == 5, "5 player roster slots exist")
+	var active: Dictionary = pm.call("get_active_profile")
+	expect(not active.is_empty(), "active profile loaded")
+
+	var tall_profile: Dictionary = active.duplicate(true)
+	tall_profile["appearance"] = {"height_scale": 1.15, "build_scale": 1.15}
+	var short_profile: Dictionary = active.duplicate(true)
+	short_profile["appearance"] = {"height_scale": 0.85, "build_scale": 0.88}
+
+	var eff_tall: Dictionary = pm.call("get_effective_attributes", tall_profile)
+	var eff_short: Dictionary = pm.call("get_effective_attributes", short_profile)
+	expect(int(eff_short.get("speed", 0)) > int(eff_tall.get("speed", 0)), "shorter/leaner build has higher effective speed")
+	expect(int(eff_tall.get("shot", 0)) > int(eff_short.get("shot", 0)), "taller/stronger build has higher effective shot")
+	var ovr: float = float(pm.call("get_overall_rating_10", eff_tall))
+	expect(ovr >= 1.0 and ovr <= 10.0, "OVR rating is on 1.0..10.0 scale (%.1f)" % ovr)
+
+
+func _check_economy_and_quests() -> void:
+	var eg: Node = root.get_node_or_null("EconomyGateway")
+	expect(eg != null, "EconomyGateway autoload exists")
+	if eg == null:
+		return
+	var stadium: Dictionary = eg.call("get_stadium_state")
+	expect(stadium.has("turf_level") and stadium.has("stands_level"), "stadium state loaded")
+	var catalog: Array = eg.call("get_shop_catalog")
+	expect(catalog.size() >= 6, "shop catalog populated (%d items)" % catalog.size())
+	var skins: Array = eg.call("get_character_skins")
+	expect(skins.size() >= 4, "character skins catalog populated (%d skins)" % skins.size())
+	var quests: Array = eg.call("get_quests")
+	expect(quests.size() == 3, "3 quests available")
+
+
+func _check_transfer_market() -> void:
+	var eg: Node = root.get_node_or_null("EconomyGateway")
+	var pm: Node = root.get_node_or_null("ProfileManager")
+	if eg == null or pm == null:
+		return
+	var listings: Array = eg.call("get_market_listings")
+	expect(listings.size() == 4, "4 star players listed in Transfer Market")
+	var sell_val: int = int(eg.call("get_player_sell_value", int(pm.get("active_slot_id"))))
+	expect(sell_val >= 60, "active player has valid sell value (%d CR)" % sell_val)
+
+	# Non-destructive round-trip test: temporarily grant credits, buy a star, then sell it back
+	var active: Dictionary = pm.call("get_active_profile")
+	var orig_credits: int = int(active.get("credits", 200))
+	active["credits"] = orig_credits + 500
+	var buy_res: Dictionary = eg.call("buy_market_player", "star_wall")
+	var bought_ok: bool = bool(buy_res.get("ok", false))
+	expect(bought_ok, "buy_market_player signs Star Player into free slot")
+	if bought_ok:
+		var new_slot: int = int(buy_res.get("slot_id", -1))
+		var sell_res: Dictionary = eg.call("sell_roster_player", new_slot)
+		expect(bool(sell_res.get("ok", false)) and int(sell_res.get("credits_gained", 0)) >= 60, "sell_roster_player sells slot and pays credits")
+	# Restore original credits cleanly
+	active["credits"] = orig_credits
+	pm.call("save_profiles")
+
+
+func _check_hud_v050(scene: Node) -> void:
+	var hud: Node = scene.get_node_or_null("MatchHUD")
+	expect(hud != null, "MatchHUD node exists in MainMatch")
+	if hud == null:
+		return
+	var minimap: Node = hud.find_child("Minimap", true, false)
+	var stamina_bar: Node = hud.find_child("StaminaBar", true, false)
+	var pause_btn: Node = hud.find_child("PauseBtn", true, false)
+	var pause_panel: Node = hud.find_child("PausePanel", true, false)
+	expect(minimap != null, "MatchHUD Minimap node exists")
+	expect(stamina_bar != null, "MatchHUD StaminaBar node exists")
+	expect(pause_btn != null and pause_panel != null, "MatchHUD PauseBtn and PausePanel exist")
+
+
+func _check_stage_abc() -> void:
+	# Stage A: PlayerCommand skill_dash & curve_input + Golden Goal OT
+	var cmd_script: Script = load("res://core/PlayerCommand.gd")
+	expect(cmd_script != null, "PlayerCommand.gd loads cleanly")
+	if cmd_script != null:
+		var cmd: Variant = cmd_script.new()
+		expect("skill_dash" in cmd and "curve_input" in cmd, "PlayerCommand has skill_dash and curve_input")
+
+	# Stage B: Practice Mode flag & Day/Sunset/Night time mode
+	expect("is_practice_mode" in gm, "GameManager has is_practice_mode")
+	gm.set("stadium_time_mode", 2)
+	expect(str(gm.call("get_stadium_time_name")) == "NIGHT", "stadium_time_mode cycles to NIGHT")
+	gm.set("stadium_time_mode", 0)
+
+	# Stage C: Settings persistence, SFX toggle, Performance Mode, default_camera
+	var pm: Node = root.get_node_or_null("ProfileManager")
+	var am: Node = root.get_node_or_null("AudioManager")
+	if pm != null and am != null:
+		var orig_settings: Dictionary = pm.get("settings").duplicate(true)
+		pm.call("update_settings", {"sfx_enabled": false, "performance_mode": true, "default_camera": 2})
+		expect(not bool(am.get("sfx_enabled")), "SFX mute setting applies to AudioManager")
+		expect(Engine.max_fps == 30, "Performance Mode caps Engine.max_fps to 30")
+		expect(int(gm.get("selected_camera_mode")) == 2, "default_camera setting applies to GameManager")
+		# Restore original settings
+		pm.call("update_settings", orig_settings)
+		expect(bool(am.get("sfx_enabled")) == bool(orig_settings.get("sfx_enabled", true)), "original settings restored cleanly")
+
+
+func _check_v090_v095() -> void:
+	# v0.9.0: Penalty Shootout state & record_penalty_result
+	expect("is_penalty_shootout" in gm and gm.has_method("record_penalty_result"), "GameManager has Penalty Shootout API")
+	var prev_pen: bool = bool(gm.get("is_penalty_shootout"))
+	var prev_pb: int = int(gm.get("penalties_blue"))
+	var prev_pr: int = int(gm.get("penalties_red"))
+	var prev_round: int = int(gm.get("penalty_round"))
+	gm.set("is_penalty_shootout", true)
+	gm.set("penalties_blue", 0)
+	gm.set("penalties_red", 0)
+	gm.set("penalty_round", 1)
+	var fin1: bool = bool(gm.call("record_penalty_result", true, false))
+	expect(not fin1 and int(gm.get("penalties_blue")) == 1 and int(gm.get("penalty_round")) == 2, "Penalty Shootout round 1 records Blue score and advances to round 2")
+	gm.set("is_penalty_shootout", prev_pen)
+	gm.set("penalties_blue", prev_pb)
+	gm.set("penalties_red", prev_pr)
+	gm.set("penalty_round", prev_round)
+
+	# v0.9.0: Career Stats & Trophies
+	var pm: Node = root.get_node_or_null("ProfileManager")
+	if pm != null:
+		expect("career" in pm and pm.has_method("record_career_match"), "ProfileManager has career stats & record_career_match")
+		var orig_career: Dictionary = pm.get("career").duplicate(true)
+		var orig_matches: int = int(orig_career.get("total_matches", 0))
+		pm.call("record_career_match", true, 3, 9.2, false)
+		var updated: Dictionary = pm.get("career")
+		expect(int(updated.get("total_matches", 0)) == orig_matches + 1, "record_career_match increments total_matches")
+		expect(float(updated.get("best_rating", 0.0)) >= 9.2, "record_career_match updates best_rating")
+		pm.set("career", orig_career)
+		pm.call("save_profiles")
+
+	# v0.9.5: EconomyGateway server_url & is_server_mode()
+	var eg: Node = root.get_node_or_null("EconomyGateway")
+	if eg != null:
+		expect(eg.has_method("is_server_mode"), "EconomyGateway has is_server_mode() hook")
+		var orig_url: String = str(eg.get("server_url"))
+		eg.set("server_url", "")
+		expect(not bool(eg.call("is_server_mode")), "EconomyGateway defaults to offline mode when server_url is empty")
+		eg.set("server_url", "http://127.0.0.1:8000")
+		expect(bool(eg.call("is_server_mode")), "EconomyGateway switches to server mode when server_url is set")
+		eg.set("server_url", orig_url)
+
+
+func _check_v105_iterations(scene: Node, ball: Node) -> void:
+	# Iteration 1: ON FIRE! hot-streak momentum & difficulty GK helpers
+	var human: Variant = scene.get("human_player")
+	expect(human != null and human.has_method("ignite_on_fire"), "PlayerController has ignite_on_fire() API")
+	if human != null and human.has_method("ignite_on_fire"):
+		human.call("ignite_on_fire", 12.0)
+		expect(bool(human.get("is_on_fire")), "ignite_on_fire() activates ON FIRE! state")
+	expect(gm.has_method("get_gk_reaction_delay") and gm.has_method("get_gk_reach_mult"), "GameManager has difficulty-scaled GK helpers")
+
+	# Iteration 2: Live Team Tactical Mentality
+	expect("team_mentality" in gm and gm.has_method("cycle_team_mentality"), "GameManager has team_mentality & cycle_team_mentality()")
+	var orig_ment: int = int(gm.get("team_mentality"))
+	gm.call("cycle_team_mentality")
+	expect(int(gm.get("team_mentality")) != orig_ment, "cycle_team_mentality() advances tactical mentality")
+	gm.set("team_mentality", orig_ment)
+
+	# Iteration 3: Shot Speed KM/H Telemetry
+	expect("last_goal_speed_kmh" in ball and int(ball.get("last_goal_speed_kmh")) >= 25, "BallController recorded goal speed telemetry (%d KM/H)" % int(ball.get("last_goal_speed_kmh")))
+
+	# Iteration 4: 1v1 Street Boss Duel Mode
+	expect("is_boss_duel" in gm and "boss_duel_index" in gm, "GameManager has Boss Duel state")
+
+	# Iteration 5: Dynamic Rain Weather & Possession % Tracking
+	expect("weather_mode" in gm and gm.has_method("get_weather_name"), "GameManager has weather_mode & get_weather_name()")
+	gm.set("weather_mode", 1)
+	expect(str(gm.call("get_weather_name")) == "RAIN", "weather_mode switches to RAIN")
+	gm.set("weather_mode", 0)
+	expect(scene.has_method("get_blue_possession_pct"), "MainMatch has get_blue_possession_pct() tracking")
+	var poss_pct: int = int(scene.call("get_blue_possession_pct"))
+	expect(poss_pct >= 0 and poss_pct <= 100, "get_blue_possession_pct() returns valid percentage (%d%%)" % poss_pct)
+
+
+func _check_v114_batch2(scene: Node) -> void:
+	# Batch 2 Iter 1: Pass-Target Highlight & find_best_pass_target
+	var human: Variant = scene.get("human_player")
+	expect(human != null and human.has_method("find_best_pass_target") and human.has_method("set_pass_target_highlighted"), "PlayerController has Pass-Target highlight API")
+	if human != null and human.has_method("set_pass_target_highlighted"):
+		human.call("set_pass_target_highlighted", true)
+		human.call("set_pass_target_highlighted", false)
+		expect(true, "set_pass_target_highlighted toggles cleanly")
+
+	# Batch 2 Iter 2: Goal Celebration & Camera Goal Zoom
+	expect(human != null and human.has_method("trigger_celebration"), "PlayerController has trigger_celebration() API")
+	if human != null and human.has_method("trigger_celebration"):
+		human.call("trigger_celebration", 1.0)
+		expect(true, "trigger_celebration() executes cleanly")
+	var cam_rig: Node = scene.get_node_or_null("CameraRig")
+	expect(cam_rig != null and cam_rig.has_method("trigger_goal_zoom"), "CameraRig has trigger_goal_zoom() API")
+	if cam_rig != null and cam_rig.has_method("trigger_goal_zoom"):
+		cam_rig.call("trigger_goal_zoom", 0.5)
+		expect(true, "trigger_goal_zoom() executes cleanly")
+
+	# Batch 2 Iter 3: Mystery Pack Loot Crate (non-destructive)
+	var eg: Node = root.get_node_or_null("EconomyGateway")
+	var pm: Node = root.get_node_or_null("ProfileManager")
+	if eg != null and pm != null:
+		expect(eg.has_method("open_mystery_pack"), "EconomyGateway has open_mystery_pack() API")
+		var active: Dictionary = pm.call("get_active_profile")
+		var orig_credits: int = int(active.get("credits", 200))
+		var orig_attrs: Dictionary = active.get("attributes", {}).duplicate(true)
+		var orig_inv: Dictionary = pm.get("inventory").duplicate(true)
+		active["credits"] = orig_credits + 200
+		var pack_res: Dictionary = eg.call("open_mystery_pack")
+		expect(bool(pack_res.get("ok", false)) and str(pack_res.get("rarity", "")) in ["COMMON", "RARE", "EPIC"], "open_mystery_pack() rolls valid rarity (%s: %s)" % [str(pack_res.get("rarity", "")), str(pack_res.get("reward_text", ""))])
+		# Restore original profile state
+		active["credits"] = orig_credits
+		active["attributes"] = orig_attrs
+		pm.set("inventory", orig_inv)
+		pm.call("save_profiles")
+
+	# Batch 2 Iter 5: Club Division Rank System
+	if pm != null:
+		expect(pm.has_method("get_club_division"), "ProfileManager has get_club_division() API")
+		var div: Dictionary = pm.call("get_club_division")
+		expect(div.has("name") and div.has("color") and str(div["name"]) in ["BRONZE", "SILVER", "GOLD", "PLATINUM", "LEGEND"], "get_club_division() returns valid rank (%s)" % str(div.get("name", "")))
+
+
+func _check_wide_shot_regression(ball: Node) -> void:
+	var eb: Node = root.get_node_or_null("EventBus")
+	if ball == null or eb == null:
+		return
+	var prev_blue: int = int(gm.get("score_blue"))
+	var prev_red: int = int(gm.get("score_red"))
+	var triggered: Array = [false, ""]
+	var cb := func(piece_type: String, _team: int, _spot: Vector3) -> void:
+		triggered[0] = true
+		triggered[1] = piece_type
+	eb.connect("set_piece_triggered", cb)
+	ball.set("goal_locked", false)
+	ball.set("global_position", Vector3(9.0, 0.22, -20.5))
+	if ball.has_method("_check_goal_scored"):
+		ball.call("_check_goal_scored")
+	eb.disconnect("set_piece_triggered", cb)
+	expect(int(gm.get("score_blue")) == prev_blue and int(gm.get("score_red")) == prev_red, "wide shot at (9.0, 0.22, -20.5) does NOT score a false goal")
+	expect(bool(triggered[0]) and str(triggered[1]) in ["CORNER", "GOAL_KICK"], "wide shot triggers set_piece_triggered (%s)" % str(triggered[1]))
+
+	# v1.4.0: 5v5 / 7v7 / 11v11 dynamic pitch sizing & stadium selector
+	var orig_ts: int = int(gm.get("team_size"))
+	gm.set("team_size", 11)
+	expect(absf(float(gm.call("get_pitch_length")) - 72.0) < 0.1 and absf(float(gm.call("get_pitch_width")) - 46.0) < 0.1, "11v11 sets pitch to 72x46m")
+	gm.set("team_size", orig_ts)
+	expect(gm.has_method("get_stadium_name") and not str(gm.call("get_stadium_name")).is_empty(), "GameManager.get_stadium_name() returns valid stadium")
+
+
+func _check_radar_chart() -> void:
+	var radar_script: Script = load("res://ui/RadarChart.gd")
+	expect(radar_script != null, "RadarChart.gd loads cleanly")
+	if radar_script != null:
+		var chart: Control = radar_script.new()
+		chart.call("set_stats", {"speed": 60, "shot": 70, "pass": 65, "dribble": 75, "stamina": 55, "tackling": 50}, 6.3)
+		expect(true, "RadarChart.set_stats() executes without error")
+		chart.free()
+
+
+func _check_scenes_instantiate() -> void:
+	var menu_ps: PackedScene = load("res://ui/MainMenu.tscn")
+	expect(menu_ps != null, "MainMenu.tscn loads")
+	if menu_ps != null:
+		var m: Node = menu_ps.instantiate()
+		root.add_child(m)
+		expect(m != null, "MainMenu instantiates cleanly")
+		m.queue_free()
+
+	var lobby_ps: PackedScene = load("res://ui/OnlineLobby.tscn")
+	expect(lobby_ps != null, "OnlineLobby.tscn loads")
+	if lobby_ps != null:
+		var l: Node = lobby_ps.instantiate()
+		root.add_child(l)
+		expect(l != null, "OnlineLobby instantiates cleanly")
+		l.queue_free()
+
+
+func _finish() -> void:
+	print("")
+	if failures.is_empty():
+		print("[solokick] PASS %d checks" % checks)
+	else:
+		print("[solokick] FAIL %d/%d checks failed: %s" % [failures.size(), checks, ", ".join(failures)])
+	quit(0 if failures.is_empty() else 1)

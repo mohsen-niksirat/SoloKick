@@ -1,0 +1,261 @@
+[gd_scene load_steps=21 format=3]
+
+[ext_resource type="Script" path="res://entities/player/PlayerController.gd" id="1_player"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.35
+height = 1.6
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_torso"]
+radius = 0.21
+height = 0.62
+radial_segments = 14
+rings = 6
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_torso"]
+albedo_color = Color(0.14, 0.44, 0.95, 1)
+roughness = 0.55
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_stripe"]
+top_radius = 0.216
+bottom_radius = 0.216
+height = 0.12
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_white"]
+albedo_color = Color(0.96, 0.96, 0.96, 1)
+roughness = 0.65
+
+[sub_resource type="SphereMesh" id="SphereMesh_head"]
+radius = 0.185
+height = 0.38
+radial_segments = 14
+rings = 8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_skin"]
+albedo_color = Color(0.88, 0.67, 0.41, 1)
+roughness = 0.65
+
+[sub_resource type="SphereMesh" id="SphereMesh_eye"]
+radius = 0.028
+height = 0.056
+radial_segments = 8
+rings = 4
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dark"]
+albedo_color = Color(0.12, 0.11, 0.11, 1)
+roughness = 0.35
+
+[sub_resource type="SphereMesh" id="SphereMesh_ear"]
+radius = 0.042
+height = 0.084
+radial_segments = 8
+rings = 4
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_sleeve"]
+radius = 0.072
+height = 0.2
+radial_segments = 10
+rings = 4
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_forearm"]
+radius = 0.056
+height = 0.28
+radial_segments = 10
+rings = 4
+
+[sub_resource type="SphereMesh" id="SphereMesh_hand"]
+radius = 0.054
+height = 0.108
+radial_segments = 8
+rings = 4
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_short"]
+radius = 0.102
+height = 0.28
+radial_segments = 10
+rings = 4
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_knee"]
+radius = 0.07
+height = 0.16
+radial_segments = 10
+rings = 4
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_sock"]
+radius = 0.066
+height = 0.26
+radial_segments = 10
+rings = 4
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_boot"]
+radius = 0.068
+height = 0.24
+radial_segments = 10
+rings = 4
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_boot"]
+albedo_color = Color(0.95, 0.23, 0.19, 1)
+roughness = 0.4
+
+[sub_resource type="TorusMesh" id="TorusMesh_indicator"]
+inner_radius = 0.48
+outer_radius = 0.58
+rings = 16
+ring_segments = 8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_indicator"]
+shading_mode = 0
+albedo_color = Color(0.15, 0.95, 0.85, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_shadow"]
+size = Vector2(0.85, 0.85)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_shadow"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0, 0, 0, 0.38)
+
+[node name="Player" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 1
+script = ExtResource("1_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+shape = SubResource("CapsuleShape3D_player")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="Torso" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1.12, 0, 0, 0, 1, 0, 0, 0, 0.78, 0, 0.96, 0)
+mesh = SubResource("CapsuleMesh_torso")
+surface_material_override/0 = SubResource("StandardMaterial3D_torso")
+
+[node name="Stripe" type="MeshInstance3D" parent="VisualRoot/Torso"]
+mesh = SubResource("CylinderMesh_stripe")
+surface_material_override/0 = SubResource("StandardMaterial3D_white")
+
+[node name="Head" type="Node3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.44, 0)
+
+[node name="Skull" type="MeshInstance3D" parent="VisualRoot/Head"]
+mesh = SubResource("SphereMesh_head")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="LeftEye" type="MeshInstance3D" parent="VisualRoot/Head"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.068, 0.025, -0.165)
+mesh = SubResource("SphereMesh_eye")
+surface_material_override/0 = SubResource("StandardMaterial3D_dark")
+
+[node name="RightEye" type="MeshInstance3D" parent="VisualRoot/Head"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.068, 0.025, -0.165)
+mesh = SubResource("SphereMesh_eye")
+surface_material_override/0 = SubResource("StandardMaterial3D_dark")
+
+[node name="LeftEar" type="MeshInstance3D" parent="VisualRoot/Head"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.175, 0, 0)
+mesh = SubResource("SphereMesh_ear")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="RightEar" type="MeshInstance3D" parent="VisualRoot/Head"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.175, 0, 0)
+mesh = SubResource("SphereMesh_ear")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="HairRoot" type="Node3D" parent="VisualRoot/Head"]
+
+[node name="BeardRoot" type="Node3D" parent="VisualRoot/Head"]
+
+[node name="LeftArm" type="Node3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.31, 1.16, 0)
+
+[node name="Sleeve" type="MeshInstance3D" parent="VisualRoot/LeftArm"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.07, 0)
+mesh = SubResource("CapsuleMesh_sleeve")
+surface_material_override/0 = SubResource("StandardMaterial3D_torso")
+
+[node name="Forearm" type="MeshInstance3D" parent="VisualRoot/LeftArm"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.24, 0)
+mesh = SubResource("CapsuleMesh_forearm")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="Hand" type="MeshInstance3D" parent="VisualRoot/LeftArm"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.38, 0)
+mesh = SubResource("SphereMesh_hand")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="RightArm" type="Node3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.31, 1.16, 0)
+
+[node name="Sleeve" type="MeshInstance3D" parent="VisualRoot/RightArm"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.07, 0)
+mesh = SubResource("CapsuleMesh_sleeve")
+surface_material_override/0 = SubResource("StandardMaterial3D_torso")
+
+[node name="Forearm" type="MeshInstance3D" parent="VisualRoot/RightArm"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.24, 0)
+mesh = SubResource("CapsuleMesh_forearm")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="Hand" type="MeshInstance3D" parent="VisualRoot/RightArm"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.38, 0)
+mesh = SubResource("SphereMesh_hand")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="LeftLeg" type="Node3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.13, 0.66, 0)
+
+[node name="Short" type="MeshInstance3D" parent="VisualRoot/LeftLeg"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.11, 0)
+mesh = SubResource("CapsuleMesh_short")
+surface_material_override/0 = SubResource("StandardMaterial3D_white")
+
+[node name="Knee" type="MeshInstance3D" parent="VisualRoot/LeftLeg"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.24, 0)
+mesh = SubResource("CapsuleMesh_knee")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="Sock" type="MeshInstance3D" parent="VisualRoot/LeftLeg"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.38, 0)
+mesh = SubResource("CapsuleMesh_sock")
+surface_material_override/0 = SubResource("StandardMaterial3D_white")
+
+[node name="Boot" type="MeshInstance3D" parent="VisualRoot/LeftLeg"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, -0.56, -0.04)
+mesh = SubResource("CapsuleMesh_boot")
+surface_material_override/0 = SubResource("StandardMaterial3D_boot")
+
+[node name="RightLeg" type="Node3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.13, 0.66, 0)
+
+[node name="Short" type="MeshInstance3D" parent="VisualRoot/RightLeg"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.11, 0)
+mesh = SubResource("CapsuleMesh_short")
+surface_material_override/0 = SubResource("StandardMaterial3D_white")
+
+[node name="Knee" type="MeshInstance3D" parent="VisualRoot/RightLeg"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.24, 0)
+mesh = SubResource("CapsuleMesh_knee")
+surface_material_override/0 = SubResource("StandardMaterial3D_skin")
+
+[node name="Sock" type="MeshInstance3D" parent="VisualRoot/RightLeg"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.38, 0)
+mesh = SubResource("CapsuleMesh_sock")
+surface_material_override/0 = SubResource("StandardMaterial3D_white")
+
+[node name="Boot" type="MeshInstance3D" parent="VisualRoot/RightLeg"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, -0.56, -0.04)
+mesh = SubResource("CapsuleMesh_boot")
+surface_material_override/0 = SubResource("StandardMaterial3D_boot")
+
+[node name="IndicatorRing" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.04, 0)
+visible = false
+mesh = SubResource("TorusMesh_indicator")
+surface_material_override/0 = SubResource("StandardMaterial3D_indicator")
+
+[node name="Shadow" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.02, 0)
+mesh = SubResource("PlaneMesh_shadow")
+surface_material_override/0 = SubResource("StandardMaterial3D_shadow")

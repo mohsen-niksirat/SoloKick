@@ -1,0 +1,297 @@
+class_name TouchControls
+extends CanvasLayer
+
+signal camera_cycle_requested
+
+@onready var joystick_base: Panel = $Root/JoystickBase
+@onready var joystick_knob: Panel = $Root/JoystickBase/JoystickKnob
+@onready var pass_btn: Button = $Root/ActionButtons/PassBtn
+@onready var shoot_btn: Button = $Root/ActionButtons/ShootBtn
+@onready var shot_power_bar: ProgressBar = $Root/ActionButtons/ShotPowerBar
+@onready var tackle_btn: Button = $Root/ActionButtons/TackleBtn
+
+var _joystick_touch_index: int = -1
+var _shoot_touch_index: int = -1
+var _pass_touch_index: int = -1
+var _tackle_touch_index: int = -1
+var _joystick_origin: Vector2 = Vector2.ZERO
+var _joystick_max_radius: float = 110.0
+var _touch_move_dir: Vector2 = Vector2.ZERO
+var _auto_sprint: bool = false
+var _key_shift_held: bool = false
+
+var _queued_pass: bool = false
+var _queued_shoot: bool = false
+var _queued_shoot_power: float = 0.95
+var _shoot_charging: bool = false
+var _shoot_charge: float = 0.0
+const SHOOT_CHARGE_TIME: float = 0.55
+var _queued_tackle: bool = false
+var _queued_call_pass: bool = false
+var _power_bar_fill: StyleBoxFlat = null
+
+var _last_aim_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
+var _cmd: PlayerCommand = null
+var _last_has_ball_ui: bool = false
+
+func set_has_ball(has_ball: bool) -> void:
+	if has_ball == _last_has_ball_ui:
+		return
+	_last_has_ball_ui = has_ball
+	if tackle_btn != null:
+		tackle_btn.text = "SKILL\n(E)" if has_ball else "TACKLE\n(E)"
+
+var _knob_style_normal: StyleBoxFlat = null
+var _knob_style_sprint: StyleBoxFlat = null
+
+func _ready() -> void:
+	_cmd = PlayerCommand.new()
+	_setup_styles()
+
+	if joystick_base != null:
+		joystick_base.visible = false
+
+	# On touchscreens, disable Button mouse_filter so Godot's single-focus Button state
+	# never steals or drops multi-touch fingers; we track each finger index in _input().
+	var is_touch_device: bool = DisplayServer.is_touchscreen_available()
+	for b in [pass_btn, shoot_btn, tackle_btn]:
+		if b != null and is_touch_device:
+			b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	if not is_touch_device:
+		if pass_btn != null:
+			pass_btn.button_down.connect(func(): _queued_pass = true)
+		if shoot_btn != null:
+			shoot_btn.button_down.connect(_start_shoot_charge)
+			shoot_btn.button_up.connect(_release_shoot_charge)
+			shoot_btn.pressed.connect(func():
+				if _shoot_charging:
+					_release_shoot_charge()
+			)
+		if tackle_btn != null:
+			tackle_btn.button_down.connect(func():
+				_queued_tackle = true
+				_queued_call_pass = true
+			)
+
+func _process(delta: float) -> void:
+	if _shoot_charging:
+		_shoot_charge = minf(1.0, _shoot_charge + delta / SHOOT_CHARGE_TIME)
+		if shot_power_bar != null:
+			shot_power_bar.value = _shoot_charge * 100.0
+			if _power_bar_fill != null:
+				if _shoot_charge < 0.5:
+					_power_bar_fill.bg_color = Color(0.2, 0.85, 0.35).lerp(Color(1.0, 0.85, 0.15), _shoot_charge * 2.0)
+				else:
+					_power_bar_fill.bg_color = Color(1.0, 0.85, 0.15).lerp(Color(0.95, 0.2, 0.18), (_shoot_charge - 0.5) * 2.0)
+
+func _start_shoot_charge() -> void:
+	_shoot_charging = true
+	_shoot_charge = 0.0
+	if shot_power_bar != null:
+		shot_power_bar.value = 0.0
+		shot_power_bar.visible = true
+
+func _release_shoot_charge() -> void:
+	if not _shoot_charging:
+		return
+	_shoot_charging = false
+	_queued_shoot = true
+	_queued_shoot_power = lerpf(0.95, 1.95, _shoot_charge)
+	_shoot_charge = 0.0
+	if shot_power_bar != null:
+		shot_power_bar.visible = false
+		shot_power_bar.value = 0.0
+
+func _setup_styles() -> void:
+	# Circular floating joystick base
+	if joystick_base != null:
+		var base_style: StyleBoxFlat = StyleBoxFlat.new()
+		base_style.bg_color = Color(1.0, 1.0, 1.0, 0.14)
+		base_style.border_color = Color(1.0, 1.0, 1.0, 0.38)
+		base_style.set_border_width_all(3)
+		base_style.set_corner_radius_all(110)
+		joystick_base.add_theme_stylebox_override("panel", base_style)
+
+	# Circular joystick knob (normal vs auto-sprint gold/orange)
+	_knob_style_normal = StyleBoxFlat.new()
+	_knob_style_normal.bg_color = Color(1.0, 1.0, 1.0, 0.72)
+	_knob_style_normal.set_corner_radius_all(42)
+
+	_knob_style_sprint = StyleBoxFlat.new()
+	_knob_style_sprint.bg_color = Color(1.0, 0.72, 0.15, 0.94)
+	_knob_style_sprint.border_color = Color(1.0, 0.92, 0.55, 1.0)
+	_knob_style_sprint.set_border_width_all(3)
+	_knob_style_sprint.set_corner_radius_all(42)
+
+	if joystick_knob != null:
+		joystick_knob.add_theme_stylebox_override("panel", _knob_style_normal)
+
+	# Ergonomic circular action buttons
+	_style_action_button(shoot_btn, Color(0.88, 0.24, 0.22, 0.85), Color(1.0, 0.35, 0.32, 0.95), 65)
+	_style_action_button(pass_btn, Color(0.18, 0.56, 0.92, 0.85), Color(0.28, 0.68, 1.0, 0.95), 58)
+	_style_action_button(tackle_btn, Color(0.16, 0.70, 0.42, 0.85), Color(0.24, 0.84, 0.52, 0.95), 56)
+
+	if shot_power_bar != null:
+		_power_bar_fill = StyleBoxFlat.new()
+		_power_bar_fill.bg_color = Color(0.2, 0.85, 0.35, 0.95)
+		_power_bar_fill.set_corner_radius_all(6)
+		shot_power_bar.add_theme_stylebox_override("fill", _power_bar_fill)
+
+func _style_action_button(btn: Button, bg: Color, pressed_bg: Color, radius: int) -> void:
+	if btn == null:
+		return
+	var normal: StyleBoxFlat = StyleBoxFlat.new()
+	normal.bg_color = bg
+	normal.border_color = Color(1.0, 1.0, 1.0, 0.45)
+	normal.set_border_width_all(3)
+	normal.set_corner_radius_all(radius)
+
+	var pressed: StyleBoxFlat = StyleBoxFlat.new()
+	pressed.bg_color = pressed_bg
+	pressed.border_color = Color(1.0, 1.0, 1.0, 0.85)
+	pressed.set_border_width_all(4)
+	pressed.set_corner_radius_all(radius)
+
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", normal)
+	btn.add_theme_stylebox_override("pressed", pressed)
+
+func _input(event: InputEvent) -> void:
+	# Independent multi-touch finger tracking (left joystick + right action buttons simultaneously)
+	if event is InputEventScreenTouch:
+		var touch_ev: InputEventScreenTouch = event as InputEventScreenTouch
+		var pos: Vector2 = touch_ev.position
+		if touch_ev.pressed:
+			# 1. Check right-side action buttons first (generous 14px touch slop)
+			if shoot_btn != null and _shoot_touch_index == -1 and shoot_btn.get_global_rect().grow(14.0).has_point(pos):
+				_shoot_touch_index = touch_ev.index
+				_start_shoot_charge()
+				return
+			if pass_btn != null and _pass_touch_index == -1 and pass_btn.get_global_rect().grow(14.0).has_point(pos):
+				_pass_touch_index = touch_ev.index
+				_queued_pass = true
+				return
+			if tackle_btn != null and _tackle_touch_index == -1 and tackle_btn.get_global_rect().grow(14.0).has_point(pos):
+				_tackle_touch_index = touch_ev.index
+				_queued_tackle = true
+				_queued_call_pass = true
+				return
+			# 2. Left half of screen -> floating dynamic joystick
+			var half_width: float = get_viewport().get_visible_rect().size.x * 0.5
+			if _joystick_touch_index == -1 and pos.x < half_width:
+				_joystick_touch_index = touch_ev.index
+				_joystick_origin = pos
+				if joystick_base != null:
+					joystick_base.position = _joystick_origin - (joystick_base.size * 0.5)
+					joystick_base.visible = true
+				_update_joystick(pos)
+		else:
+			if touch_ev.index == _joystick_touch_index:
+				_reset_joystick()
+			elif touch_ev.index == _shoot_touch_index:
+				_shoot_touch_index = -1
+				_release_shoot_charge()
+			elif touch_ev.index == _pass_touch_index:
+				_pass_touch_index = -1
+			elif touch_ev.index == _tackle_touch_index:
+				_tackle_touch_index = -1
+	elif event is InputEventScreenDrag:
+		var drag_ev: InputEventScreenDrag = event as InputEventScreenDrag
+		if drag_ev.index == _joystick_touch_index:
+			_update_joystick(drag_ev.position)
+
+func _unhandled_input(event: InputEvent) -> void:
+	# Keyboard actions (PC fallback)
+	if event is InputEventKey:
+		var key_ev: InputEventKey = event as InputEventKey
+		if key_ev.keycode == KEY_SHIFT:
+			_key_shift_held = key_ev.pressed
+		if key_ev.keycode == KEY_K:
+			if key_ev.pressed and not key_ev.echo:
+				_start_shoot_charge()
+			elif not key_ev.pressed:
+				_release_shoot_charge()
+		if key_ev.pressed and not key_ev.echo:
+			match key_ev.keycode:
+				KEY_J, KEY_SPACE:
+					_queued_pass = true
+				KEY_E:
+					_queued_tackle = true
+					_queued_call_pass = true
+				KEY_C:
+					camera_cycle_requested.emit()
+
+func _update_joystick(touch_pos: Vector2) -> void:
+	if joystick_base == null or joystick_knob == null:
+		return
+	var offset: Vector2 = touch_pos - _joystick_origin
+	if offset.length() > _joystick_max_radius:
+		offset = offset.normalized() * _joystick_max_radius
+	joystick_knob.position = (joystick_base.size * 0.5) - (joystick_knob.size * 0.5) + offset
+	_touch_move_dir = offset / _joystick_max_radius
+
+	var is_sprinting_now: bool = _touch_move_dir.length() > 0.75
+	if is_sprinting_now != _auto_sprint:
+		_auto_sprint = is_sprinting_now
+		joystick_knob.add_theme_stylebox_override("panel", _knob_style_sprint if _auto_sprint else _knob_style_normal)
+
+func _reset_joystick() -> void:
+	_joystick_touch_index = -1
+	_touch_move_dir = Vector2.ZERO
+	_auto_sprint = false
+	if joystick_base != null:
+		joystick_base.visible = false
+	if joystick_base != null and joystick_knob != null:
+		joystick_knob.position = (joystick_base.size * 0.5) - (joystick_knob.size * 0.5)
+		joystick_knob.add_theme_stylebox_override("panel", _knob_style_normal)
+
+func _get_keyboard_move() -> Vector2:
+	var x: float = 0.0
+	var y: float = 0.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		y += 1.0
+	var v: Vector2 = Vector2(x, y)
+	if v.length_squared() > 1.0:
+		v = v.normalized()
+	return v
+
+func build_player_command(camera_rig: CameraRig) -> PlayerCommand:
+	if _cmd == null:
+		_cmd = PlayerCommand.new()
+
+	var raw_input: Vector2 = _touch_move_dir
+	if raw_input.length_squared() < 0.01:
+		raw_input = _get_keyboard_move()
+
+	var world_xz: Vector2 = raw_input
+	if camera_rig != null:
+		world_xz = camera_rig.project_input_to_world_xz(raw_input)
+
+	_cmd.move_dir = world_xz
+	_cmd.sprint = _auto_sprint or _key_shift_held or Input.is_key_pressed(KEY_SHIFT)
+	_cmd.kick_pass = _queued_pass
+	_cmd.kick_shoot = _queued_shoot
+	_cmd.shoot_power = _queued_shoot_power
+	_cmd.tackle = _queued_tackle
+	_cmd.call_pass = _queued_call_pass
+	_cmd.skill_dash = false
+	_cmd.curve_input = 0.0
+
+	if world_xz.length_squared() > 0.01:
+		_last_aim_dir = Vector3(world_xz.x, 0.0, world_xz.y).normalized()
+	_cmd.aim_dir = _last_aim_dir
+
+	_queued_pass = false
+	_queued_shoot = false
+	_queued_shoot_power = 1.0
+	_queued_tackle = false
+	_queued_call_pass = false
+
+	return _cmd

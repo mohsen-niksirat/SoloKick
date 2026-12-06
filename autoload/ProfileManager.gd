@@ -1,0 +1,623 @@
+extends Node
+
+const SAVE_DIR: String = "user://saves"
+const SAVE_PATH: String = "user://saves/profiles.json"
+const MAX_SLOTS: int = 5
+const STAT_KEYS: Array[String] = ["speed", "shot", "pass", "dribble", "stamina", "tackling"]
+const STARTING_CREDITS: int = 200
+
+var slots: Array = [null, null, null, null, null]
+var active_slot_id: int = 0
+var league: Dictionary = {}
+var stadium: Dictionary = {}
+var inventory: Dictionary = {}
+var quests: Dictionary = {}
+var settings: Dictionary = {}
+var career: Dictionary = {}
+
+
+func _ready() -> void:
+	league = _default_league()
+	stadium = _default_stadium()
+	inventory = _default_inventory()
+	quests = _default_quests()
+	settings = _default_settings()
+	career = _default_career()
+	load_profiles()
+	call_deferred("_apply_settings")
+
+
+func _default_career() -> Dictionary:
+	return {
+		"total_matches": 0,
+		"total_wins": 0,
+		"total_goals": 0,
+		"league_titles": 0,
+		"best_rating": 6.0,
+		"hat_tricks": 0,
+	}
+
+
+func _normalize_career(raw: Variant) -> Dictionary:
+	var base: Dictionary = _default_career()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return base
+	var d: Dictionary = raw
+	base["total_matches"] = maxi(0, int(d.get("total_matches", 0)))
+	base["total_wins"] = maxi(0, int(d.get("total_wins", 0)))
+	base["total_goals"] = maxi(0, int(d.get("total_goals", 0)))
+	base["league_titles"] = maxi(0, int(d.get("league_titles", 0)))
+	base["best_rating"] = clampf(float(d.get("best_rating", 6.0)), 1.0, 10.0)
+	base["hat_tricks"] = maxi(0, int(d.get("hat_tricks", 0)))
+	return base
+
+
+func record_career_match(won: bool, goals: int, rating: float, won_league: bool) -> void:
+	if career.is_empty():
+		career = _default_career()
+	career["total_matches"] = int(career.get("total_matches", 0)) + 1
+	if won:
+		career["total_wins"] = int(career.get("total_wins", 0)) + 1
+	var g: int = maxi(0, goals)
+	career["total_goals"] = int(career.get("total_goals", 0)) + g
+	if g >= 3:
+		career["hat_tricks"] = int(career.get("hat_tricks", 0)) + 1
+	if won_league:
+		career["league_titles"] = int(career.get("league_titles", 0)) + 1
+	career["best_rating"] = maxf(float(career.get("best_rating", 6.0)), clampf(rating, 1.0, 10.0))
+	save_profiles()
+
+
+func get_club_division() -> Dictionary:
+	var wins: int = int(career.get("total_wins", 0))
+	var titles: int = int(career.get("league_titles", 0))
+	var score: int = wins + titles * 5
+	if score >= 25:
+		return {"name": "LEGEND", "color": Color(1.0, 0.35, 0.85), "score": score}
+	elif score >= 15:
+		return {"name": "PLATINUM", "color": Color(0.3, 0.95, 1.0), "score": score}
+	elif score >= 8:
+		return {"name": "GOLD", "color": Color(1.0, 0.82, 0.18), "score": score}
+	elif score >= 3:
+		return {"name": "SILVER", "color": Color(0.8, 0.85, 0.92), "score": score}
+	return {"name": "BRONZE", "color": Color(0.85, 0.55, 0.32), "score": score}
+
+
+func _default_settings() -> Dictionary:
+	return {
+		"sfx_enabled": true,
+		"haptics_enabled": true,
+		"performance_mode": false,
+		"default_camera": 0,
+	}
+
+
+func _normalize_settings(raw: Variant) -> Dictionary:
+	var base: Dictionary = _default_settings()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return base
+	var d: Dictionary = raw
+	base["sfx_enabled"] = bool(d.get("sfx_enabled", true))
+	base["haptics_enabled"] = bool(d.get("haptics_enabled", true))
+	base["performance_mode"] = bool(d.get("performance_mode", false))
+	base["default_camera"] = clampi(int(d.get("default_camera", 0)), 0, 3)
+	return base
+
+
+func _apply_settings() -> void:
+	if AudioManager != null:
+		AudioManager.set_sfx_enabled(bool(settings.get("sfx_enabled", true)))
+	if GameManager != null:
+		GameManager.apply_performance_mode(bool(settings.get("performance_mode", false)))
+		GameManager.selected_camera_mode = clampi(int(settings.get("default_camera", 0)), 0, 3)
+
+
+func update_settings(patch: Dictionary) -> void:
+	var merged: Dictionary = _normalize_settings(settings)
+	for k in patch.keys():
+		merged[k] = patch[k]
+	settings = _normalize_settings(merged)
+	save_profiles()
+	_apply_settings()
+
+
+func _default_quests() -> Dictionary:
+	return {
+		"matches_played": 0,
+		"goals_scored": 0,
+		"wins": 0,
+		"streak_matches": 0,
+		"claimed": [],
+	}
+
+
+func _normalize_quests(raw: Variant) -> Dictionary:
+	var base: Dictionary = _default_quests()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return base
+	var d: Dictionary = raw
+	base["matches_played"] = maxi(0, int(d.get("matches_played", 0)))
+	base["goals_scored"] = maxi(0, int(d.get("goals_scored", 0)))
+	base["wins"] = maxi(0, int(d.get("wins", 0)))
+	base["streak_matches"] = clampi(int(d.get("streak_matches", 0)), 0, 3)
+	var claimed_raw: Variant = d.get("claimed", [])
+	var claimed: Array = []
+	if typeof(claimed_raw) == TYPE_ARRAY:
+		for item in claimed_raw:
+			var s: String = str(item)
+			if s not in claimed:
+				claimed.append(s)
+	base["claimed"] = claimed
+	return base
+
+
+func _default_stadium() -> Dictionary:
+	return {
+		"turf_level": 1,
+		"stands_level": 1,
+		"lights_level": 1,
+		"training_level": 1,
+	}
+
+
+func _normalize_stadium(raw: Variant) -> Dictionary:
+	var base: Dictionary = _default_stadium()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return base
+	var d: Dictionary = raw
+	for k in base.keys():
+		base[k] = clampi(int(d.get(k, 1)), 1, 5)
+	return base
+
+
+func _default_inventory() -> Dictionary:
+	return {
+		"owned_balls": ["classic"],
+		"equipped_ball": "classic",
+		"owned_kits": ["blue_classic"],
+		"equipped_kit": "blue_classic",
+		"owned_skins": ["human_pro"],
+		"equipped_skin": "human_pro",
+	}
+
+
+func _normalize_inventory(raw: Variant) -> Dictionary:
+	var base: Dictionary = _default_inventory()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return base
+	var d: Dictionary = raw
+	var balls_raw: Variant = d.get("owned_balls", ["classic"])
+	var balls: Array = []
+	if typeof(balls_raw) == TYPE_ARRAY:
+		for item in balls_raw:
+			var s: String = str(item)
+			if s not in balls:
+				balls.append(s)
+	if "classic" not in balls:
+		balls.insert(0, "classic")
+	base["owned_balls"] = balls
+	var eq_ball: String = str(d.get("equipped_ball", "classic"))
+	base["equipped_ball"] = eq_ball if eq_ball in balls else "classic"
+
+	var kits_raw: Variant = d.get("owned_kits", ["blue_classic"])
+	var kits: Array = []
+	if typeof(kits_raw) == TYPE_ARRAY:
+		for item in kits_raw:
+			var s: String = str(item)
+			if s not in kits:
+				kits.append(s)
+	if "blue_classic" not in kits:
+		kits.insert(0, "blue_classic")
+	base["owned_kits"] = kits
+	var eq_kit: String = str(d.get("equipped_kit", "blue_classic"))
+	base["equipped_kit"] = eq_kit if eq_kit in kits else "blue_classic"
+
+	var skins_raw: Variant = d.get("owned_skins", ["human_pro"])
+	var skins: Array = []
+	if typeof(skins_raw) == TYPE_ARRAY:
+		for item in skins_raw:
+			var s: String = str(item)
+			if s not in skins:
+				skins.append(s)
+	if "human_pro" not in skins:
+		skins.insert(0, "human_pro")
+	base["owned_skins"] = skins
+	var eq_skin: String = str(d.get("equipped_skin", "human_pro"))
+	base["equipped_skin"] = eq_skin if eq_skin in skins else "human_pro"
+	return base
+
+
+func _default_league() -> Dictionary:
+	return {
+		"season": 1,
+		"matchday": 1,
+		"total_matchdays": 5,
+		"points": 0,
+		"wins": 0,
+		"draws": 0,
+		"losses": 0,
+		"goals_for": 0,
+		"goals_against": 0,
+	}
+
+
+func _normalize_league(raw: Variant) -> Dictionary:
+	var base: Dictionary = _default_league()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return base
+	var d: Dictionary = raw
+	base["season"] = maxi(1, int(d.get("season", 1)))
+	base["matchday"] = maxi(1, int(d.get("matchday", 1)))
+	base["total_matchdays"] = maxi(1, int(d.get("total_matchdays", 5)))
+	base["points"] = maxi(0, int(d.get("points", 0)))
+	base["wins"] = maxi(0, int(d.get("wins", 0)))
+	base["draws"] = maxi(0, int(d.get("draws", 0)))
+	base["losses"] = maxi(0, int(d.get("losses", 0)))
+	base["goals_for"] = maxi(0, int(d.get("goals_for", 0)))
+	base["goals_against"] = maxi(0, int(d.get("goals_against", 0)))
+	return base
+
+
+func _default_appearance() -> Dictionary:
+	return {
+		"height_scale": 1.0,
+		"build_scale": 1.0,
+		"skin_tone": "#E0AC69",
+		"hair_style": "short_fade",
+		"hair_color": "#1E1E1E",
+		"beard_style": "none",
+		"boot_color": "#FF3B30",
+		"custom_model_id": "",
+	}
+
+
+func _normalize_appearance(raw: Variant) -> Dictionary:
+	var base: Dictionary = _default_appearance()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return base
+	var d: Dictionary = raw
+	base["height_scale"] = clampf(float(d.get("height_scale", 1.0)), 0.85, 1.15)
+	base["build_scale"] = clampf(float(d.get("build_scale", 1.0)), 0.88, 1.15)
+	base["skin_tone"] = str(d.get("skin_tone", "#E0AC69"))
+	base["hair_style"] = str(d.get("hair_style", "short_fade"))
+	base["hair_color"] = str(d.get("hair_color", "#1E1E1E"))
+	base["beard_style"] = str(d.get("beard_style", "none"))
+	base["boot_color"] = str(d.get("boot_color", "#FF3B30"))
+	base["custom_model_id"] = str(d.get("custom_model_id", ""))
+	return base
+
+
+func _make_profile_dict(id: int, p_name: String, role: String, jersey: int, credits: int = STARTING_CREDITS) -> Dictionary:
+	var clean_name: String = p_name.strip_edges()
+	if clean_name.is_empty():
+		clean_name = "Player %d" % (id + 1)
+	var clean_role: String = role.to_upper()
+	if clean_role not in ["GK", "DEF", "MID", "FWD"]:
+		clean_role = "FWD"
+	return {
+		"slot_id": id,
+		"name": clean_name,
+		"role": clean_role,
+		"jersey_number": clampi(jersey, 1, 99),
+		"credits": credits,
+		"xp": 0,
+		"level": 1,
+		"matches_played": 0,
+		"goals_scored": 0,
+		"attributes": {
+			"speed": 50,
+			"shot": 50,
+			"pass": 50,
+			"dribble": 50,
+			"stamina": 50,
+			"tackling": 50,
+		},
+		"appearance": _default_appearance(),
+	}
+
+
+func _normalize_profile(raw: Variant, fallback_id: int) -> Variant:
+	if typeof(raw) != TYPE_DICTIONARY:
+		return null
+	var d: Dictionary = raw
+	var raw_attrs: Dictionary = d.get("attributes", {}) if typeof(d.get("attributes", {})) == TYPE_DICTIONARY else {}
+	var attrs: Dictionary = {}
+	for k in STAT_KEYS:
+		attrs[k] = clampi(int(raw_attrs.get(k, 50)), 1, 99)
+	var xp_val: int = maxi(0, int(d.get("xp", 0)))
+	return {
+		"slot_id": int(d.get("slot_id", fallback_id)),
+		"name": str(d.get("name", "Player %d" % (fallback_id + 1))),
+		"role": str(d.get("role", "FWD")).to_upper(),
+		"jersey_number": clampi(int(d.get("jersey_number", 10)), 1, 99),
+		"credits": maxi(0, int(d.get("credits", STARTING_CREDITS))),
+		"xp": xp_val,
+		"level": 1 + int(xp_val / 200),
+		"matches_played": maxi(0, int(d.get("matches_played", 0))),
+		"goals_scored": maxi(0, int(d.get("goals_scored", 0))),
+		"attributes": attrs,
+		"appearance": _normalize_appearance(d.get("appearance", null)),
+	}
+
+
+func load_profiles() -> void:
+	slots = [null, null, null, null, null]
+	active_slot_id = 0
+	league = _default_league()
+	stadium = _default_stadium()
+	inventory = _default_inventory()
+	quests = _default_quests()
+	settings = _default_settings()
+	career = _default_career()
+
+	if FileAccess.file_exists(SAVE_PATH):
+		var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
+		if file != null:
+			var parsed: Variant = JSON.parse_string(file.get_as_text())
+			file.close()
+			if typeof(parsed) == TYPE_DICTIONARY:
+				var data: Dictionary = parsed
+				var raw_slots: Variant = data.get("slots", [])
+				if typeof(raw_slots) == TYPE_ARRAY:
+					for i in range(mini(MAX_SLOTS, raw_slots.size())):
+						slots[i] = _normalize_profile(raw_slots[i], i)
+				active_slot_id = clampi(int(data.get("active_slot_id", 0)), 0, MAX_SLOTS - 1)
+				league = _normalize_league(data.get("league", null))
+				stadium = _normalize_stadium(data.get("stadium", null))
+				inventory = _normalize_inventory(data.get("inventory", null))
+				quests = _normalize_quests(data.get("quests", null))
+				settings = _normalize_settings(data.get("settings", null))
+				career = _normalize_career(data.get("career", null))
+
+	if _count_filled_slots() == 0:
+		slots[0] = _make_profile_dict(0, "Striker", "FWD", 10, STARTING_CREDITS)
+		active_slot_id = 0
+		save_profiles()
+	elif slots[active_slot_id] == null:
+		active_slot_id = _first_filled_slot()
+
+
+func save_profiles() -> void:
+	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	var payload := {
+		"active_slot_id": active_slot_id,
+		"slots": slots,
+		"league": league,
+		"stadium": stadium,
+		"inventory": inventory,
+		"quests": quests,
+		"settings": settings,
+		"career": career,
+	}
+	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify(payload, "\t"))
+		file.close()
+
+
+func _count_filled_slots() -> int:
+	var count: int = 0
+	for s in slots:
+		if s != null:
+			count += 1
+	return count
+
+
+func _first_filled_slot() -> int:
+	for i in range(MAX_SLOTS):
+		if slots[i] != null:
+			return i
+	return 0
+
+
+func get_slot(id: int) -> Variant:
+	if id < 0 or id >= MAX_SLOTS:
+		return null
+	return slots[id]
+
+
+func get_active_profile() -> Dictionary:
+	if active_slot_id >= 0 and active_slot_id < MAX_SLOTS and slots[active_slot_id] != null:
+		return slots[active_slot_id]
+	var first_idx: int = _first_filled_slot()
+	if slots[first_idx] == null:
+		slots[0] = _make_profile_dict(0, "Striker", "FWD", 10, STARTING_CREDITS)
+		active_slot_id = 0
+		save_profiles()
+		return slots[0]
+	active_slot_id = first_idx
+	return slots[active_slot_id]
+
+
+func set_active_slot(id: int) -> bool:
+	if id < 0 or id >= MAX_SLOTS or slots[id] == null:
+		return false
+	active_slot_id = id
+	save_profiles()
+	return true
+
+
+func create_slot(id: int, p_name: String, role: String, jersey: int) -> Dictionary:
+	var target_id: int = clampi(id, 0, MAX_SLOTS - 1)
+	var profile: Dictionary = _make_profile_dict(target_id, p_name, role, jersey, STARTING_CREDITS)
+	slots[target_id] = profile
+	active_slot_id = target_id
+	save_profiles()
+	return profile
+
+
+func delete_slot(id: int) -> void:
+	if id < 0 or id >= MAX_SLOTS or slots[id] == null:
+		return
+	if _count_filled_slots() <= 1:
+		return
+	slots[id] = null
+	if active_slot_id == id:
+		active_slot_id = _first_filled_slot()
+	save_profiles()
+
+
+func get_upgrade_cost(stat_key: String) -> int:
+	var profile: Dictionary = get_active_profile()
+	var attrs: Dictionary = profile.get("attributes", {})
+	var val: int = int(attrs.get(stat_key, 50))
+	return 50 + maxi(0, (val - 50)) * 8
+
+
+func upgrade_stat(stat_key: String) -> bool:
+	if stat_key not in STAT_KEYS:
+		return false
+	var profile: Dictionary = get_active_profile()
+	var attrs: Dictionary = profile["attributes"]
+	var current_val: int = int(attrs.get(stat_key, 50))
+	if current_val >= 99:
+		return false
+	var cost: int = get_upgrade_cost(stat_key)
+	var current_credits: int = int(profile.get("credits", 0))
+	if current_credits < cost:
+		return false
+	profile["credits"] = current_credits - cost
+	attrs[stat_key] = mini(99, current_val + 2)
+	save_profiles()
+	return true
+
+
+func award_match_rewards(won: bool, draw: bool, human_goals: int) -> Dictionary:
+	var profile: Dictionary = get_active_profile()
+	var goals: int = maxi(0, human_goals)
+	var base_credits: int = 150 if won else (80 if draw else 40)
+	var credits_earned: int = base_credits + goals * 30
+	var xp_earned: int = int(credits_earned / 2)
+
+	profile["credits"] = int(profile.get("credits", 0)) + credits_earned
+	profile["xp"] = int(profile.get("xp", 0)) + xp_earned
+	profile["level"] = 1 + int(int(profile["xp"]) / 200)
+	profile["matches_played"] = int(profile.get("matches_played", 0)) + 1
+	profile["goals_scored"] = int(profile.get("goals_scored", 0)) + goals
+	save_profiles()
+
+	return {
+		"credits_earned": credits_earned,
+		"xp_earned": xp_earned,
+		"total_credits": int(profile["credits"]),
+		"level": int(profile["level"]),
+	}
+
+
+func update_active_appearance(appearance_dict: Dictionary) -> void:
+	var profile: Dictionary = get_active_profile()
+	var merged: Dictionary = _normalize_appearance(profile.get("appearance", null))
+	for k in appearance_dict.keys():
+		merged[k] = appearance_dict[k]
+	profile["appearance"] = _normalize_appearance(merged)
+	save_profiles()
+
+
+func record_league_match(gf: int, ga: int) -> Dictionary:
+	if league.is_empty():
+		league = _default_league()
+
+	var goals_for: int = maxi(0, gf)
+	var goals_against: int = maxi(0, ga)
+	league["goals_for"] = int(league.get("goals_for", 0)) + goals_for
+	league["goals_against"] = int(league.get("goals_against", 0)) + goals_against
+
+	if goals_for > goals_against:
+		league["wins"] = int(league.get("wins", 0)) + 1
+		league["points"] = int(league.get("points", 0)) + 3
+	elif goals_for == goals_against:
+		league["draws"] = int(league.get("draws", 0)) + 1
+		league["points"] = int(league.get("points", 0)) + 1
+	else:
+		league["losses"] = int(league.get("losses", 0)) + 1
+
+	var final_points: int = int(league["points"])
+	var current_season: int = int(league.get("season", 1))
+	var total_md: int = int(league.get("total_matchdays", 5))
+	league["matchday"] = int(league.get("matchday", 1)) + 1
+
+	var season_finished: bool = false
+	var champion: bool = false
+	var bonus_credits: int = 0
+
+	if int(league["matchday"]) > total_md:
+		season_finished = true
+		if final_points >= 10:
+			champion = true
+			bonus_credits = 500
+			var profile: Dictionary = get_active_profile()
+			profile["credits"] = int(profile.get("credits", 0)) + bonus_credits
+		league["season"] = current_season + 1
+		league["matchday"] = 1
+		league["points"] = 0
+		league["wins"] = 0
+		league["draws"] = 0
+		league["losses"] = 0
+		league["goals_for"] = 0
+		league["goals_against"] = 0
+
+	save_profiles()
+	return {
+		"season_finished": season_finished,
+		"champion": champion,
+		"bonus_credits": bonus_credits,
+		"points": final_points,
+		"matchday": int(league["matchday"]),
+		"season": int(league["season"]),
+	}
+
+
+func get_effective_attributes(profile: Dictionary) -> Dictionary:
+	var base: Dictionary = profile.get("attributes", {})
+	var app: Dictionary = _normalize_appearance(profile.get("appearance", null))
+	var h_scale: float = float(app.get("height_scale", 1.0))
+	var b_scale: float = float(app.get("build_scale", 1.0))
+	var h_delta: float = (h_scale - 1.0) / 0.15
+	var b_delta: float = (b_scale - 1.0) / 0.15
+
+	var base_speed: float = float(base.get("speed", 50))
+	var base_dribble: float = float(base.get("dribble", 50))
+	var base_shot: float = float(base.get("shot", 50))
+	var base_tackling: float = float(base.get("tackling", 50))
+	var base_stamina: float = float(base.get("stamina", 50))
+	var base_pass: float = float(base.get("pass", 50))
+
+	return {
+		"speed": clampi(roundi(base_speed - h_delta * 6.0 - b_delta * 4.0), 1, 99),
+		"dribble": clampi(roundi(base_dribble - h_delta * 8.0 - b_delta * 4.0), 1, 99),
+		"shot": clampi(roundi(base_shot + h_delta * 6.0 + b_delta * 6.0), 1, 99),
+		"tackling": clampi(roundi(base_tackling + h_delta * 7.0 + b_delta * 8.0), 1, 99),
+		"stamina": clampi(roundi(base_stamina - b_delta * 7.0), 1, 99),
+		"pass": clampi(roundi(base_pass - h_delta * 2.0), 1, 99),
+	}
+
+
+func get_overall_rating_10(effective_attrs: Dictionary) -> float:
+	var total: float = 0.0
+	for k in STAT_KEYS:
+		total += float(effective_attrs.get(k, 50))
+	var avg: float = total / float(STAT_KEYS.size())
+	return clampf(snappedf(avg / 10.0, 0.1), 1.0, 10.0)
+
+
+func record_quest_progress(won: bool, human_goals: int) -> Dictionary:
+	if quests.is_empty():
+		quests = _default_quests()
+	quests["matches_played"] = int(quests.get("matches_played", 0)) + 1
+	quests["goals_scored"] = int(quests.get("goals_scored", 0)) + maxi(0, human_goals)
+	if won:
+		quests["wins"] = int(quests.get("wins", 0)) + 1
+
+	var streak: int = int(quests.get("streak_matches", 0)) + 1
+	var streak_bonus: int = 0
+	if streak >= 3:
+		streak = 0
+		streak_bonus = 120
+		var profile: Dictionary = get_active_profile()
+		profile["credits"] = int(profile.get("credits", 0)) + streak_bonus
+	quests["streak_matches"] = streak
+	save_profiles()
+	return {
+		"streak_bonus": streak_bonus,
+		"streak_matches": streak,
+	}

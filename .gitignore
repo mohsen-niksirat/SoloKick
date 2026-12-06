@@ -1,0 +1,18 @@
+# Godot 4 cache & build artifacts
+.godot/
+builds/
+*.tmp
+*.log
+
+# Local reference & oversized raw assets (>50 MB)
+manus/
+glb/
+assets/models/soccer_stadium_2.glb
+
+# Python backend virtualenvs & local DB
+server/economy_api/__pycache__/
+server/economy_api/*.db
+server/economy_api/*.db-wal
+server/economy_api/*.db-shm
+.venv/
+venv/

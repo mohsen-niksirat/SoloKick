@@ -1,0 +1,135 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://ui/TouchControls.gd" id="1_touch"]
+
+[node name="TouchControls" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_touch")
+
+[node name="Root" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="JoystickBase" type="Panel" parent="Root"]
+visible = false
+layout_mode = 0
+offset_left = 48.0
+offset_top = 420.0
+offset_right = 268.0
+offset_bottom = 640.0
+mouse_filter = 2
+
+[node name="JoystickKnob" type="Panel" parent="Root/JoystickBase"]
+layout_mode = 0
+offset_left = 68.0
+offset_top = 68.0
+offset_right = 152.0
+offset_bottom = 152.0
+mouse_filter = 2
+
+[node name="ActionButtons" type="Control" parent="Root"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -330.0
+offset_top = -310.0
+offset_right = 0.0
+offset_bottom = 0.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="ShootBtn" type="Button" parent="Root/ActionButtons"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -158.0
+offset_top = -158.0
+offset_right = -28.0
+offset_bottom = -28.0
+grow_horizontal = 0
+grow_vertical = 0
+focus_mode = 0
+theme_override_font_sizes/font_size = 18
+text = "SHOOT
+(K)"
+
+[node name="ShotPowerBar" type="ProgressBar" parent="Root/ActionButtons"]
+visible = false
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -158.0
+offset_top = -184.0
+offset_right = -28.0
+offset_bottom = -164.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+max_value = 100.0
+show_percentage = false
+
+[node name="PassBtn" type="Button" parent="Root/ActionButtons"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -296.0
+offset_top = -140.0
+offset_right = -180.0
+offset_bottom = -24.0
+grow_horizontal = 0
+grow_vertical = 0
+focus_mode = 0
+theme_override_font_sizes/font_size = 15
+text = "PASS / CALL
+(Space / J)"
+
+[node name="TackleBtn" type="Button" parent="Root/ActionButtons"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -248.0
+offset_top = -276.0
+offset_right = -136.0
+offset_bottom = -164.0
+grow_horizontal = 0
+grow_vertical = 0
+focus_mode = 0
+theme_override_font_sizes/font_size = 16
+text = "TACKLE
+(E)"
+
+[node name="PcHintLabel" type="Label" parent="Root"]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 18.0
+offset_top = -34.0
+offset_right = 380.0
+offset_bottom = -10.0
+grow_vertical = 0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 0.58)
+theme_override_font_sizes/font_size = 13
+text = "WASD: Move  |  Shift: Sprint  |  C: Cam"

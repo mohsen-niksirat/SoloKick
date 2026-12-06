@@ -1,0 +1,789 @@
+extends Node3D
+
+var _player_scene: PackedScene = null
+
+@onready var ball: Node3D = $Ball
+@onready var camera_rig: CameraRig = $CameraRig
+@onready var match_hud: MatchHUD = $MatchHUD
+@onready var touch_controls: TouchControls = $TouchControls
+@onready var players_container: Node3D = $Players
+@onready var ai_container: Node = $AI
+
+var human_player: Node3D = null
+var human_goals_scored: int = 0
+var human_shots: int = 0
+var human_passes: int = 0
+var blue_possession_time: float = 0.0
+var red_possession_time: float = 0.0
+var blue_players: Array = []
+var red_players: Array = []
+var all_players: Array = [] # Indexed 0..9 (0..4 Blue, 5..9 Red)
+var ai_brains: Array[PlayerAIBrain] = []
+var slot_to_brain: Dictionary = {} # slot_idx -> PlayerAIBrain
+var kickoff_positions: Dictionary = {}
+
+var blue_tactics: TeamTacticalBrain = null
+var red_tactics: TeamTacticalBrain = null
+
+var _countdown_active: bool = false
+var _countdown_timer: float = 0.0
+var _last_countdown_sec: int = -1
+
+var _practice_reset_timer: float = 0.0
+var _set_piece_timer: float = 0.0
+var _pending_set_piece: Dictionary = {}
+
+var _penalty_shot_taken: bool = false
+var _penalty_resolve_timer: float = 0.0
+var _penalty_blue_scored: bool = false
+
+var _is_online: bool = false
+var _is_server: bool = true
+var _is_practice: bool = false
+var _is_boss_duel: bool = false
+var _boss_name: String = "STAR BOSS"
+var _snapshot_timer: float = 0.0
+var _input_send_timer: float = 0.0
+const SNAPSHOT_INTERVAL: float = 0.04 # 25 Hz server -> clients
+const INPUT_SEND_INTERVAL: float = 0.033 # 30 Hz client -> server
+
+var _reused_net_cmd: PlayerCommand = null
+
+func _ready() -> void:
+	_player_scene = load("res://entities/player/Player.tscn") as PackedScene
+	_reused_net_cmd = PlayerCommand.new()
+	_is_online = (NetworkManager != null and NetworkManager.has_method("is_online") and NetworkManager.is_online())
+	_is_server = (not _is_online) or (NetworkManager != null and NetworkManager.has_method("is_server_authority") and NetworkManager.is_server_authority())
+	_is_practice = (not _is_online) and (GameManager != null and GameManager.get("is_practice_mode") == true)
+	_is_boss_duel = (not _is_online) and (not _is_practice) and (GameManager != null and GameManager.get("is_boss_duel") == true)
+
+	_spawn_teams()
+	if _is_server:
+		_setup_ai()
+	_wire_ui_and_camera()
+
+	if EventBus.has_signal("kickoff_reset"):
+		EventBus.kickoff_reset.connect(_reset_positions_for_kickoff)
+	if EventBus.has_signal("goal_scored"):
+		EventBus.goal_scored.connect(_on_goal_scored)
+	if EventBus.has_signal("match_ended"):
+		EventBus.match_ended.connect(_on_match_ended)
+	if EventBus.has_signal("match_event"):
+		EventBus.match_event.connect(_on_match_event)
+	if EventBus.has_signal("set_piece_triggered"):
+		EventBus.set_piece_triggered.connect(_on_set_piece_triggered)
+
+	if _is_online:
+		if _is_server:
+			if EventBus.has_signal("peer_bot_backfill"):
+				EventBus.peer_bot_backfill.connect(_on_peer_bot_backfill)
+		else:
+			if ball != null:
+				ball.set("is_remote_client", true)
+			for p in all_players:
+				if p != null:
+					p.set("is_remote_client", true)
+			if EventBus.has_signal("world_snapshot_received"):
+				EventBus.world_snapshot_received.connect(_on_world_snapshot_received)
+
+	if _is_server and GameManager != null and GameManager.has_method("start_match"):
+		GameManager.start_match()
+
+func _spawn_teams() -> void:
+	var profile: Dictionary = ProfileManager.get_active_profile() if ProfileManager != null else {}
+	var human_role: String = str(profile.get("role", "FWD"))
+	var human_attrs: Dictionary = profile.get("attributes", {})
+
+	if _is_practice:
+		# Free Practice Mode: 1 Human (Blue) + 1 Goalkeeper (Red)
+		var p_hum: Node3D = _spawn_player(MatchRules.TEAM_BLUE, human_role, Vector3(0.0, 0.5, 4.0), true, "Blue_Practice_Human", 0, 1)
+		blue_players.append(p_hum)
+		all_players.append(p_hum)
+		human_player = p_hum
+		_apply_slot_stats(p_hum, 0, human_attrs, true)
+
+		var p_gk: Node3D = _spawn_player(MatchRules.TEAM_RED, "GK", Vector3(0.0, 0.5, -18.5), false, "Red_Practice_GK", 5, 0)
+		red_players.append(p_gk)
+		all_players.append(p_gk)
+		return
+
+	if _is_boss_duel:
+		# 1v1 Street Boss Duel: Human + Blue GK vs Star Boss + Red GK
+		var b_gk: Node3D = _spawn_player(MatchRules.TEAM_BLUE, "GK", Vector3(0.0, 0.5, 17.5), false, "Blue_GK_0", 0, 0)
+		blue_players.append(b_gk)
+		all_players.append(b_gk)
+
+		var b_hum: Node3D = _spawn_player(MatchRules.TEAM_BLUE, "FWD", Vector3(0.0, 0.5, 3.0), true, "Blue_Human_BossDuel", 4, 1)
+		blue_players.append(b_hum)
+		all_players.append(b_hum)
+		human_player = b_hum
+		_apply_slot_stats(b_hum, 4, human_attrs, true)
+
+		var r_gk: Node3D = _spawn_player(MatchRules.TEAM_RED, "GK", Vector3(0.0, 0.5, -17.5), false, "Red_GK_5", 5, 0)
+		red_players.append(r_gk)
+		all_players.append(r_gk)
+
+		var r_boss: Node3D = _spawn_player(MatchRules.TEAM_RED, "FWD", Vector3(0.0, 0.5, -3.5), false, "Red_Star_Boss", 9, 0)
+		red_players.append(r_boss)
+		all_players.append(r_boss)
+
+		if EconomyGateway != null and EconomyGateway.has_method("get_market_listings"):
+			var listings: Array = EconomyGateway.get_market_listings()
+			if not listings.is_empty():
+				var b_idx: int = int(GameManager.get("boss_duel_index")) % listings.size()
+				var boss_data: Dictionary = listings[b_idx]
+				_boss_name = str(boss_data.get("name", "STAR BOSS"))
+				if boss_data.has("attributes"):
+					r_boss.set("stats", PlayerStats.from_dict(boss_data["attributes"]))
+				if boss_data.has("appearance") and r_boss.has_method("apply_appearance"):
+					var bdna: Dictionary = boss_data["appearance"].duplicate(true)
+					bdna["jersey_number"] = int(boss_data.get("jersey_number", 9))
+					r_boss.apply_appearance(bdna)
+		return
+
+	var t_size: int = 5
+	if not _is_online and GameManager != null:
+		t_size = int(GameManager.get("team_size"))
+		if t_size != 5 and t_size != 7 and t_size != 11:
+			t_size = 5
+
+	var blue_specs: Array = _build_formation_specs(t_size, true)
+	var red_specs: Array = _build_formation_specs(t_size, false)
+
+	if not _is_online:
+		# Offline: assign human to chosen role
+		var assigned_human: bool = false
+		for spec in blue_specs:
+			if spec["role"] == human_role and not assigned_human:
+				spec["human"] = true
+				assigned_human = true
+				break
+		if not assigned_human and not blue_specs.is_empty():
+			blue_specs[blue_specs.size() - 1]["human"] = true
+
+	var slot_to_peer: Dictionary = {}
+	if _is_online and NetworkManager != null:
+		for peer_id in NetworkManager.peer_to_slot.keys():
+			slot_to_peer[int(NetworkManager.peer_to_slot[peer_id])] = int(peer_id)
+
+	var local_slot: int = NetworkManager.get_local_slot() if (_is_online and NetworkManager != null) else -1
+
+	for i in range(blue_specs.size()):
+		var spec: Dictionary = blue_specs[i]
+		var slot_idx: int = i
+		var peer_id: int = int(slot_to_peer.get(slot_idx, 0)) if _is_online else (1 if spec["human"] else 0)
+		var is_hum: bool = (peer_id > 0) if _is_online else bool(spec["human"])
+		var p: Node3D = _spawn_player(MatchRules.TEAM_BLUE, spec["role"], spec["pos"], is_hum, "Blue_%s_%d" % [spec["role"], i], slot_idx, peer_id)
+		p.set_meta("sub_role", spec.get("sub_role", spec["role"]))
+		blue_players.append(p)
+		all_players.append(p)
+		if (not _is_online and spec["human"]) or (_is_online and slot_idx == local_slot):
+			human_player = p
+		_apply_slot_stats(p, slot_idx, human_attrs, spec["human"])
+
+	for i in range(red_specs.size()):
+		var spec: Dictionary = red_specs[i]
+		var slot_idx: int = blue_specs.size() + i
+		var peer_id: int = int(slot_to_peer.get(slot_idx, 0)) if _is_online else 0
+		var is_hum: bool = (peer_id > 0) if _is_online else false
+		var p: Node3D = _spawn_player(MatchRules.TEAM_RED, spec["role"], spec["pos"], is_hum, "Red_%s_%d" % [spec["role"], i], slot_idx, peer_id)
+		p.set_meta("sub_role", spec.get("sub_role", spec["role"]))
+		red_players.append(p)
+		all_players.append(p)
+		if _is_online and slot_idx == local_slot:
+			human_player = p
+		_apply_slot_stats(p, slot_idx, human_attrs, false)
+
+	if human_player == null and not blue_players.is_empty():
+		human_player = blue_players[blue_players.size() - 1]
+
+func _build_formation_specs(t_size: int, is_blue: bool) -> Array:
+	var half_l: float = (float(GameManager.get_pitch_length()) if (GameManager != null and GameManager.has_method("get_pitch_length")) else MatchRules.PITCH_LENGTH) * 0.5
+	var half_w: float = (float(GameManager.get_pitch_width()) if (GameManager != null and GameManager.has_method("get_pitch_width")) else MatchRules.PITCH_WIDTH) * 0.5
+	var zs: float = 1.0 if is_blue else -1.0
+	var specs: Array = [{"role": "GK", "sub_role": "GK", "pos": Vector3(0.0, 0.5, zs * (half_l - 2.2)), "human": false}]
+
+	if t_size == 7:
+		# 7v7: GK, LB, CB, RB, LM, RM, ST
+		specs.append({"role": "DEF", "sub_role": "LB", "pos": Vector3(-half_w * 0.62, 0.5, zs * half_l * 0.60), "human": false})
+		specs.append({"role": "DEF", "sub_role": "CB", "pos": Vector3(0.0, 0.5, zs * half_l * 0.66), "human": false})
+		specs.append({"role": "DEF", "sub_role": "RB", "pos": Vector3(half_w * 0.62, 0.5, zs * half_l * 0.60), "human": false})
+		specs.append({"role": "MID", "sub_role": "LM", "pos": Vector3(-half_w * 0.58, 0.5, zs * half_l * 0.30), "human": false})
+		specs.append({"role": "MID", "sub_role": "RM", "pos": Vector3(half_w * 0.58, 0.5, zs * half_l * 0.30), "human": false})
+		specs.append({"role": "FWD", "sub_role": "ST", "pos": Vector3(0.0, 0.5, zs * half_l * 0.13), "human": false})
+	elif t_size == 11:
+		# 11v11: GK, LB, LCB, RCB, RB, CDM, LCM, RCM, LW, RW, ST
+		specs.append({"role": "DEF", "sub_role": "LB",  "pos": Vector3(-half_w * 0.72, 0.5, zs * half_l * 0.64), "human": false})
+		specs.append({"role": "DEF", "sub_role": "LCB", "pos": Vector3(-half_w * 0.26, 0.5, zs * half_l * 0.68), "human": false})
+		specs.append({"role": "DEF", "sub_role": "RCB", "pos": Vector3(half_w * 0.26, 0.5, zs * half_l * 0.68), "human": false})
+		specs.append({"role": "DEF", "sub_role": "RB",  "pos": Vector3(half_w * 0.72, 0.5, zs * half_l * 0.64), "human": false})
+		specs.append({"role": "MID", "sub_role": "CDM", "pos": Vector3(0.0, 0.5, zs * half_l * 0.46), "human": false})
+		specs.append({"role": "MID", "sub_role": "LCM", "pos": Vector3(-half_w * 0.34, 0.5, zs * half_l * 0.32), "human": false})
+		specs.append({"role": "MID", "sub_role": "RCM", "pos": Vector3(half_w * 0.34, 0.5, zs * half_l * 0.32), "human": false})
+		specs.append({"role": "FWD", "sub_role": "LW",  "pos": Vector3(-half_w * 0.72, 0.5, zs * half_l * 0.16), "human": false})
+		specs.append({"role": "FWD", "sub_role": "RW",  "pos": Vector3(half_w * 0.72, 0.5, zs * half_l * 0.16), "human": false})
+		specs.append({"role": "FWD", "sub_role": "ST",  "pos": Vector3(0.0, 0.5, zs * half_l * 0.10), "human": false})
+	else:
+		# 5v5: GK, CB, LM, RM, ST
+		specs.append({"role": "DEF", "sub_role": "CB", "pos": Vector3(0.0, 0.5, zs * 12.0), "human": false})
+		specs.append({"role": "MID", "sub_role": "LM", "pos": Vector3(-5.5, 0.5, zs * 6.0), "human": false})
+		specs.append({"role": "MID", "sub_role": "RM", "pos": Vector3(5.5, 0.5, zs * 6.0), "human": false})
+		specs.append({"role": "FWD", "sub_role": "ST", "pos": Vector3(0.0, 0.5, zs * (2.5 if is_blue else 3.5)), "human": false})
+	return specs
+
+func _apply_slot_stats(p: Node3D, slot_idx: int, offline_attrs: Dictionary, is_offline_human: bool) -> void:
+	if _is_online and NetworkManager != null and NetworkManager.slot_profiles.has(slot_idx):
+		var prof: Variant = NetworkManager.slot_profiles[slot_idx]
+		if prof is Dictionary:
+			if prof.has("attributes"):
+				var eff_attrs: Dictionary = ProfileManager.get_effective_attributes(prof) if (ProfileManager != null and ProfileManager.has_method("get_effective_attributes")) else prof["attributes"]
+				p.set("stats", PlayerStats.from_dict(eff_attrs))
+			if prof.has("appearance") and p.has_method("apply_appearance"):
+				var dna: Dictionary = prof["appearance"].duplicate(true)
+				dna["jersey_number"] = int(prof.get("jersey_number", 10))
+				p.apply_appearance(dna)
+	elif not _is_online and is_offline_human:
+		if ProfileManager != null:
+			var active_prof: Dictionary = ProfileManager.get_active_profile()
+			var eff_attrs: Dictionary = ProfileManager.get_effective_attributes(active_prof) if ProfileManager.has_method("get_effective_attributes") else offline_attrs
+			if not eff_attrs.is_empty():
+				p.set("stats", PlayerStats.from_dict(eff_attrs))
+			if active_prof.has("appearance") and p.has_method("apply_appearance"):
+				var dna: Dictionary = active_prof["appearance"].duplicate(true)
+				dna["jersey_number"] = int(active_prof.get("jersey_number", 10))
+				p.apply_appearance(dna)
+		elif not offline_attrs.is_empty():
+			p.set("stats", PlayerStats.from_dict(offline_attrs))
+
+func _spawn_player(p_team: int, p_role: String, p_pos: Vector3, p_is_human: bool, p_name: String, slot_idx: int, peer_id: int) -> Node3D:
+	if _player_scene == null:
+		_player_scene = load("res://entities/player/Player.tscn") as PackedScene
+	var p: Node3D = _player_scene.instantiate() as Node3D
+	p.name = p_name
+	p.set("team", p_team)
+	p.set("role", p_role)
+	p.set("is_human", p_is_human)
+	p.set("ball_ref", ball)
+	p.set("net_slot_id", slot_idx)
+	p.set("peer_owner_id", peer_id)
+	players_container.add_child(p)
+	p.global_position = p_pos
+	kickoff_positions[p] = p_pos
+	return p
+
+func _setup_ai() -> void:
+	blue_tactics = TeamTacticalBrain.new()
+	blue_tactics.name = "BlueTacticalBrain"
+	ai_container.add_child(blue_tactics)
+	blue_tactics.setup(MatchRules.TEAM_BLUE, blue_players, red_players, ball)
+
+	red_tactics = TeamTacticalBrain.new()
+	red_tactics.name = "RedTacticalBrain"
+	ai_container.add_child(red_tactics)
+	red_tactics.setup(MatchRules.TEAM_RED, red_players, blue_players, ball)
+
+	# Create a PlayerAIBrain for every slot so any online peer disconnect can instantly backfill to AI
+	for slot_idx in range(all_players.size()):
+		var p: Node3D = all_players[slot_idx]
+		var tactics: TeamTacticalBrain = blue_tactics if slot_idx < 5 else red_tactics
+		var brain: PlayerAIBrain = PlayerAIBrain.new()
+		brain.name = "AI_" + p.name
+		ai_container.add_child(brain)
+		brain.setup(p, ball, tactics, slot_idx)
+		slot_to_brain[slot_idx] = brain
+		if not _is_online and p.get("is_human") != true:
+			ai_brains.append(brain)
+
+func _wire_ui_and_camera() -> void:
+	if camera_rig != null:
+		camera_rig.setup(human_player, ball)
+	if touch_controls != null and camera_rig != null:
+		touch_controls.camera_cycle_requested.connect(camera_rig.cycle_camera)
+	if match_hud != null:
+		if camera_rig != null:
+			match_hud.camera_switch_pressed.connect(camera_rig.cycle_camera)
+		match_hud.play_again_pressed.connect(_on_play_again)
+		if match_hud.has_method("set_match_refs"):
+			match_hud.set_match_refs(human_player, blue_players, red_players, ball)
+
+func _physics_process(delta: float) -> void:
+	if _is_online and not _is_server:
+		_process_online_client(delta)
+		return
+
+	# Practice Mode brief goal/out-of-bounds reset pause
+	if _practice_reset_timer > 0.0:
+		_practice_reset_timer -= delta
+		if _practice_reset_timer <= 0.0:
+			if match_hud != null and match_hud.has_method("hide_banner"):
+				match_hud.hide_banner()
+			_reset_positions_for_kickoff()
+		return
+
+	# Set piece (Corner Kick / Goal Kick) brief pause & placement
+	if _set_piece_timer > 0.0:
+		_set_piece_timer -= delta
+		if _set_piece_timer <= 0.0:
+			_execute_pending_set_piece()
+		return
+
+	# Freeze movement and timer during 3-2-1 kickoff countdown
+	if _countdown_active:
+		_countdown_timer -= delta
+		if _countdown_timer <= 0.0:
+			_countdown_active = false
+			if GameManager != null:
+				GameManager.is_match_active = true
+			if match_hud != null:
+				match_hud.show_countdown("KICKOFF!", 0.6)
+			if AudioManager != null and AudioManager.has_method("play_whistle"):
+				AudioManager.play_whistle(false)
+			if _is_boss_duel and EventBus.has_signal("match_event"):
+				EventBus.match_event.emit("BOSS DUEL VS %s!" % _boss_name.to_upper(), Color(1.0, 0.75, 0.15))
+		else:
+			var sec: int = int(ceilf(_countdown_timer))
+			if sec != _last_countdown_sec and sec >= 1:
+				_last_countdown_sec = sec
+				if match_hud != null:
+					match_hud.show_countdown(str(sec), 0.0)
+		if _is_online and _is_server:
+			_tick_server_snapshot(delta)
+		return
+
+	if not _is_online:
+		# Track live ball possession %
+		if ball != null:
+			var b_owner: Variant = ball.get("owner_player")
+			if b_owner != null and is_instance_valid(b_owner):
+				if int(b_owner.get("team")) == MatchRules.TEAM_BLUE:
+					blue_possession_time += delta
+				else:
+					red_possession_time += delta
+				if match_hud != null and match_hud.has_method("set_possession_pct"):
+					match_hud.set_possession_pct(get_blue_possession_pct())
+
+		# Penalty Shootout mode: only human kicker and Red GK act
+		if GameManager != null and GameManager.get("is_penalty_shootout") == true:
+			_process_penalty_shootout(delta)
+			return
+
+		# Offline mode: 1 human + 9 AI bots
+		if human_player != null and is_instance_valid(human_player) and touch_controls != null:
+			var human_cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
+			_apply_human_context(human_cmd, human_player)
+			_update_pass_target_highlight(human_cmd.aim_dir)
+			if ball != null and ball.get("owner_player") == human_player:
+				if human_cmd.kick_shoot:
+					human_shots += 1
+					if match_hud != null and match_hud.has_method("set_human_stats"):
+						match_hud.set_human_stats(human_goals_scored, human_shots, human_passes)
+				elif human_cmd.kick_pass:
+					human_passes += 1
+					if match_hud != null and match_hud.has_method("set_human_stats"):
+						match_hud.set_human_stats(human_goals_scored, human_shots, human_passes)
+					if human_passes == 3 and human_player.has_method("ignite_on_fire"):
+						human_player.ignite_on_fire(12.0)
+			if human_player.has_method("apply_command"):
+				human_player.apply_command(human_cmd, delta)
+
+		for brain in ai_brains:
+			if brain != null and brain.player_ref != null and is_instance_valid(brain.player_ref):
+				var bot_cmd: PlayerCommand = brain.compute_command(delta)
+				if brain.player_ref.has_method("apply_command"):
+					brain.player_ref.apply_command(bot_cmd, delta)
+	else:
+		# Online authoritative server/host
+		for slot_idx in range(all_players.size()):
+			var p: Node3D = all_players[slot_idx]
+			if p == null or not is_instance_valid(p) or not p.has_method("apply_command"):
+				continue
+			var peer_id: int = int(p.get("peer_owner_id"))
+			if peer_id == 1 and touch_controls != null and not DisplayServer.get_name() == "headless":
+				var host_cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
+				_apply_human_context(host_cmd, p)
+				p.apply_command(host_cmd, delta)
+			elif peer_id > 1 and NetworkManager != null:
+				var cmd_dict: Variant = NetworkManager.pending_inputs.get(peer_id, null)
+				var peer_cmd: PlayerCommand = _dict_to_command(cmd_dict)
+				p.apply_command(peer_cmd, delta)
+			else:
+				var brain: PlayerAIBrain = slot_to_brain.get(slot_idx, null)
+				if brain != null:
+					p.apply_command(brain.compute_command(delta), delta)
+
+		_tick_server_snapshot(delta)
+
+func _process_online_client(delta: float) -> void:
+	_input_send_timer -= delta
+	if _input_send_timer <= 0.0:
+		_input_send_timer = INPUT_SEND_INTERVAL
+		if touch_controls != null and NetworkManager != null:
+			var cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
+			_apply_human_context(cmd, human_player)
+			var cmd_dict: Dictionary = {
+				"mx": cmd.move_dir.x,
+				"my": cmd.move_dir.y,
+				"sp": cmd.sprint,
+				"kp": cmd.kick_pass,
+				"ks": cmd.kick_shoot,
+				"spw": cmd.shoot_power,
+				"tk": cmd.tackle,
+				"cp": cmd.call_pass,
+				"sd": cmd.skill_dash,
+				"cv": cmd.curve_input,
+				"ax": cmd.aim_dir.x,
+				"az": cmd.aim_dir.z
+			}
+			NetworkManager.submit_client_input.rpc_id(1, cmd_dict)
+
+func _apply_human_context(cmd: PlayerCommand, player: Node3D) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	var owns_ball: bool = (ball != null and ball.get("owner_player") == player)
+	if touch_controls != null and touch_controls.has_method("set_has_ball"):
+		touch_controls.set_has_ball(owns_ball)
+	if cmd.kick_pass and not owns_ball:
+		cmd.call_pass = true
+	if cmd.tackle and owns_ball:
+		cmd.skill_dash = true
+		cmd.tackle = false
+		cmd.call_pass = false
+	# Compute lateral curve input perpendicular to attack direction
+	var att_z: float = -1.0
+	if GameManager != null and GameManager.has_method("get_attack_dir_z"):
+		att_z = float(GameManager.get_attack_dir_z(int(player.get("team"))))
+	var aim_right: Vector3 = Vector3(-att_z, 0.0, 0.0).normalized()
+	var move_3d: Vector3 = Vector3(cmd.move_dir.x, 0.0, cmd.move_dir.y)
+	cmd.curve_input = clampf(aim_right.dot(move_3d), -1.0, 1.0)
+
+func _update_pass_target_highlight(aim_dir: Vector3) -> void:
+	var target: Node3D = null
+	if ball != null and human_player != null and is_instance_valid(human_player):
+		if ball.get("owner_player") == human_player and human_player.has_method("find_best_pass_target"):
+			target = human_player.find_best_pass_target(aim_dir)
+	for p in blue_players:
+		if p != null and is_instance_valid(p) and p != human_player and p.has_method("set_pass_target_highlighted"):
+			p.set_pass_target_highlighted(p == target)
+
+func _tick_server_snapshot(delta: float) -> void:
+	_snapshot_timer -= delta
+	if _snapshot_timer > 0.0:
+		return
+	_snapshot_timer = SNAPSHOT_INTERVAL
+	if NetworkManager == null:
+		return
+
+	var p_states: Array = []
+	for p in all_players:
+		if p != null and p.has_method("get_net_state"):
+			p_states.append(p.get_net_state())
+		else:
+			p_states.append({})
+
+	var snapshot: Dictionary = {
+		"b": ball.get_net_state() if (ball != null and ball.has_method("get_net_state")) else {},
+		"p": p_states,
+		"sb": GameManager.score_blue if GameManager != null else 0,
+		"sr": GameManager.score_red if GameManager != null else 0,
+		"t": GameManager.match_time_left if GameManager != null else 0.0,
+		"h": GameManager.current_half if GameManager != null else 1
+	}
+	NetworkManager.receive_world_snapshot.rpc(snapshot)
+
+func _on_world_snapshot_received(snapshot: Dictionary) -> void:
+	if _is_server:
+		return
+	if ball != null and ball.has_method("apply_net_state") and snapshot.has("b"):
+		ball.apply_net_state(snapshot["b"])
+
+	var p_states: Array = snapshot.get("p", [])
+	for i in range(mini(p_states.size(), all_players.size())):
+		var p: Node3D = all_players[i]
+		if p != null and p.has_method("apply_net_state"):
+			p.apply_net_state(p_states[i])
+
+	if GameManager != null:
+		GameManager.score_blue = int(snapshot.get("sb", GameManager.score_blue))
+		GameManager.score_red = int(snapshot.get("sr", GameManager.score_red))
+		GameManager.match_time_left = float(snapshot.get("t", GameManager.match_time_left))
+		GameManager.current_half = int(snapshot.get("h", GameManager.current_half))
+		if EventBus.has_signal("match_time_updated"):
+			EventBus.match_time_updated.emit(GameManager.match_time_left, GameManager.current_half)
+
+func _on_peer_bot_backfill(slot_idx: int) -> void:
+	if slot_idx >= 0 and slot_idx < all_players.size():
+		var p: Node3D = all_players[slot_idx]
+		if p != null and is_instance_valid(p):
+			p.set("peer_owner_id", 0)
+			p.set("is_human", false)
+
+func _dict_to_command(d: Variant) -> PlayerCommand:
+	if _reused_net_cmd == null:
+		_reused_net_cmd = PlayerCommand.new()
+	if not (d is Dictionary):
+		_reused_net_cmd.move_dir = Vector2.ZERO
+		_reused_net_cmd.sprint = false
+		_reused_net_cmd.kick_pass = false
+		_reused_net_cmd.kick_shoot = false
+		_reused_net_cmd.tackle = false
+		_reused_net_cmd.call_pass = false
+		return _reused_net_cmd
+
+	var dict: Dictionary = d as Dictionary
+	_reused_net_cmd.move_dir = Vector2(float(dict.get("mx", 0.0)), float(dict.get("my", 0.0)))
+	_reused_net_cmd.sprint = bool(dict.get("sp", false))
+	_reused_net_cmd.kick_pass = bool(dict.get("kp", false))
+	_reused_net_cmd.kick_shoot = bool(dict.get("ks", false))
+	_reused_net_cmd.shoot_power = float(dict.get("spw", 1.0))
+	_reused_net_cmd.tackle = bool(dict.get("tk", false))
+	_reused_net_cmd.call_pass = bool(dict.get("cp", false))
+	_reused_net_cmd.skill_dash = bool(dict.get("sd", false))
+	_reused_net_cmd.curve_input = float(dict.get("cv", 0.0))
+	_reused_net_cmd.aim_dir = Vector3(float(dict.get("ax", 0.0)), 0.0, float(dict.get("az", -1.0)))
+	return _reused_net_cmd
+
+func _reset_positions_for_kickoff() -> void:
+	if not _is_server:
+		return
+	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
+		_setup_penalty_round()
+		return
+	if ball != null and ball.has_method("reset_to_center"):
+		ball.reset_to_center()
+	var half_sign: float = 1.0
+	if GameManager != null and GameManager.has_method("get_attack_dir_z"):
+		half_sign = -float(GameManager.get_attack_dir_z(MatchRules.TEAM_BLUE))
+	for p in kickoff_positions.keys():
+		if p != null and is_instance_valid(p):
+			var base_pos: Vector3 = kickoff_positions[p]
+			p.global_position = Vector3(base_pos.x, base_pos.y, base_pos.z * half_sign)
+			if p is CharacterBody3D:
+				(p as CharacterBody3D).velocity = Vector3.ZERO
+	_start_kickoff_countdown()
+
+func _start_kickoff_countdown() -> void:
+	if _is_practice:
+		_countdown_active = false
+		if GameManager != null:
+			GameManager.is_match_active = true
+		return
+	_countdown_active = true
+	_countdown_timer = 3.0
+	_last_countdown_sec = 3
+	if GameManager != null:
+		GameManager.is_match_active = false
+	if match_hud != null:
+		match_hud.show_countdown("3", 0.0)
+
+func _setup_penalty_round() -> void:
+	_countdown_active = false
+	_penalty_shot_taken = false
+	_penalty_resolve_timer = 0.0
+	_penalty_blue_scored = false
+	if match_hud != null and match_hud.has_method("hide_banner"):
+		match_hud.hide_banner()
+
+	if ball != null:
+		ball.set("goal_locked", false)
+		ball.set("owner_player", null)
+		ball.set("velocity", Vector3.ZERO)
+		ball.global_position = Vector3(0.0, 0.22, -12.3)
+
+	var idx: int = 0
+	for p in all_players:
+		if p == null or not is_instance_valid(p):
+			continue
+		if p is CharacterBody3D:
+			(p as CharacterBody3D).velocity = Vector3.ZERO
+		if p == human_player:
+			p.global_position = Vector3(0.0, 0.5, -11.5)
+		elif p in red_players and str(p.get("role")) == "GK":
+			p.global_position = Vector3(0.0, 0.5, -19.2)
+		else:
+			var angle: float = float(idx) * (TAU / 8.0)
+			p.global_position = Vector3(cos(angle) * 3.5, 0.5, 1.0 + sin(angle) * 2.0)
+			idx += 1
+
+	if GameManager != null:
+		GameManager.is_match_active = true
+
+func _process_penalty_shootout(delta: float) -> void:
+	if human_player != null and is_instance_valid(human_player) and touch_controls != null:
+		var human_cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
+		_apply_human_context(human_cmd, human_player)
+		if human_cmd.kick_shoot or human_cmd.kick_pass:
+			if not _penalty_shot_taken:
+				_penalty_shot_taken = true
+				_penalty_resolve_timer = 2.2
+		if human_player.has_method("apply_command"):
+			human_player.apply_command(human_cmd, delta)
+
+	# Only Red GK defends the penalty
+	for brain in ai_brains:
+		if brain != null and brain.player_ref != null and is_instance_valid(brain.player_ref):
+			if brain.player_ref in red_players and str(brain.player_ref.get("role")) == "GK":
+				var gk_cmd: PlayerCommand = brain.compute_command(delta)
+				if brain.player_ref.has_method("apply_command"):
+					brain.player_ref.apply_command(gk_cmd, delta)
+
+	# Detect if ball was kicked even via buffer
+	if not _penalty_shot_taken and ball != null and ball.global_position.distance_to(Vector3(0.0, 0.22, -12.3)) > 1.2:
+		_penalty_shot_taken = true
+		_penalty_resolve_timer = 2.2
+
+	if _penalty_shot_taken:
+		_penalty_resolve_timer -= delta
+		if _penalty_resolve_timer <= 0.0:
+			_penalty_shot_taken = false
+			var red_scored: bool = (randf() < 0.65)
+			var finished: bool = false
+			if GameManager != null and GameManager.has_method("record_penalty_result"):
+				finished = bool(GameManager.record_penalty_result(_penalty_blue_scored, red_scored))
+			if not finished:
+				_setup_penalty_round()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if match_hud != null and match_hud.has_method("_toggle_pause"):
+			match_hud._toggle_pause()
+
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+
+func _on_goal_scored(scoring_team: int) -> void:
+	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
+		if scoring_team == MatchRules.TEAM_BLUE:
+			_penalty_blue_scored = true
+			_penalty_shot_taken = true
+			_penalty_resolve_timer = 0.8
+		return
+	if AudioManager != null and AudioManager.has_method("play_goal_cheer"):
+		AudioManager.play_goal_cheer()
+	if AudioManager != null and AudioManager.has_method("vibrate_haptic"):
+		AudioManager.vibrate_haptic(60)
+	if camera_rig != null and camera_rig.has_method("add_shake"):
+		camera_rig.add_shake(0.35, 0.3)
+	if camera_rig != null and camera_rig.has_method("trigger_goal_zoom"):
+		camera_rig.trigger_goal_zoom(1.1)
+	if ball != null:
+		var scorer: Variant = ball.get("last_touch_player")
+		if scorer != null and is_instance_valid(scorer) and scorer.has_method("trigger_celebration"):
+			scorer.trigger_celebration(1.4)
+	if not _is_online and get_tree() != null:
+		Engine.time_scale = 0.35
+		get_tree().create_timer(0.65, true, false, true).timeout.connect(func(): Engine.time_scale = 1.0)
+	if ball != null and EventBus.has_signal("match_event"):
+		var kmh: int = int(ball.get("last_goal_speed_kmh"))
+		if kmh > 0:
+			if kmh >= 90:
+				EventBus.match_event.emit("⚡ %d KM/H ROCKET!" % kmh, Color(1.0, 0.72, 0.15))
+			else:
+				EventBus.match_event.emit("⚽ %d KM/H FINISH!" % kmh, Color(0.32, 0.95, 0.62))
+	if scoring_team == MatchRules.TEAM_BLUE and ball != null and human_player != null:
+		if ball.get("last_touch_player") == human_player:
+			human_goals_scored += 1
+			if match_hud != null and match_hud.has_method("set_human_stats"):
+				match_hud.set_human_stats(human_goals_scored, human_shots, human_passes)
+			if human_goals_scored == 2 and human_player.has_method("ignite_on_fire"):
+				human_player.ignite_on_fire(12.0)
+			if human_goals_scored == 3 and EventBus.has_signal("match_event"):
+				EventBus.match_event.emit("HAT-TRICK!", Color(1.0, 0.85, 0.2))
+	if _is_practice:
+		if GameManager != null:
+			GameManager.is_match_active = false
+		_practice_reset_timer = 1.1
+
+func _on_set_piece_triggered(piece_type: String, team: int, spot: Vector3) -> void:
+	if not _is_server:
+		return
+	if _is_practice:
+		if EventBus.has_signal("match_event"):
+			EventBus.match_event.emit("OUT OF BOUNDS", Color(0.95, 0.85, 0.35))
+		if GameManager != null:
+			GameManager.is_match_active = false
+		_practice_reset_timer = 0.7
+		return
+	var callout: String = "CORNER KICK!" if piece_type == "CORNER" else "GOAL KICK!"
+	if EventBus.has_signal("match_event"):
+		EventBus.match_event.emit(callout, Color(0.32, 0.95, 0.62))
+	if GameManager != null:
+		GameManager.is_match_active = false
+	_pending_set_piece = {"type": piece_type, "team": team, "spot": spot}
+	_set_piece_timer = 0.85
+
+func _execute_pending_set_piece() -> void:
+	if _pending_set_piece.is_empty():
+		if GameManager != null:
+			GameManager.is_match_active = true
+		return
+	var piece_type: String = str(_pending_set_piece.get("type", "GOAL_KICK"))
+	var team: int = int(_pending_set_piece.get("team", MatchRules.TEAM_BLUE))
+	var spot: Vector3 = _pending_set_piece.get("spot", Vector3.ZERO)
+	_pending_set_piece.clear()
+
+	if ball != null:
+		ball.set("goal_locked", false)
+		ball.set("owner_player", null)
+		ball.set("velocity", Vector3.ZERO)
+		ball.global_position = Vector3(spot.x, 0.22, spot.z)
+
+	var team_list: Array = blue_players if team == MatchRules.TEAM_BLUE else red_players
+	var taker: Node3D = null
+	if piece_type == "GOAL_KICK":
+		for p in team_list:
+			if p != null and is_instance_valid(p) and str(p.get("role")) == "GK":
+				taker = p
+				break
+	elif piece_type == "CORNER" and team == MatchRules.TEAM_BLUE and human_player != null and is_instance_valid(human_player):
+		taker = human_player
+
+	if taker == null and not team_list.is_empty():
+		var best_d: float = INF
+		for p in team_list:
+			if p != null and is_instance_valid(p):
+				var d: float = p.global_position.distance_squared_to(spot)
+				if d < best_d:
+					best_d = d
+					taker = p
+
+	if taker != null and is_instance_valid(taker):
+		var offset_dir: Vector3 = Vector3(-signf(spot.x) * 0.4, 0.0, -signf(spot.z) * 0.4).normalized()
+		if offset_dir.length_squared() < 0.01:
+			offset_dir = Vector3(0.0, 0.0, 1.0)
+		taker.global_position = Vector3(spot.x - offset_dir.x * 0.9, 0.5, spot.z - offset_dir.z * 0.9)
+		if taker is CharacterBody3D:
+			(taker as CharacterBody3D).velocity = Vector3.ZERO
+
+	if GameManager != null:
+		GameManager.is_match_active = true
+	if AudioManager != null and AudioManager.has_method("play_whistle"):
+		AudioManager.play_whistle(false)
+
+func _on_match_event(text: String, _color: Color) -> void:
+	if (text == "POWER SHOT!" or text == "SKILL DASH!") and AudioManager != null and AudioManager.has_method("vibrate_haptic"):
+		AudioManager.vibrate_haptic(25)
+
+func get_blue_possession_pct() -> int:
+	var total: float = blue_possession_time + red_possession_time
+	if total < 0.01:
+		return 50
+	return clampi(roundi(100.0 * blue_possession_time / total), 0, 100)
+
+func _on_match_ended(_score_blue: int, _score_red: int) -> void:
+	if match_hud != null and match_hud.has_method("set_possession_pct"):
+		match_hud.set_possession_pct(get_blue_possession_pct())
+	if AudioManager != null and AudioManager.has_method("play_whistle"):
+		AudioManager.play_whistle(true)
+
+func _on_play_again() -> void:
+	human_goals_scored = 0
+	human_shots = 0
+	human_passes = 0
+	blue_possession_time = 0.0
+	red_possession_time = 0.0
+	if _is_server:
+		_reset_positions_for_kickoff()
+		if match_hud != null:
+			match_hud.reset_hud()
+		if GameManager != null and GameManager.has_method("start_match"):
+			GameManager.start_match()
