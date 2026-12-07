@@ -207,10 +207,9 @@ func _check_transfer_market() -> void:
 	var sell_val: int = int(eg.call("get_player_sell_value", int(pm.get("active_slot_id"))))
 	expect(sell_val >= 60, "active player has valid sell value (%d CR)" % sell_val)
 
-	# Non-destructive round-trip test: temporarily grant credits, buy a star, then sell it back
-	var active: Dictionary = pm.call("get_active_profile")
-	var orig_credits: int = int(active.get("credits", 200))
-	active["credits"] = orig_credits + 500
+	# Non-destructive round-trip test: temporarily grant credits via shared wallet, buy a star, then sell it back
+	var orig_wallet: int = int(pm.call("get_credits"))
+	pm.call("add_credits", 600)
 	var buy_res: Dictionary = eg.call("buy_market_player", "star_wall")
 	var bought_ok: bool = bool(buy_res.get("ok", false))
 	expect(bought_ok, "buy_market_player signs Star Player into free slot")
@@ -218,8 +217,8 @@ func _check_transfer_market() -> void:
 		var new_slot: int = int(buy_res.get("slot_id", -1))
 		var sell_res: Dictionary = eg.call("sell_roster_player", new_slot)
 		expect(bool(sell_res.get("ok", false)) and int(sell_res.get("credits_gained", 0)) >= 60, "sell_roster_player sells slot and pays credits")
-	# Restore original credits cleanly
-	active["credits"] = orig_credits
+	# Restore original wallet cleanly
+	pm.set("wallet_credits", orig_wallet)
 	pm.call("save_profiles")
 
 
@@ -379,14 +378,14 @@ func _check_v114_batch2(scene: Node) -> void:
 	if eg != null and pm != null:
 		expect(eg.has_method("open_mystery_pack"), "EconomyGateway has open_mystery_pack() API")
 		var active: Dictionary = pm.call("get_active_profile")
-		var orig_credits: int = int(active.get("credits", 200))
+		var orig_wallet: int = int(pm.call("get_credits"))
 		var orig_attrs: Dictionary = active.get("attributes", {}).duplicate(true)
 		var orig_inv: Dictionary = pm.get("inventory").duplicate(true)
-		active["credits"] = orig_credits + 200
+		pm.call("add_credits", 200)
 		var pack_res: Dictionary = eg.call("open_mystery_pack")
 		expect(bool(pack_res.get("ok", false)) and str(pack_res.get("rarity", "")) in ["COMMON", "RARE", "EPIC"], "open_mystery_pack() rolls valid rarity (%s: %s)" % [str(pack_res.get("rarity", "")), str(pack_res.get("reward_text", ""))])
 		# Restore original profile state
-		active["credits"] = orig_credits
+		pm.set("wallet_credits", orig_wallet)
 		active["attributes"] = orig_attrs
 		pm.set("inventory", orig_inv)
 		pm.call("save_profiles")
