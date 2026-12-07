@@ -3,6 +3,7 @@ extends CharacterBody3D
 
 const DEFAULT_MODEL_PATH: String = "res://assets/models/king_football_player.glb"
 static var _shared_shadow_tex: ImageTexture = null
+static var _last_foul_time_msec: int = 0
 
 @export var team: int = 0
 @export var role: String = "MID"
@@ -852,11 +853,13 @@ func _setup_skeleton_attachments() -> void:
 		hair_root.name = "HairRoot"
 		if is_neg_z_rig:
 			hair_root.rotation.y = PI
+			hair_root.position = Vector3(0.0, -0.035, 0.0)
 		_head_attach.add_child(hair_root)
 		var beard_root := Node3D.new()
 		beard_root.name = "BeardRoot"
 		if is_neg_z_rig:
 			beard_root.rotation.y = PI
+			beard_root.position = Vector3(0.0, 0.065, -0.02)
 		_head_attach.add_child(beard_root)
 
 	if spine_idx != -1:
@@ -873,7 +876,7 @@ func _setup_skeleton_attachments() -> void:
 		num_lbl.modulate = Color(1.0, 1.0, 1.0, 1.0)
 		num_lbl.outline_modulate = Color(0.05, 0.08, 0.14, 1.0)
 		if is_neg_z_rig:
-			num_lbl.position = Vector3(0.0, 0.06, 0.135)
+			num_lbl.position = Vector3(0.0, 0.06, 0.06)
 			num_lbl.rotation_degrees = Vector3(0.0, 0.0, 0.0)
 		else:
 			num_lbl.position = Vector3(0.0, 0.06, -0.115)
@@ -1441,7 +1444,9 @@ func _try_steal_ball() -> void:
 			var vic_fwd := -victim.global_transform.basis.z
 			vic_fwd.y = 0.0
 			if my_fwd.length_squared() > 0.01 and vic_fwd.length_squared() > 0.01:
-				if my_fwd.normalized().dot(vic_fwd.normalized()) > 0.55 and not victim._is_in_own_penalty_box() and randf() < 0.25:
+				var now_ms: int = Time.get_ticks_msec()
+				if my_fwd.normalized().dot(vic_fwd.normalized()) > 0.72 and not victim._is_in_own_penalty_box() and (now_ms - _last_foul_time_msec) > 10000 and randf() < 0.15:
+					_last_foul_time_msec = now_ms
 					_tackle_timer = 0.0
 					EventBus.foul_committed.emit(self, victim.team, victim.global_position, randf() < 0.45)
 					return

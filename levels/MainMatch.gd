@@ -37,6 +37,8 @@ var _penalty_shot_taken: bool = false
 var _penalty_resolve_timer: float = 0.0
 var _penalty_kicker_scored: bool = false
 var _last_kickoff_frame: int = -1
+var _goal_celebration_active: bool = false
+var _kickoff_team: int = MatchRules.TEAM_BLUE
 
 var _is_online: bool = false
 var _is_server: bool = true
@@ -334,6 +336,12 @@ func _physics_process(delta: float) -> void:
 			_execute_pending_set_piece()
 		return
 
+	# Freeze all human & AI movement during goal celebration (scorer still plays celebration anim)
+	if _goal_celebration_active:
+		if _is_online and _is_server:
+			_tick_server_snapshot(delta)
+		return
+
 	# Freeze movement and timer during 3-2-1 kickoff countdown
 	if _countdown_active:
 		_countdown_timer -= delta
@@ -570,6 +578,7 @@ func _reset_positions_for_kickoff() -> void:
 	if cur_frame == _last_kickoff_frame:
 		return
 	_last_kickoff_frame = cur_frame
+	_goal_celebration_active = false
 	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
 		_setup_penalty_round()
 		return
@@ -578,10 +587,23 @@ func _reset_positions_for_kickoff() -> void:
 	var half_sign: float = 1.0
 	if GameManager != null and GameManager.has_method("get_attack_dir_z"):
 		half_sign = -float(GameManager.get_attack_dir_z(MatchRules.TEAM_BLUE))
+	var kickoff_striker_placed: bool = false
 	for p in kickoff_positions.keys():
 		if p != null and is_instance_valid(p):
 			var base_pos: Vector3 = kickoff_positions[p]
-			p.global_position = Vector3(base_pos.x, base_pos.y, base_pos.z * half_sign)
+			var target_pos: Vector3 = Vector3(base_pos.x, base_pos.y, base_pos.z * half_sign)
+			var p_team: int = int(p.get("team"))
+			if not _is_practice and p_team == _kickoff_team and not kickoff_striker_placed and str(p.get("role")) == "FWD":
+				var team_side: float = half_sign if p_team == MatchRules.TEAM_BLUE else -half_sign
+				target_pos = Vector3(0.0, 0.5, 0.85 * team_side)
+				kickoff_striker_placed = true
+			elif not _is_practice and p_team != _kickoff_team:
+				# Push scoring team players cleanly outside the center circle (>= 3.8m)
+				var flat_dist: float = Vector2(target_pos.x, target_pos.z).length()
+				if flat_dist < 3.8:
+					var push_z: float = (half_sign if p_team == MatchRules.TEAM_BLUE else -half_sign) * 4.2
+					target_pos.z = push_z
+			p.global_position = target_pos
 			if p is CharacterBody3D:
 				(p as CharacterBody3D).velocity = Vector3.ZERO
 	_start_kickoff_countdown()
@@ -702,6 +724,8 @@ func _on_goal_scored(scoring_team: int) -> void:
 		return
 	if AudioManager != null and AudioManager.has_method("play_goal_cheer"):
 		AudioManager.play_goal_cheer()
+	_goal_celebration_active = true
+	_kickoff_team = MatchRules.TEAM_RED if scoring_team == MatchRules.TEAM_BLUE else MatchRules.TEAM_BLUE
 	if AudioManager != null and AudioManager.has_method("vibrate_haptic"):
 		AudioManager.vibrate_haptic(60)
 	if camera_rig != null and camera_rig.has_method("add_shake"):
@@ -742,7 +766,7 @@ func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yel
 	if AudioManager != null and AudioManager.has_method("play_whistle"):
 		AudioManager.play_whistle(true)
 	if EventBus.has_signal("match_event"):
-		var msg: String = "🟨 YELLOW CARD! FREE KICK!" if is_yellow_card else "FOUL! FREE KICK!"
+		var msg: String = "🟨 YELLOW CARD! TACKLE FROM BEHIND" if is_yellow_card else "FOUL! TACKLE FROM BEHIND — FREE KICK"
 		EventBus.match_event.emit(msg, Color(1.0, 0.85, 0.15))
 	var half_w: float = (float(GameManager.get_pitch_width()) if (GameManager != null and GameManager.has_method("get_pitch_width")) else MatchRules.PITCH_WIDTH) * 0.5
 	var half_l: float = (float(GameManager.get_pitch_length()) if (GameManager != null and GameManager.has_method("get_pitch_length")) else MatchRules.PITCH_LENGTH) * 0.5
