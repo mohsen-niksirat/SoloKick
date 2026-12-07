@@ -70,6 +70,8 @@ func _ready() -> void:
 		EventBus.match_event.connect(_on_match_event)
 	if EventBus.has_signal("set_piece_triggered"):
 		EventBus.set_piece_triggered.connect(_on_set_piece_triggered)
+	if EventBus.has_signal("foul_committed"):
+		EventBus.foul_committed.connect(_on_foul_committed)
 
 	if _is_online:
 		if _is_server:
@@ -734,6 +736,22 @@ func _on_goal_scored(scoring_team: int) -> void:
 			GameManager.is_match_active = false
 		_practice_reset_timer = 1.1
 
+func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yellow_card: bool) -> void:
+	if not _is_server or _is_practice:
+		return
+	if AudioManager != null and AudioManager.has_method("play_whistle"):
+		AudioManager.play_whistle(true)
+	if EventBus.has_signal("match_event"):
+		var msg: String = "🟨 YELLOW CARD! FREE KICK!" if is_yellow_card else "FOUL! FREE KICK!"
+		EventBus.match_event.emit(msg, Color(1.0, 0.85, 0.15))
+	var half_w: float = (float(GameManager.get_pitch_width()) if (GameManager != null and GameManager.has_method("get_pitch_width")) else MatchRules.PITCH_WIDTH) * 0.5
+	var half_l: float = (float(GameManager.get_pitch_length()) if (GameManager != null and GameManager.has_method("get_pitch_length")) else MatchRules.PITCH_LENGTH) * 0.5
+	var clamped_spot: Vector3 = Vector3(clampf(spot.x, -half_w + 1.5, half_w - 1.5), 0.22, clampf(spot.z, -half_l + 2.0, half_l - 2.0))
+	if GameManager != null:
+		GameManager.is_match_active = false
+	_pending_set_piece = {"type": "FREE_KICK", "team": victim_team, "spot": clamped_spot}
+	_set_piece_timer = 0.85
+
 func _on_set_piece_triggered(piece_type: String, team: int, spot: Vector3) -> void:
 	if not _is_server:
 		return
@@ -775,7 +793,7 @@ func _execute_pending_set_piece() -> void:
 			if p != null and is_instance_valid(p) and str(p.get("role")) == "GK":
 				taker = p
 				break
-	elif piece_type == "CORNER" and team == MatchRules.TEAM_BLUE and human_player != null and is_instance_valid(human_player):
+	elif (piece_type == "CORNER" or piece_type == "FREE_KICK") and team == MatchRules.TEAM_BLUE and human_player != null and is_instance_valid(human_player):
 		taker = human_player
 
 	if taker == null and not team_list.is_empty():

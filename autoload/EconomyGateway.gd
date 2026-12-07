@@ -148,6 +148,23 @@ func get_equipped_kit() -> String:
 	return str(ProfileManager.inventory.get("equipped_kit", "blue_classic"))
 
 
+func get_active_kit_palette() -> Dictionary:
+	if ProfileManager != null and bool(ProfileManager.custom_kit.get("enabled", false)):
+		var ck: Dictionary = ProfileManager.custom_kit
+		var pat: String = str(ck.get("pattern", "stripes"))
+		return {
+			"primary": Color(str(ck.get("primary", "#1E88E5"))),
+			"secondary": Color(str(ck.get("secondary", "#FFFFFF"))),
+			"shorts": Color(str(ck.get("shorts", "#141820"))),
+			"socks": Color(str(ck.get("socks", "#FFFFFF"))),
+			"pattern": pat,
+			"striped": pat != "solid",
+		}
+	var pal: Dictionary = get_kit_palette(get_equipped_kit())
+	pal["pattern"] = "stripes" if bool(pal.get("striped", false)) else "solid"
+	return pal
+
+
 func get_kit_palette(kit_id: String) -> Dictionary:
 	match kit_id:
 		"argentina":

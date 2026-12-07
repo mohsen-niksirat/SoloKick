@@ -505,6 +505,20 @@ func _check_v151_stabilization(scene: Node) -> void:
 				save_ok = true
 		expect(save_ok and FileAccess.file_exists("user://saves/profiles.json.bak"), "v1.5.1 #12: save file has save_version == 1 and .bak backup")
 
+	# v2.0.0: Custom Team Kit DNA, 5-pattern palette, and foul_committed signal
+	if pm != null and eg != null:
+		expect(pm.has_method("update_custom_kit") and eg.has_method("get_active_kit_palette"), "v2.0.0: Custom Kit Designer APIs exist")
+		var orig_ck: Dictionary = pm.get("custom_kit").duplicate(true)
+		pm.call("update_custom_kit", {"enabled": true, "primary": "#FF0055", "secondary": "#00FFAA", "pattern": "sash"})
+		var pal_on: Dictionary = eg.call("get_active_kit_palette")
+		expect(str(pal_on.get("pattern", "")) == "sash" and bool(pal_on.get("striped", false)), "v2.0.0: get_active_kit_palette() returns custom kit when enabled")
+		pm.call("update_custom_kit", {"enabled": false})
+		var pal_off: Dictionary = eg.call("get_active_kit_palette")
+		expect(pal_off.has("primary") and pal_off.has("pattern"), "v2.0.0: get_active_kit_palette() falls back to equipped kit when disabled")
+		pm.call("update_custom_kit", orig_ck)
+	var eb: Node = root.get_node_or_null("EventBus")
+	expect(eb != null and eb.has_signal("foul_committed"), "v2.0.0: EventBus.foul_committed signal exists")
+
 
 func _check_radar_chart() -> void:
 	var radar_script: Script = load("res://ui/RadarChart.gd")

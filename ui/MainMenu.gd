@@ -16,6 +16,9 @@ const BEARD_STYLES: Array[String] = ["none", "stubble", "full_beard"]
 const SKIN_SWATCHES: Array[String] = ["#F5CBA7", "#E0AC69", "#C68642", "#8D5524", "#5C3317"]
 const HAIR_SWATCHES: Array[String] = ["#1E1E1E", "#4A2E1B", "#D4AF37", "#B83B28", "#E8E8E8"]
 const BOOT_SWATCHES: Array[String] = ["#FF3B30", "#007AFF", "#34C759", "#FFCC00", "#FFFFFF"]
+const KIT_PATTERNS: Array[String] = ["solid", "stripes", "hoops", "sash", "half"]
+const KIT_PRIMARY_SWATCHES: Array[String] = ["#1E88E5", "#E53935", "#00C853", "#FFD600", "#1A1A24"]
+const KIT_SECONDARY_SWATCHES: Array[String] = ["#FFFFFF", "#111827", "#FFD600", "#00E5FF", "#E53935"]
 
 @onready var active_info_label: Label = $Margin/RootVBox/Header/ActiveInfoLabel
 @onready var credits_label: Label = $Margin/RootVBox/Header/CreditsLabel
@@ -1532,6 +1535,35 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 			if EconomyGateway.buy_or_equip_item("kit", choice):
 				_refresh_ui()
 		)
+
+	# Custom Team Kit Designer (V2 Phase 2.2)
+	if ProfileManager != null and ProfileManager.has_method("update_custom_kit"):
+		var ckit: Dictionary = ProfileManager.get("custom_kit") if (ProfileManager.get("custom_kit") is Dictionary) else {}
+		var ck_enabled: bool = bool(ckit.get("enabled", false))
+		var ck_btn: Button = Button.new()
+		ck_btn.custom_minimum_size = Vector2(0, 32)
+		ck_btn.focus_mode = Control.FOCUS_NONE
+		ck_btn.text = "CUSTOM TEAM KIT: %s" % ("ON" if ck_enabled else "OFF")
+		_style_cta_button(ck_btn, Color(0.14, 0.56, 0.40, 1.0) if ck_enabled else Color(0.18, 0.22, 0.30, 1.0), Color(0.20, 0.68, 0.50, 1.0))
+		ck_btn.pressed.connect(func():
+			ProfileManager.update_custom_kit({"enabled": not ck_enabled})
+			_refresh_ui()
+		)
+		customize_box.add_child(ck_btn)
+
+		if ck_enabled:
+			_add_option_row("PATTERN", KIT_PATTERNS, str(ckit.get("pattern", "stripes")), func(choice: String):
+				ProfileManager.update_custom_kit({"pattern": choice})
+				_refresh_ui()
+			)
+			_add_swatch_row("PRIMARY", KIT_PRIMARY_SWATCHES, str(ckit.get("primary", "#1E88E5")), func(hex: String):
+				ProfileManager.update_custom_kit({"primary": hex})
+				_refresh_ui()
+			)
+			_add_swatch_row("SECOND", KIT_SECONDARY_SWATCHES, str(ckit.get("secondary", "#FFFFFF")), func(hex: String):
+				ProfileManager.update_custom_kit({"secondary": hex})
+				_refresh_ui()
+			)
 	# Color Swatches
 	_add_swatch_row("SKIN", SKIN_SWATCHES, str(dna.get("skin_tone", "#E0AC69")), func(hex: String):
 		dna["skin_tone"] = hex

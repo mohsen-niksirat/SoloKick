@@ -39,6 +39,7 @@ var _net_target_rot_y: float = 0.0
 var _run_phase: float = 0.0
 var _kick_anim_timer: float = 0.0
 var _volley_anim_timer: float = 0.0
+var _header_timer: float = 0.0
 var _celebrate_timer: float = 0.0
 var _prev_pos: Vector3 = Vector3.ZERO
 var _appearance_applied: bool = false
@@ -158,6 +159,10 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		_kick_anim_timer = maxf(0.0, _kick_anim_timer - delta)
 	if _volley_anim_timer > 0.0:
 		_volley_anim_timer = maxf(0.0, _volley_anim_timer - delta)
+	if _header_timer > 0.0:
+		_header_timer = maxf(0.0, _header_timer - delta)
+		if _visuals != null:
+			_visuals.position.y = sin((_header_timer / 0.35) * PI) * 0.42
 
 	if _dust_particles != null:
 		_dust_particles.emitting = (horiz_speed > 6.6 or _skill_dash_timer > 0.0) and not is_remote_client
@@ -325,24 +330,40 @@ static func _get_soft_shadow_texture() -> ImageTexture:
 	return _shared_shadow_tex
 
 
+static func _pattern_to_mode(pattern_name: String) -> int:
+	match pattern_name.to_lower():
+		"stripes":
+			return 1
+		"hoops":
+			return 2
+		"sash":
+			return 3
+		"half":
+			return 4
+		_:
+			return 0
+
+
 func apply_visual_setup() -> void:
 	var primary_col := Color(0.14, 0.44, 0.95)
 	var secondary_col := Color(0.96, 0.96, 0.96)
 	var shorts_col := Color(0.96, 0.96, 0.96)
 	var socks_col := Color(0.96, 0.96, 0.96)
 	var is_striped: bool = false
+	var pattern_mode: int = 0
 
 	if team == MatchRules.TEAM_BLUE:
 		if role == "GK":
 			primary_col = Color(0.10, 0.72, 0.85)
 			shorts_col = Color(0.12, 0.16, 0.22)
-		elif EconomyGateway and EconomyGateway.has_method("get_kit_palette"):
-			var pal: Dictionary = EconomyGateway.get_kit_palette(EconomyGateway.get_equipped_kit())
+		elif EconomyGateway:
+			var pal: Dictionary = EconomyGateway.get_active_kit_palette() if EconomyGateway.has_method("get_active_kit_palette") else EconomyGateway.get_kit_palette(EconomyGateway.get_equipped_kit())
 			primary_col = pal.get("primary", primary_col)
 			secondary_col = pal.get("secondary", secondary_col)
 			shorts_col = pal.get("shorts", shorts_col)
 			socks_col = pal.get("socks", socks_col)
 			is_striped = bool(pal.get("striped", false))
+			pattern_mode = _pattern_to_mode(str(pal.get("pattern", "stripes" if is_striped else "solid")))
 	else:
 		primary_col = Color(0.95, 0.62, 0.12) if role == "GK" else Color(0.92, 0.22, 0.22)
 		shorts_col = Color(0.14, 0.14, 0.18)
@@ -361,7 +382,8 @@ func apply_visual_setup() -> void:
 			smat.set_shader_parameter("primary_color", primary_col)
 			smat.set_shader_parameter("secondary_color", secondary_col)
 			smat.set_shader_parameter("stripe_count", 6.0)
-			smat.set_shader_parameter("is_striped", is_striped)
+			smat.set_shader_parameter("is_striped", is_striped or pattern_mode > 0)
+			smat.set_shader_parameter("pattern_mode", pattern_mode)
 			torso_mat = smat
 
 	if _torso != null:
@@ -873,18 +895,20 @@ func _apply_team_color_to_model() -> void:
 	var shorts_col := Color(0.96, 0.96, 0.96)
 	var socks_col := Color(0.96, 0.96, 0.96)
 	var is_striped: bool = false
+	var pattern_mode: int = 0
 
 	if team == MatchRules.TEAM_BLUE:
 		if role == "GK":
 			primary_col = Color(0.10, 0.72, 0.85)
 			shorts_col = Color(0.12, 0.16, 0.22)
-		elif EconomyGateway and EconomyGateway.has_method("get_kit_palette"):
-			var pal: Dictionary = EconomyGateway.get_kit_palette(EconomyGateway.get_equipped_kit())
+		elif EconomyGateway:
+			var pal: Dictionary = EconomyGateway.get_active_kit_palette() if EconomyGateway.has_method("get_active_kit_palette") else EconomyGateway.get_kit_palette(EconomyGateway.get_equipped_kit())
 			primary_col = pal.get("primary", primary_col)
 			secondary_col = pal.get("secondary", secondary_col)
 			shorts_col = pal.get("shorts", shorts_col)
 			socks_col = pal.get("socks", socks_col)
 			is_striped = bool(pal.get("striped", false))
+			pattern_mode = _pattern_to_mode(str(pal.get("pattern", "stripes" if is_striped else "solid")))
 	else:
 		primary_col = Color(0.95, 0.62, 0.12) if role == "GK" else Color(0.92, 0.22, 0.22)
 		shorts_col = Color(0.14, 0.14, 0.18)
@@ -899,7 +923,8 @@ func _apply_team_color_to_model() -> void:
 			smat.set_shader_parameter("primary_color", primary_col)
 			smat.set_shader_parameter("secondary_color", secondary_col)
 			smat.set_shader_parameter("stripe_count", 6.0)
-			smat.set_shader_parameter("is_striped", is_striped)
+			smat.set_shader_parameter("is_striped", is_striped or pattern_mode > 0)
+			smat.set_shader_parameter("pattern_mode", pattern_mode)
 			jersey_mat = smat
 	if jersey_mat == null:
 		var std := StandardMaterial3D.new()
@@ -1135,7 +1160,10 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		elif ball_ref.owner_player == null:
 			var to_b := ball_ref.global_position - global_position
 			var h_dist := Vector2(to_b.x, to_b.z).length()
-			if ball_ref.global_position.y > 0.55 and ball_ref.global_position.y < 2.2 and h_dist < 1.75:
+			if ball_ref.global_position.y >= 1.2 and ball_ref.global_position.y <= 2.45 and h_dist < 1.75:
+				_shoot_buffer_timer = 0.0
+				_perform_header(cmd.aim_dir)
+			elif ball_ref.global_position.y > 0.55 and ball_ref.global_position.y < 2.2 and h_dist < 1.75:
 				_shoot_buffer_timer = 0.0
 				_perform_shoot(cmd.aim_dir, _buffered_shoot_power, cmd.curve_input, true)
 			elif h_dist <= 1.55 and ball_ref.global_position.y < 1.35:
@@ -1147,6 +1175,11 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		if cmd.kick_pass:
 			_perform_pass(cmd.aim_dir)
 	else:
+		if cmd.kick_pass and ball_ref != null and ball_ref.owner_player == null:
+			var to_b_pass := ball_ref.global_position - global_position
+			var h_dist_pass := Vector2(to_b_pass.x, to_b_pass.z).length()
+			if ball_ref.global_position.y >= 1.2 and ball_ref.global_position.y <= 2.45 and h_dist_pass < 1.75:
+				_perform_header(cmd.aim_dir)
 		if cmd.tackle and _tackle_cooldown <= 0.0 and _tackle_timer <= 0.0:
 			_start_tackle(cmd.aim_dir)
 		if cmd.call_pass and _call_pass_cooldown <= 0.0:
@@ -1246,6 +1279,26 @@ func trigger_gk_dive(target_x: float) -> void:
 func _is_in_own_penalty_box() -> bool:
 	var own_goal_z: float = -GameManager.get_attack_dir_z(team) * _get_pitch_length() * 0.5
 	return absf(global_position.x) < 6.0 and absf(global_position.z - own_goal_z) < 6.0
+
+
+func _perform_header(aim_dir: Vector3) -> void:
+	if ball_ref == null:
+		return
+	var target_goal_z: float = GameManager.get_attack_dir_z(team) * _get_pitch_length() * 0.5
+	var to_goal := Vector3(0.0, 0.0, target_goal_z) - global_position
+	to_goal.y = 0.0
+	var head_dir := to_goal.normalized() if to_goal.length_squared() > 0.01 else _facing_dir
+	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
+	if flat_aim.length_squared() > 0.05:
+		head_dir = head_dir.lerp(flat_aim.normalized(), 0.5).normalized()
+	var height_scale: float = clampf(float(_last_dna.get("height_scale", 1.0)), 0.85, 1.15)
+	var horiz_speed: float = 24.0 * height_scale
+	var impulse := Vector3(head_dir.x * horiz_speed, 1.2, head_dir.z * horiz_speed)
+	ball_ref.kick(impulse, self, true, 0.0)
+	_header_timer = 0.35
+	if AudioManager:
+		AudioManager.play_kick(1.2)
+	EventBus.match_event.emit("⚡ HEADER!", Color(0.3, 0.95, 1.0))
 
 
 func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: float = 0.0, is_volley: bool = false) -> void:
@@ -1381,5 +1434,16 @@ func _try_steal_ball() -> void:
 	).length()
 	var effective_reach: float = stats.get_tackle_reach() if is_human else 1.35
 	if dist <= effective_reach:
+		if ball_ref.owner_player is PlayerController:
+			var victim: PlayerController = ball_ref.owner_player as PlayerController
+			var my_fwd := -global_transform.basis.z
+			my_fwd.y = 0.0
+			var vic_fwd := -victim.global_transform.basis.z
+			vic_fwd.y = 0.0
+			if my_fwd.length_squared() > 0.01 and vic_fwd.length_squared() > 0.01:
+				if my_fwd.normalized().dot(vic_fwd.normalized()) > 0.55 and not victim._is_in_own_penalty_box() and randf() < 0.25:
+					_tackle_timer = 0.0
+					EventBus.foul_committed.emit(self, victim.team, victim.global_position, randf() < 0.45)
+					return
 		if ball_ref.force_claim(self):
 			_tackle_timer = 0.0

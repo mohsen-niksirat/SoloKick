@@ -18,6 +18,7 @@ var inventory: Dictionary = {}
 var quests: Dictionary = {}
 var settings: Dictionary = {}
 var career: Dictionary = {}
+var custom_kit: Dictionary = {}
 
 
 func _ready() -> void:
@@ -27,8 +28,45 @@ func _ready() -> void:
 	quests = _default_quests()
 	settings = _default_settings()
 	career = _default_career()
+	custom_kit = _default_custom_kit()
 	load_profiles()
 	call_deferred("_apply_settings")
+
+
+func _default_custom_kit() -> Dictionary:
+	return {
+		"enabled": false,
+		"primary": "#1E88E5",
+		"secondary": "#FFFFFF",
+		"shorts": "#141820",
+		"socks": "#FFFFFF",
+		"pattern": "stripes",
+	}
+
+
+func _normalize_custom_kit(raw: Variant) -> Dictionary:
+	var base: Dictionary = _default_custom_kit()
+	if typeof(raw) != TYPE_DICTIONARY:
+		return base
+	var d: Dictionary = raw
+	base["enabled"] = bool(d.get("enabled", false))
+	base["primary"] = str(d.get("primary", "#1E88E5"))
+	base["secondary"] = str(d.get("secondary", "#FFFFFF"))
+	base["shorts"] = str(d.get("shorts", "#141820"))
+	base["socks"] = str(d.get("socks", "#FFFFFF"))
+	var pat: String = str(d.get("pattern", "stripes")).to_lower()
+	if pat not in ["solid", "stripes", "hoops", "sash", "half"]:
+		pat = "stripes"
+	base["pattern"] = pat
+	return base
+
+
+func update_custom_kit(patch: Dictionary) -> void:
+	var merged: Dictionary = _normalize_custom_kit(custom_kit)
+	for k in patch.keys():
+		merged[k] = patch[k]
+	custom_kit = _normalize_custom_kit(merged)
+	save_profiles()
 
 
 func _default_career() -> Dictionary:
@@ -387,6 +425,7 @@ func load_profiles() -> void:
 	quests = _default_quests()
 	settings = _default_settings()
 	career = _default_career()
+	custom_kit = _default_custom_kit()
 
 	var loaded_corrupt: bool = false
 	var data: Variant = null
@@ -416,6 +455,7 @@ func load_profiles() -> void:
 		quests = _normalize_quests(d.get("quests", null))
 		settings = _normalize_settings(d.get("settings", null))
 		career = _normalize_career(d.get("career", null))
+		custom_kit = _normalize_custom_kit(d.get("custom_kit", null))
 
 	if _count_filled_slots() == 0:
 		slots[0] = _make_profile_dict(0, "Striker", "FWD", 10, STARTING_CREDITS)
@@ -439,6 +479,7 @@ func save_profiles() -> void:
 		"quests": quests,
 		"settings": settings,
 		"career": career,
+		"custom_kit": custom_kit,
 	}
 	var tmp_file := FileAccess.open(SAVE_TMP_PATH, FileAccess.WRITE)
 	if tmp_file == null:
