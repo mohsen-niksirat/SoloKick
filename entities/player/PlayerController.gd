@@ -164,6 +164,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		_header_timer = maxf(0.0, _header_timer - delta)
 		if _visuals != null:
 			_visuals.position.y = sin((_header_timer / 0.35) * PI) * 0.42
+			_visuals.rotation.x = -0.22 * sin((_header_timer / 0.35) * PI)
 
 	if _dust_particles != null:
 		_dust_particles.emitting = (horiz_speed > 6.6 or _skill_dash_timer > 0.0) and not is_remote_client
@@ -229,6 +230,9 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		elif _kick_anim_timer > 0.0:
 			_visuals.rotation.x = lerpf(_visuals.rotation.x, -0.26, s_blend)
 			_visuals.position.y = lerpf(_visuals.position.y, 0.06, s_blend)
+		elif _tackle_timer > 0.0:
+			_visuals.rotation.x = lerpf(_visuals.rotation.x, 0.32, s_blend)
+			_visuals.position.y = lerpf(_visuals.position.y, -0.18, s_blend)
 		elif horiz_speed > 0.35:
 			_run_phase += delta * (1.5 + horiz_speed * 1.25)
 			_visuals.position.y = lerpf(_visuals.position.y, absf(sin(_run_phase)) * 0.08, s_blend)
@@ -1177,7 +1181,9 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 
 	# Ball actions
 	if owns_ball:
-		if cmd.kick_pass:
+		if cmd.kick_cross:
+			_perform_cross(cmd.aim_dir, cmd.curve_input)
+		elif cmd.kick_pass:
 			_perform_pass(cmd.aim_dir)
 	else:
 		if cmd.kick_pass and ball_ref != null and ball_ref.owner_player == null:
@@ -1284,6 +1290,27 @@ func trigger_gk_dive(target_x: float) -> void:
 func _is_in_own_penalty_box() -> bool:
 	var own_goal_z: float = -GameManager.get_attack_dir_z(team) * _get_pitch_length() * 0.5
 	return absf(global_position.x) < 6.0 and absf(global_position.z - own_goal_z) < 6.0
+
+
+func _perform_cross(aim_dir: Vector3, curve_spin: float = 0.0) -> void:
+	if ball_ref == null:
+		return
+	var target_goal_z: float = GameManager.get_attack_dir_z(team) * _get_pitch_length() * 0.5
+	var box_target := Vector3(0.0, 0.0, target_goal_z * 0.72)
+	var to_box := box_target - global_position
+	to_box.y = 0.0
+	var cross_dir := to_box.normalized() if to_box.length_squared() > 0.01 else _facing_dir
+	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
+	if flat_aim.length_squared() > 0.05:
+		cross_dir = cross_dir.lerp(flat_aim.normalized(), 0.45).normalized()
+	var horiz_speed: float = lerpf(15.0, 19.0, clampf(float(stats.pass_stat - 1) / 98.0, 0.0, 1.0))
+	var vert_loft: float = randf_range(9.0, 10.5)
+	var impulse := Vector3(cross_dir.x * horiz_speed, vert_loft, cross_dir.z * horiz_speed)
+	var spin: float = curve_spin if absf(curve_spin) > 0.1 else (-0.45 * signf(global_position.x))
+	ball_ref.kick(impulse, self, false, spin)
+	_kick_anim_timer = 0.28
+	if AudioManager:
+		AudioManager.play_kick(1.05)
 
 
 func _perform_header(aim_dir: Vector3) -> void:
@@ -1447,7 +1474,7 @@ func _try_steal_ball() -> void:
 			vic_fwd.y = 0.0
 			if my_fwd.length_squared() > 0.01 and vic_fwd.length_squared() > 0.01:
 				var now_ms: int = Time.get_ticks_msec()
-				if my_fwd.normalized().dot(vic_fwd.normalized()) > 0.72 and not victim._is_in_own_penalty_box() and (now_ms - _last_foul_time_msec) > 10000 and randf() < 0.15:
+				if my_fwd.normalized().dot(vic_fwd.normalized()) > 0.78 and not victim._is_in_own_penalty_box() and (now_ms - _last_foul_time_msec) > 10000 and randf() < 0.15:
 					_last_foul_time_msec = now_ms
 					_tackle_timer = 0.0
 					EventBus.foul_committed.emit(self, victim.team, victim.global_position, randf() < 0.45)

@@ -4,6 +4,7 @@ extends RefCounted
 var move_dir: Vector2 = Vector2.ZERO
 var sprint: bool = false
 var kick_pass: bool = false
+var kick_cross: bool = false
 var kick_shoot: bool = false
 var shoot_power: float = 1.0
 var tackle: bool = false

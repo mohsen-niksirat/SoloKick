@@ -19,6 +19,7 @@ var quests: Dictionary = {}
 var settings: Dictionary = {}
 var career: Dictionary = {}
 var custom_kit: Dictionary = {}
+var saved_replays: Array = []
 
 
 func _ready() -> void:
@@ -131,6 +132,11 @@ func _default_settings() -> Dictionary:
 		"haptics_enabled": true,
 		"performance_mode": false,
 		"default_camera": 0,
+		"touch_layout": {
+			"button_scale": 1.0,
+			"joystick_sensitivity": 1.0,
+			"offsets": {},
+		},
 	}
 
 
@@ -143,6 +149,15 @@ func _normalize_settings(raw: Variant) -> Dictionary:
 	base["haptics_enabled"] = bool(d.get("haptics_enabled", true))
 	base["performance_mode"] = bool(d.get("performance_mode", false))
 	base["default_camera"] = clampi(int(d.get("default_camera", 0)), 0, 3)
+	var tl_raw: Variant = d.get("touch_layout", {})
+	var tl: Dictionary = {"button_scale": 1.0, "joystick_sensitivity": 1.0, "offsets": {}}
+	if typeof(tl_raw) == TYPE_DICTIONARY:
+		var tld: Dictionary = tl_raw
+		tl["button_scale"] = clampf(float(tld.get("button_scale", 1.0)), 0.75, 1.35)
+		tl["joystick_sensitivity"] = clampf(float(tld.get("joystick_sensitivity", 1.0)), 0.7, 1.5)
+		var off_raw: Variant = tld.get("offsets", {})
+		tl["offsets"] = off_raw.duplicate(true) if typeof(off_raw) == TYPE_DICTIONARY else {}
+	base["touch_layout"] = tl
 	return base
 
 
@@ -161,6 +176,13 @@ func update_settings(patch: Dictionary) -> void:
 	settings = _normalize_settings(merged)
 	save_profiles()
 	_apply_settings()
+
+
+func save_goal_replay(replay_dict: Dictionary) -> void:
+	saved_replays.append(replay_dict.duplicate(true))
+	if saved_replays.size() > 10:
+		saved_replays.pop_front()
+	save_profiles()
 
 
 func _default_quests() -> Dictionary:
@@ -456,6 +478,9 @@ func load_profiles() -> void:
 		settings = _normalize_settings(d.get("settings", null))
 		career = _normalize_career(d.get("career", null))
 		custom_kit = _normalize_custom_kit(d.get("custom_kit", null))
+		var raw_replays: Variant = d.get("saved_replays", [])
+		if typeof(raw_replays) == TYPE_ARRAY:
+			saved_replays = raw_replays.duplicate(true)
 
 	if _count_filled_slots() == 0:
 		slots[0] = _make_profile_dict(0, "Striker", "FWD", 10, STARTING_CREDITS)
@@ -480,6 +505,7 @@ func save_profiles() -> void:
 		"settings": settings,
 		"career": career,
 		"custom_kit": custom_kit,
+		"saved_replays": saved_replays,
 	}
 	var tmp_file := FileAccess.open(SAVE_TMP_PATH, FileAccess.WRITE)
 	if tmp_file == null:

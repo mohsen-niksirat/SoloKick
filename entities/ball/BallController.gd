@@ -484,10 +484,19 @@ func claim(player: Node3D) -> bool:
 		return false
 	if owner_player != null and owner_player != player:
 		return false
+	var incoming_speed: float = velocity.length()
 	owner_player = player
 	last_touch_player = player
 	steal_immunity = 0.65
 	curve_spin = 0.0
+	if incoming_speed > 10.0 and player is PlayerController:
+		var p: PlayerController = player as PlayerController
+		var drib_norm: float = clampf(float(p.stats.dribble - 1) / 98.0, 0.0, 1.0) if p.stats != null else 0.5
+		var cushion_dist: float = lerpf(0.62, 0.24, drib_norm)
+		var fwd := -p.global_transform.basis.z
+		fwd.y = 0.0
+		if fwd.length_squared() > 0.01:
+			global_position += fwd.normalized() * cushion_dist
 	velocity = Vector3.ZERO
 	return true
 

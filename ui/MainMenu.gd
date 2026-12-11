@@ -154,14 +154,22 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if _face_scan_panel != null and _face_scan_panel.visible:
-			_face_scan_panel.visible = false
-		elif _match_setup_panel != null and _match_setup_panel.visible:
-			_match_setup_panel.visible = false
-		elif _settings_panel != null and _settings_panel.visible:
-			_settings_panel.visible = false
-		elif create_modal != null and create_modal.visible:
-			create_modal.visible = false
+		_close_top_modal()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if (event as InputEventKey).keycode == KEY_BACK:
+			_close_top_modal()
+
+func _close_top_modal() -> void:
+	if _face_scan_panel != null and _face_scan_panel.visible:
+		_face_scan_panel.visible = false
+	elif _match_setup_panel != null and _match_setup_panel.visible:
+		_match_setup_panel.visible = false
+	elif _settings_panel != null and _settings_panel.visible:
+		_settings_panel.visible = false
+	elif create_modal != null and create_modal.visible:
+		create_modal.visible = false
 
 var _face_scan_panel: PanelContainer = null
 var _fs_front_path: String = ""
@@ -758,6 +766,57 @@ func _setup_settings_modal() -> void:
 		_refresh_settings_ui()
 	)
 	vbox.add_child(_weather_btn)
+
+	# Touch Controls Customizer (Button Size, Joystick Sensitivity, Reset)
+	var btn_size_row: HBoxContainer = HBoxContainer.new()
+	var bs_lbl: Label = Label.new()
+	bs_lbl.text = "BTN SIZE"
+	bs_lbl.custom_minimum_size = Vector2(96, 28)
+	btn_size_row.add_child(bs_lbl)
+	var bs_slider: HSlider = HSlider.new()
+	bs_slider.min_value = 0.75
+	bs_slider.max_value = 1.35
+	bs_slider.step = 0.05
+	bs_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var tl_init: Dictionary = _get_setting("touch_layout", {}) if (_get_setting("touch_layout", {}) is Dictionary) else {}
+	bs_slider.value = float(tl_init.get("button_scale", 1.0))
+	bs_slider.value_changed.connect(func(v: float):
+		var tl: Dictionary = _get_setting("touch_layout", {}).duplicate(true) if (_get_setting("touch_layout", {}) is Dictionary) else {}
+		tl["button_scale"] = v
+		_patch_setting({"touch_layout": tl})
+	)
+	btn_size_row.add_child(bs_slider)
+	vbox.add_child(btn_size_row)
+
+	var sens_row: HBoxContainer = HBoxContainer.new()
+	var sn_lbl: Label = Label.new()
+	sn_lbl.text = "JOY SENS"
+	sn_lbl.custom_minimum_size = Vector2(96, 28)
+	sens_row.add_child(sn_lbl)
+	var sn_slider: HSlider = HSlider.new()
+	sn_slider.min_value = 0.70
+	sn_slider.max_value = 1.50
+	sn_slider.step = 0.05
+	sn_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sn_slider.value = float(tl_init.get("joystick_sensitivity", 1.0))
+	sn_slider.value_changed.connect(func(v: float):
+		var tl: Dictionary = _get_setting("touch_layout", {}).duplicate(true) if (_get_setting("touch_layout", {}) is Dictionary) else {}
+		tl["joystick_sensitivity"] = v
+		_patch_setting({"touch_layout": tl})
+	)
+	sens_row.add_child(sn_slider)
+	vbox.add_child(sens_row)
+
+	var reset_tl_btn: Button = Button.new()
+	reset_tl_btn.custom_minimum_size = Vector2(0, 36)
+	reset_tl_btn.focus_mode = Control.FOCUS_NONE
+	reset_tl_btn.text = "RESET TOUCH LAYOUT"
+	reset_tl_btn.pressed.connect(func():
+		_patch_setting({"touch_layout": {"button_scale": 1.0, "joystick_sensitivity": 1.0, "offsets": {}}})
+		bs_slider.value = 1.0
+		sn_slider.value = 1.0
+	)
+	vbox.add_child(reset_tl_btn)
 
 	var close_btn: Button = Button.new()
 	close_btn.custom_minimum_size = Vector2(0, 42)

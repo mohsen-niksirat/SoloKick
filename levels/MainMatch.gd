@@ -40,6 +40,16 @@ var _last_kickoff_frame: int = -1
 var _goal_celebration_active: bool = false
 var _kickoff_team: int = MatchRules.TEAM_BLUE
 
+var _replay_buffer: Array = []
+var _replay_rec_timer: float = 0.0
+var _is_playing_replay: bool = false
+var _replay_playback_frames: Array = []
+var _replay_playback_idx: int = 0
+var _replay_playback_timer: float = 0.0
+var _replay_saved_cam_mode: int = 0
+const REPLAY_SAMPLE_INTERVAL: float = 0.05 # 20 Hz
+const REPLAY_MAX_FRAMES: int = 50 # 2.5 seconds
+
 var _is_online: bool = false
 var _is_server: bool = true
 var _is_practice: bool = false
@@ -312,6 +322,8 @@ func _wire_ui_and_camera() -> void:
 		if camera_rig != null:
 			match_hud.camera_switch_pressed.connect(camera_rig.cycle_camera)
 		match_hud.play_again_pressed.connect(_on_play_again)
+		if match_hud.has_signal("replay_skip_pressed"):
+			match_hud.replay_skip_pressed.connect(_stop_goal_replay)
 		if match_hud.has_method("set_match_refs"):
 			match_hud.set_match_refs(human_player, blue_players, red_players, ball)
 
@@ -336,11 +348,23 @@ func _physics_process(delta: float) -> void:
 			_execute_pending_set_piece()
 		return
 
+	# Multi-Angle Instant Replay playback
+	if _is_playing_replay:
+		_process_replay_playback(delta)
+		return
+
 	# Freeze all human & AI movement during goal celebration (scorer still plays celebration anim)
 	if _goal_celebration_active:
 		if _is_online and _is_server:
 			_tick_server_snapshot(delta)
 		return
+
+	# Record 20 Hz replay ring buffer during active offline play
+	if not _is_online and not _is_practice:
+		_replay_rec_timer += delta
+		if _replay_rec_timer >= REPLAY_SAMPLE_INTERVAL:
+			_replay_rec_timer = 0.0
+			_record_replay_frame()
 
 	# Freeze movement and timer during 3-2-1 kickoff countdown
 	if _countdown_active:
@@ -711,6 +735,12 @@ func _notification(what: int) -> void:
 		if match_hud != null and match_hud.has_method("_toggle_pause"):
 			match_hud._toggle_pause()
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if (event as InputEventKey).keycode == KEY_BACK:
+			if match_hud != null and match_hud.has_method("_toggle_pause"):
+				match_hud._toggle_pause()
+
 func _exit_tree() -> void:
 	Engine.time_scale = 1.0
 
@@ -746,6 +776,8 @@ func _on_goal_scored(scoring_team: int) -> void:
 				EventBus.match_event.emit("⚡ %d KM/H ROCKET!" % kmh, Color(1.0, 0.72, 0.15))
 			else:
 				EventBus.match_event.emit("⚽ %d KM/H FINISH!" % kmh, Color(0.32, 0.95, 0.62))
+	if not _is_online and not _is_practice and _replay_buffer.size() >= 6:
+		_start_goal_replay(scoring_team)
 	if scoring_team == MatchRules.TEAM_BLUE and ball != null and human_player != null:
 		if ball.get("last_touch_player") == human_player:
 			human_goals_scored += 1
@@ -759,6 +791,65 @@ func _on_goal_scored(scoring_team: int) -> void:
 		if GameManager != null:
 			GameManager.is_match_active = false
 		_practice_reset_timer = 1.1
+
+func _record_replay_frame() -> void:
+	var p_pos: Array = []
+	for p in all_players:
+		if p != null and is_instance_valid(p):
+			p_pos.append(p.global_position)
+		else:
+			p_pos.append(Vector3.ZERO)
+	_replay_buffer.append({
+		"b": ball.global_position if ball != null else Vector3.ZERO,
+		"p": p_pos
+	})
+	if _replay_buffer.size() > REPLAY_MAX_FRAMES:
+		_replay_buffer.pop_front()
+
+func _start_goal_replay(scoring_team: int) -> void:
+	_is_playing_replay = true
+	_replay_playback_frames = _replay_buffer.duplicate(true)
+	_replay_playback_idx = 0
+	_replay_playback_timer = 0.0
+	if camera_rig != null:
+		_replay_saved_cam_mode = int(camera_rig.current_mode)
+		camera_rig.current_mode = CameraRig.CameraMode.BROADCAST
+	if match_hud != null and match_hud.has_method("show_replay_controls"):
+		var rdata: Dictionary = {
+			"scoring_team": scoring_team,
+			"speed_kmh": int(ball.get("last_goal_speed_kmh")) if ball != null else 0,
+			"frames": _replay_playback_frames.size()
+		}
+		match_hud.show_replay_controls(true, rdata)
+
+func _process_replay_playback(delta: float) -> void:
+	_replay_playback_timer += delta
+	if _replay_playback_timer >= REPLAY_SAMPLE_INTERVAL:
+		_replay_playback_timer = 0.0
+		if _replay_playback_idx < _replay_playback_frames.size():
+			var frame: Dictionary = _replay_playback_frames[_replay_playback_idx]
+			if ball != null:
+				ball.global_position = frame.get("b", ball.global_position)
+			var p_pos: Array = frame.get("p", [])
+			for i in range(mini(p_pos.size(), all_players.size())):
+				if all_players[i] != null and is_instance_valid(all_players[i]):
+					all_players[i].global_position = p_pos[i]
+			# Switch camera angle halfway through the 2.5s replay!
+			if _replay_playback_idx == _replay_playback_frames.size() / 2 and camera_rig != null:
+				camera_rig.current_mode = CameraRig.CameraMode.PRO_HIGH
+			_replay_playback_idx += 1
+		else:
+			_stop_goal_replay()
+
+func _stop_goal_replay() -> void:
+	if not _is_playing_replay:
+		return
+	_is_playing_replay = false
+	_replay_playback_frames.clear()
+	if camera_rig != null:
+		camera_rig.current_mode = _replay_saved_cam_mode as CameraRig.CameraMode
+	if match_hud != null and match_hud.has_method("show_replay_controls"):
+		match_hud.show_replay_controls(false)
 
 func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yellow_card: bool) -> void:
 	if not _is_server or _is_practice:

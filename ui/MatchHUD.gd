@@ -3,6 +3,7 @@ extends CanvasLayer
 
 signal camera_switch_pressed
 signal play_again_pressed
+signal replay_skip_pressed
 
 @onready var score_label: Label = $Root/TopBar/ScoreLabel
 @onready var timer_label: Label = $Root/TopBar/TimerLabel
@@ -45,6 +46,9 @@ var _p_hap_btn: Button = null
 var _p_perf_btn: Button = null
 var _fps_label: Label = null
 var _fps_timer: float = 0.0
+var _replay_bar: HBoxContainer = null
+var _replay_save_btn: Button = null
+var _pending_replay_data: Dictionary = {}
 
 class MinimapControl extends Control:
 	var hud: MatchHUD = null
@@ -410,6 +414,46 @@ func _setup_minimap_stamina_pause() -> void:
 	_fps_label.text = "FPS: 60"
 	root_ctrl.add_child(_fps_label)
 
+	# 6. Instant Replay Controls (bottom-center: SKIP REPLAY >> & SAVE GOAL)
+	_replay_bar = HBoxContainer.new()
+	_replay_bar.name = "ReplayBar"
+	_replay_bar.visible = false
+	_replay_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_replay_bar.offset_left = -190.0
+	_replay_bar.offset_top = -76.0
+	_replay_bar.offset_right = 190.0
+	_replay_bar.offset_bottom = -28.0
+	_replay_bar.add_theme_constant_override("separation", 14)
+	_replay_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+
+	_replay_save_btn = Button.new()
+	_replay_save_btn.custom_minimum_size = Vector2(160, 42)
+	_replay_save_btn.focus_mode = Control.FOCUS_NONE
+	_replay_save_btn.text = "💾 SAVE GOAL"
+	_replay_save_btn.pressed.connect(func():
+		if ProfileManager != null and ProfileManager.has_method("save_goal_replay") and not _pending_replay_data.is_empty():
+			ProfileManager.save_goal_replay(_pending_replay_data)
+			_replay_save_btn.text = "SAVED!"
+			_replay_save_btn.disabled = true
+	)
+	_replay_bar.add_child(_replay_save_btn)
+
+	var skip_btn: Button = Button.new()
+	skip_btn.custom_minimum_size = Vector2(160, 42)
+	skip_btn.focus_mode = Control.FOCUS_NONE
+	skip_btn.text = "SKIP REPLAY >>"
+	skip_btn.pressed.connect(func(): replay_skip_pressed.emit())
+	_replay_bar.add_child(skip_btn)
+	root_ctrl.add_child(_replay_bar)
+
+func show_replay_controls(show: bool, replay_data: Dictionary = {}) -> void:
+	_pending_replay_data = replay_data
+	if _replay_bar != null:
+		_replay_bar.visible = show
+	if _replay_save_btn != null:
+		_replay_save_btn.text = "💾 SAVE GOAL"
+		_replay_save_btn.disabled = false
+
 func _refresh_pause_settings_ui() -> void:
 	if ProfileManager == null:
 		return
@@ -424,7 +468,7 @@ func _refresh_pause_settings_ui() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: Key = (event as InputEventKey).keycode
-		if kc == KEY_ESCAPE:
+		if kc == KEY_ESCAPE or kc == KEY_BACK:
 			_toggle_pause()
 		elif kc == KEY_T:
 			_on_cycle_tactic()

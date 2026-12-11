@@ -123,6 +123,11 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_on_back_pressed()
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if (event as InputEventKey).keycode == KEY_BACK:
+			_on_back_pressed()
+
 func _on_back_pressed() -> void:
 	if NetworkManager != null and NetworkManager.has_method("disconnect_match"):
 		NetworkManager.disconnect_match()

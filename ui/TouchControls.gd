@@ -9,13 +9,16 @@ signal camera_cycle_requested
 @onready var shoot_btn: Button = $Root/ActionButtons/ShootBtn
 @onready var shot_power_bar: ProgressBar = $Root/ActionButtons/ShotPowerBar
 @onready var tackle_btn: Button = $Root/ActionButtons/TackleBtn
+@onready var cross_btn: Button = $Root/ActionButtons/CrossBtn
 
 var _joystick_touch_index: int = -1
 var _shoot_touch_index: int = -1
 var _pass_touch_index: int = -1
 var _tackle_touch_index: int = -1
+var _cross_touch_index: int = -1
 var _joystick_origin: Vector2 = Vector2.ZERO
 var _joystick_max_radius: float = 110.0
+var _joystick_sensitivity: float = 1.0
 var _touch_move_dir: Vector2 = Vector2.ZERO
 var _auto_sprint: bool = false
 var _key_shift_held: bool = false
@@ -28,6 +31,7 @@ var _shoot_charge: float = 0.0
 const SHOOT_CHARGE_TIME: float = 0.55
 var _queued_tackle: bool = false
 var _queued_call_pass: bool = false
+var _queued_cross: bool = false
 var _power_bar_fill: StyleBoxFlat = null
 
 var _last_aim_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
@@ -47,6 +51,7 @@ var _knob_style_sprint: StyleBoxFlat = null
 func _ready() -> void:
 	_cmd = PlayerCommand.new()
 	_setup_styles()
+	_apply_touch_layout()
 
 	if joystick_base != null:
 		joystick_base.visible = false
@@ -54,7 +59,7 @@ func _ready() -> void:
 	# On touchscreens, disable Button mouse_filter so Godot's single-focus Button state
 	# never steals or drops multi-touch fingers; we track each finger index in _input().
 	var is_touch_device: bool = DisplayServer.is_touchscreen_available()
-	for b in [pass_btn, shoot_btn, tackle_btn]:
+	for b in [pass_btn, shoot_btn, tackle_btn, cross_btn]:
 		if b != null and is_touch_device:
 			b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -73,6 +78,23 @@ func _ready() -> void:
 				_queued_tackle = true
 				_queued_call_pass = true
 			)
+		if cross_btn != null:
+			cross_btn.button_down.connect(func(): _queued_cross = true)
+
+func _apply_touch_layout() -> void:
+	if ProfileManager == null:
+		return
+	var st: Variant = ProfileManager.get("settings")
+	if not (st is Dictionary):
+		return
+	var tl: Variant = st.get("touch_layout", {})
+	if not (tl is Dictionary):
+		return
+	var btn_scale: float = clampf(float(tl.get("button_scale", 1.0)), 0.75, 1.35)
+	_joystick_sensitivity = clampf(float(tl.get("joystick_sensitivity", 1.0)), 0.7, 1.5)
+	var action_grp: Control = get_node_or_null("Root/ActionButtons") as Control
+	if action_grp != null:
+		action_grp.scale = Vector2(btn_scale, btn_scale)
 
 func _process(delta: float) -> void:
 	if _shoot_charging:
@@ -131,6 +153,7 @@ func _setup_styles() -> void:
 	_style_action_button(shoot_btn, Color(0.88, 0.24, 0.22, 0.85), Color(1.0, 0.35, 0.32, 0.95), 65)
 	_style_action_button(pass_btn, Color(0.18, 0.56, 0.92, 0.85), Color(0.28, 0.68, 1.0, 0.95), 58)
 	_style_action_button(tackle_btn, Color(0.16, 0.70, 0.42, 0.85), Color(0.24, 0.84, 0.52, 0.95), 56)
+	_style_action_button(cross_btn, Color(0.85, 0.55, 0.14, 0.85), Color(1.0, 0.68, 0.22, 0.95), 52)
 
 	if shot_power_bar != null:
 		_power_bar_fill = StyleBoxFlat.new()
@@ -177,6 +200,10 @@ func _input(event: InputEvent) -> void:
 				_queued_tackle = true
 				_queued_call_pass = true
 				return
+			if cross_btn != null and _cross_touch_index == -1 and cross_btn.get_global_rect().grow(14.0).has_point(pos):
+				_cross_touch_index = touch_ev.index
+				_queued_cross = true
+				return
 			# 2. Left half of screen -> floating dynamic joystick
 			var half_width: float = get_viewport().get_visible_rect().size.x * 0.5
 			if _joystick_touch_index == -1 and pos.x < half_width:
@@ -196,6 +223,8 @@ func _input(event: InputEvent) -> void:
 				_pass_touch_index = -1
 			elif touch_ev.index == _tackle_touch_index:
 				_tackle_touch_index = -1
+			elif touch_ev.index == _cross_touch_index:
+				_cross_touch_index = -1
 	elif event is InputEventScreenDrag:
 		var drag_ev: InputEventScreenDrag = event as InputEventScreenDrag
 		if drag_ev.index == _joystick_touch_index:
@@ -219,6 +248,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_E:
 					_queued_tackle = true
 					_queued_call_pass = true
+				KEY_L:
+					_queued_cross = true
 				KEY_C:
 					camera_cycle_requested.emit()
 
@@ -229,7 +260,9 @@ func _update_joystick(touch_pos: Vector2) -> void:
 	if offset.length() > _joystick_max_radius:
 		offset = offset.normalized() * _joystick_max_radius
 	joystick_knob.position = (joystick_base.size * 0.5) - (joystick_knob.size * 0.5) + offset
-	_touch_move_dir = offset / _joystick_max_radius
+	_touch_move_dir = (offset / _joystick_max_radius) * _joystick_sensitivity
+	if _touch_move_dir.length() > 1.0:
+		_touch_move_dir = _touch_move_dir.normalized()
 
 	var is_sprinting_now: bool = _touch_move_dir.length() > 0.75
 	if is_sprinting_now != _auto_sprint:
@@ -281,6 +314,7 @@ func build_player_command(camera_rig: CameraRig) -> PlayerCommand:
 	_cmd.shoot_power = _queued_shoot_power
 	_cmd.tackle = _queued_tackle
 	_cmd.call_pass = _queued_call_pass
+	_cmd.kick_cross = _queued_cross
 	_cmd.skill_dash = false
 	_cmd.curve_input = 0.0
 
@@ -293,5 +327,6 @@ func build_player_command(camera_rig: CameraRig) -> PlayerCommand:
 	_queued_shoot_power = 1.0
 	_queued_tackle = false
 	_queued_call_pass = false
+	_queued_cross = false
 
 	return _cmd
