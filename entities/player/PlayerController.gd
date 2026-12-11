@@ -1132,9 +1132,11 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		var to_ball := ball_ref.global_position - global_position
 		var horiz_dist := Vector2(to_ball.x, to_ball.z).length()
 		if role == "GK" and _is_in_own_penalty_box():
-			var gk_reach: float = (1.32 if _gk_dive_timer > 0.0 else 0.98) * GameManager.get_gk_reach_mult()
+			var ball_speed: float = ball_ref.velocity.length()
+			var gk_reach: float = (1.08 if _gk_dive_timer > 0.0 else 0.78) * GameManager.get_gk_reach_mult()
+			if ball_speed > 26.0:
+				gk_reach = minf(gk_reach, 0.62)
 			if horiz_dist < gk_reach and ball_ref.global_position.y < 2.15:
-				var ball_speed: float = ball_ref.velocity.length()
 				if ball_speed > 16.0:
 					# Parry hard shot outward away from goal
 					var out_z: float = GameManager.get_attack_dir_z(team)

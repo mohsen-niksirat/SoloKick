@@ -3,8 +3,8 @@ extends RefCounted
 
 const PITCH_LENGTH: float = 40.0
 const PITCH_WIDTH: float = 24.0
-const GOAL_WIDTH: float = 5.0
-const GOAL_HEIGHT: float = 2.4
+const GOAL_WIDTH: float = 5.8
+const GOAL_HEIGHT: float = 2.5
 const GOAL_DEPTH: float = 2.0
 
 const TEAM_BLUE: int = 0 # Attacks toward -Z

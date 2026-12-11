@@ -101,6 +101,9 @@ func compute_command(delta: float) -> PlayerCommand:
 	_smoothed_move_dir = _smoothed_move_dir.lerp(target_move_dir, clampf(10.0 * delta, 0.0, 1.0))
 	if _smoothed_move_dir.length_squared() < 0.005:
 		_smoothed_move_dir = Vector2.ZERO
+	elif str(player_ref.get("role")) == "GK" and _move_mode == "GK_HOLD":
+		# Cap GK lateral tracking speed to 0.78x so aimed corner/curved shots can beat the keeper
+		_smoothed_move_dir *= 0.78
 	_cmd.move_dir = _smoothed_move_dir
 
 	_cmd.sprint = _want_sprint
@@ -242,7 +245,7 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 					player_ref.trigger_gk_dive(clamped_x)
 				_move_mode = "GK_HOLD"
 				_desired_target = Vector3(clamped_x, 0.0, own_goal_z + attack_z * 1.35)
-				_want_sprint = true
+				_want_sprint = false
 				return
 
 	# Aggressive GK rush-out when an opposing dribbler enters the penalty box!
