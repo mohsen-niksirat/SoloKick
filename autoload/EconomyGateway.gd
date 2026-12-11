@@ -556,3 +556,32 @@ func unlock_all_for_testing() -> void:
 	ProfileManager.inventory["owned_skins"] = skins
 
 	ProfileManager.add_credits(5000)
+
+
+func submit_face_avatar_job(front_path: String, side_path: String) -> Dictionary:
+	if is_server_mode():
+		return {"ok": false, "reason": "Server not connected"}
+	var f_clean: String = front_path.strip_edges()
+	var s_clean: String = side_path.strip_edges()
+	if f_clean.is_empty() or s_clean.is_empty():
+		return {"ok": false, "reason": "Both front and side photos are required"}
+
+	var seed_val: int = absi((f_clean + "|" + s_clean).hash())
+	var skin_tones: Array[String] = ["#F1C27D", "#E0AC69", "#C68642", "#8D5524"]
+	var hair_styles: Array[String] = ["short_fade", "spiky", "long_flow", "afro", "mohawk"]
+	var beard_styles: Array[String] = ["none", "stubble", "full_beard"]
+
+	var dna := {
+		"height_scale": snappedf(0.94 + float(seed_val % 15) * 0.01, 0.01),
+		"build_scale": snappedf(0.94 + float((seed_val >> 4) % 13) * 0.01, 0.01),
+		"skin_tone": skin_tones[seed_val % skin_tones.size()],
+		"hair_style": hair_styles[(seed_val >> 2) % hair_styles.size()],
+		"beard_style": beard_styles[(seed_val >> 3) % beard_styles.size()],
+		"custom_model_id": "",
+	}
+	return {
+		"ok": true,
+		"status": "ready",
+		"mode": "offline_blueprint",
+		"avatar_dna": dna,
+	}

@@ -54,6 +54,39 @@ class TestEconomyAPIAuth(unittest.TestCase):
         self.assertEqual(r_upg_ok.status_code, 200)
         self.assertEqual(r_upg_ok.json()["new_level"], 2)
 
+        # Unauthenticated avatar generate -> 401
+        r_av_no_auth = self.client.post(
+            "/avatar/generate",
+            json={"user_id": uid, "front_image_b64": "ZmFrZQ==", "side_image_b64": "ZmFrZQ=="},
+        )
+        self.assertEqual(r_av_no_auth.status_code, 401)
+
+        # Wrong Bearer token -> 403
+        r_av_bad_auth = self.client.post(
+            "/avatar/generate",
+            json={"user_id": uid, "front_image_b64": "ZmFrZQ==", "side_image_b64": "ZmFrZQ=="},
+            headers={"Authorization": "Bearer wrongtoken"},
+        )
+        self.assertEqual(r_av_bad_auth.status_code, 403)
+
+        # Authenticated avatar generate & status -> 200
+        r_av_ok = self.client.post(
+            "/avatar/generate",
+            json={"user_id": uid, "front_image_b64": "ZmFrZQ==", "side_image_b64": "ZmFrZQ=="},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(r_av_ok.status_code, 200)
+        job_id = r_av_ok.json()["job_id"]
+        self.assertEqual(r_av_ok.json()["status"], "queued")
+
+        r_av_status = self.client.get(
+            f"/avatar/status/{job_id}?user_id={uid}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(r_av_status.status_code, 200)
+        self.assertEqual(r_av_status.json()["status"], "ready")
+        self.assertIn("avatar_dna", r_av_status.json())
+
 
 if __name__ == "__main__":
     unittest.main()

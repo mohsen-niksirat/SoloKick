@@ -360,3 +360,47 @@ def upgrade_stadium(req: StadiumUpgradeReq, authorization: str | None = Header(d
         )
 
     return {"ok": True, "facility_key": req.facility_key, "new_level": new_lvl, "cost": cost}
+
+
+class AvatarGenerateReq(BaseModel):
+    user_id: str
+    front_image_b64: str = Field(min_length=4)
+    side_image_b64: str = Field(min_length=4)
+
+
+_AVATAR_JOBS: dict[str, dict[str, Any]] = {}
+
+
+@app.post("/avatar/generate")
+def generate_avatar(req: AvatarGenerateReq, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        _verify_user_token(conn, req.user_id, authorization)
+
+    job_id = str(uuid.uuid4())
+    _AVATAR_JOBS[job_id] = {
+        "user_id": req.user_id,
+        "status": "ready",
+        "avatar_dna": {
+            "height_scale": 1.0,
+            "build_scale": 1.0,
+            "skin_tone": "#E0AC69",
+            "hair_style": "short_fade",
+            "beard_style": "stubble",
+        },
+    }
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/avatar/status/{job_id}")
+def get_avatar_status(job_id: str, user_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
+        _verify_user_token(conn, user_id, authorization)
+
+    job = _AVATAR_JOBS.get(job_id)
+    if not job or job["user_id"] != user_id:
+        raise HTTPException(status_code=404, detail="Avatar job not found")
+    return {"status": job["status"], "avatar_dna": job["avatar_dna"]}
+
+    return {"ok": True, "facility_key": req.facility_key, "new_level": new_lvl, "cost": cost}

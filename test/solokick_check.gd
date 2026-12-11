@@ -519,6 +519,15 @@ func _check_v151_stabilization(scene: Node) -> void:
 	var eb: Node = root.get_node_or_null("EventBus")
 	expect(eb != null and eb.has_signal("foul_committed"), "v2.0.0: EventBus.foul_committed signal exists")
 
+	# v2.1.0: AI Face-to-3D Avatar Pipeline (submit_face_avatar_job)
+	if eg != null:
+		expect(eg.has_method("submit_face_avatar_job"), "v2.1.0: EconomyGateway.submit_face_avatar_job() exists")
+		var bad_job: Dictionary = eg.call("submit_face_avatar_job", "", "")
+		expect(not bool(bad_job.get("ok", true)), "v2.1.0: submit_face_avatar_job rejects empty photo paths")
+		var ok_job: Dictionary = eg.call("submit_face_avatar_job", "front_sample.jpg", "side_sample.jpg")
+		var dna: Dictionary = ok_job.get("avatar_dna", {})
+		expect(bool(ok_job.get("ok", false)) and str(ok_job.get("status", "")) == "ready" and dna.has("skin_tone") and dna.has("hair_style"), "v2.1.0: submit_face_avatar_job returns ready avatar_dna in offline blueprint mode")
+
 
 func _check_radar_chart() -> void:
 	var radar_script: Script = load("res://ui/RadarChart.gd")

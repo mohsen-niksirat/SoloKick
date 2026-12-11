@@ -148,17 +148,156 @@ func _ready() -> void:
 	_setup_league_and_difficulty_ui()
 	_setup_settings_modal()
 	_setup_match_setup_modal()
+	_setup_face_scan_modal()
 	_refresh_ui()
 	call_deferred("_setup_locker_room_preview")
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if _match_setup_panel != null and _match_setup_panel.visible:
+		if _face_scan_panel != null and _face_scan_panel.visible:
+			_face_scan_panel.visible = false
+		elif _match_setup_panel != null and _match_setup_panel.visible:
 			_match_setup_panel.visible = false
 		elif _settings_panel != null and _settings_panel.visible:
 			_settings_panel.visible = false
 		elif create_modal != null and create_modal.visible:
 			create_modal.visible = false
+
+var _face_scan_panel: PanelContainer = null
+var _fs_front_path: String = ""
+var _fs_side_path: String = ""
+var _fs_front_lbl: Label = null
+var _fs_side_lbl: Label = null
+var _fs_status_lbl: Label = null
+var _fs_file_dialog: FileDialog = null
+var _fs_picking_side: bool = false
+
+func _setup_face_scan_modal() -> void:
+	_face_scan_panel = PanelContainer.new()
+	_face_scan_panel.name = "FaceScanPanel"
+	_face_scan_panel.visible = false
+	_face_scan_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_face_scan_panel.offset_left = -240.0
+	_face_scan_panel.offset_top = -180.0
+	_face_scan_panel.offset_right = 240.0
+	_face_scan_panel.offset_bottom = 180.0
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.09, 0.14, 0.97)
+	sb.border_color = Color(0.28, 0.85, 1.0, 0.85)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(16)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 18
+	sb.content_margin_bottom = 18
+	_face_scan_panel.add_theme_stylebox_override("panel", sb)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	_face_scan_panel.add_child(vbox)
+
+	var title: Label = Label.new()
+	title.text = "AI FACE SCAN (2-PHOTO)"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", Color(0.28, 0.90, 1.0, 1.0))
+	vbox.add_child(title)
+
+	var front_row: HBoxContainer = HBoxContainer.new()
+	front_row.add_theme_constant_override("separation", 8)
+	var front_btn: Button = Button.new()
+	front_btn.text = "FRONT PHOTO"
+	front_btn.custom_minimum_size = Vector2(150, 38)
+	front_btn.focus_mode = Control.FOCUS_NONE
+	front_btn.pressed.connect(func():
+		_fs_picking_side = false
+		if _fs_file_dialog != null:
+			_fs_file_dialog.popup_centered_ratio(0.75)
+	)
+	front_row.add_child(front_btn)
+	_fs_front_lbl = Label.new()
+	_fs_front_lbl.text = "No file selected"
+	_fs_front_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fs_front_lbl.clip_text = true
+	front_row.add_child(_fs_front_lbl)
+	vbox.add_child(front_row)
+
+	var side_row: HBoxContainer = HBoxContainer.new()
+	side_row.add_theme_constant_override("separation", 8)
+	var side_btn: Button = Button.new()
+	side_btn.text = "SIDE PROFILE PHOTO"
+	side_btn.custom_minimum_size = Vector2(150, 38)
+	side_btn.focus_mode = Control.FOCUS_NONE
+	side_btn.pressed.connect(func():
+		_fs_picking_side = true
+		if _fs_file_dialog != null:
+			_fs_file_dialog.popup_centered_ratio(0.75)
+	)
+	side_row.add_child(side_btn)
+	_fs_side_lbl = Label.new()
+	_fs_side_lbl.text = "No file selected"
+	_fs_side_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fs_side_lbl.clip_text = true
+	side_row.add_child(_fs_side_lbl)
+	vbox.add_child(side_row)
+
+	_fs_status_lbl = Label.new()
+	_fs_status_lbl.text = "Select Front + Side photos to generate 3D Avatar"
+	_fs_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fs_status_lbl.add_theme_font_size_override("font_size", 13)
+	_fs_status_lbl.add_theme_color_override("font_color", Color(0.80, 0.90, 0.96, 0.9))
+	vbox.add_child(_fs_status_lbl)
+
+	var gen_btn: Button = Button.new()
+	gen_btn.text = "GENERATE 3D AVATAR"
+	gen_btn.custom_minimum_size = Vector2(0, 42)
+	gen_btn.focus_mode = Control.FOCUS_NONE
+	_style_cta_button(gen_btn, Color(0.12, 0.68, 0.42, 1.0), Color(0.18, 0.82, 0.50, 1.0))
+	gen_btn.pressed.connect(_on_generate_face_avatar)
+	vbox.add_child(gen_btn)
+
+	var close_btn: Button = Button.new()
+	close_btn.text = "CLOSE"
+	close_btn.custom_minimum_size = Vector2(0, 36)
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.pressed.connect(func(): _face_scan_panel.visible = false)
+	vbox.add_child(close_btn)
+
+	add_child(_face_scan_panel)
+
+	_fs_file_dialog = FileDialog.new()
+	_fs_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_fs_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_fs_file_dialog.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp ; Image Files"])
+	_fs_file_dialog.file_selected.connect(func(path: String):
+		if _fs_picking_side:
+			_fs_side_path = path
+			if _fs_side_lbl != null:
+				_fs_side_lbl.text = path.get_file()
+		else:
+			_fs_front_path = path
+			if _fs_front_lbl != null:
+				_fs_front_lbl.text = path.get_file()
+	)
+	add_child(_fs_file_dialog)
+
+func _on_generate_face_avatar() -> void:
+	if EconomyGateway == null or not EconomyGateway.has_method("submit_face_avatar_job"):
+		return
+	var res: Dictionary = EconomyGateway.submit_face_avatar_job(_fs_front_path, _fs_side_path)
+	if bool(res.get("ok", false)):
+		var avatar_dna: Variant = res.get("avatar_dna", {})
+		if avatar_dna is Dictionary and ProfileManager != null and ProfileManager.has_method("update_active_appearance"):
+			ProfileManager.update_active_appearance(avatar_dna)
+			_refresh_ui()
+		if _fs_status_lbl != null:
+			_fs_status_lbl.text = "3D Avatar Applied!"
+			_fs_status_lbl.add_theme_color_override("font_color", Color(0.32, 0.95, 0.62, 1.0))
+	else:
+		if _fs_status_lbl != null:
+			_fs_status_lbl.text = str(res.get("reason", "Failed to generate avatar."))
+			_fs_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42, 1.0))
 
 func _setup_match_setup_modal() -> void:
 	_match_setup_panel = PanelContainer.new()
@@ -1485,6 +1624,17 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 		return
 	for c in customize_box.get_children():
 		c.queue_free()
+
+	var scan_btn: Button = Button.new()
+	scan_btn.custom_minimum_size = Vector2(0, 32)
+	scan_btn.focus_mode = Control.FOCUS_NONE
+	scan_btn.text = "📸 AI FACE SCAN (2-PHOTO)"
+	_style_cta_button(scan_btn, Color(0.12, 0.48, 0.82, 1.0), Color(0.18, 0.60, 0.96, 1.0))
+	scan_btn.pressed.connect(func():
+		if _face_scan_panel != null:
+			_face_scan_panel.visible = true
+	)
+	customize_box.add_child(scan_btn)
 
 	var dna: Dictionary = profile.get("appearance", {
 		"height_scale": 1.0,
