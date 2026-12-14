@@ -72,6 +72,7 @@ func _process(delta: float) -> bool:
 			expect(humans == 1, "single-player lock: 9 AI bots + 1 human")
 			expect(gks == 2, "one goalkeeper per team")
 			expect(ball != null, "ball exists")
+			_check_patch(scene, ball)
 			expect(bool(scene.get("_countdown_active")), "kickoff countdown started")
 			state = 1
 			t = 0.0
@@ -126,6 +127,7 @@ func _process(delta: float) -> bool:
 		4:
 			if bool(scene.get("_countdown_active")):
 				expect(true, "kickoff reset triggered after goal")
+				expect(not scene._is_playing_replay and ball.global_position.is_equal_approx(Vector3(0, 0.25, 0)), "replay cannot overwrite kickoff")
 				_check_second_half_swap()
 				_check_profiles_and_body_stats()
 				_check_economy_and_quests()
@@ -139,14 +141,45 @@ func _process(delta: float) -> bool:
 				_check_v151_stabilization(scene)
 				_check_radar_chart()
 				_check_scenes_instantiate()
-				_finish()
-				return true
+				_load_format(7)
+				return false
 			if t > 12.0:
 				expect(false, "kickoff reset triggered after goal")
 				_finish()
 				return true
 
+		7, 11:
+			if scene._countdown_active:
+				t = 0.0
+				return false
+			if t < 2.0:
+				return false
+			expect(players.size() == 2 * state, "%dv%d roster" % [state, state])
+			var keepers := 0
+			var moving := 0
+			var inside := true
+			for p in players:
+				var pos: Vector3 = p.global_position
+				inside = inside and absf(pos.x) < gm.get_pitch_width() / 2 and absf(pos.z) < gm.get_pitch_length() / 2
+				if p.role == "GK" and p._is_in_own_penalty_box():
+					keepers += 1
+				if not p.is_human and p.velocity.length_squared() > 0.01:
+					moving += 1
+			expect(inside and keepers == 2, "%dv%d pitch and keeper bounds" % [state, state])
+			expect(moving >= 2, "%dv%d live AI" % [state, state])
+			if state == 7:
+				_load_format(11)
+				return false
+			_finish()
+			return true
 	return false
+
+
+func _load_format(size: int) -> void:
+	state = size
+	t = 0.0
+	gm.set("team_size", size)
+	change_scene_to_file("res://levels/MainMatch.tscn")
 
 
 func _check_second_half_swap() -> void:
@@ -555,6 +588,84 @@ func _check_scenes_instantiate() -> void:
 		root.add_child(l)
 		expect(l != null, "OnlineLobby instantiates cleanly")
 		l.queue_free()
+
+
+func _check_patch(scene: Variant, ball: Variant) -> void:
+	for hz in [30, 60, 120]:
+		ball.reset_to_center()
+		ball.kick(Vector3.RIGHT * 2.0)
+		for i in range(hz):
+			ball._physics_process(1.0 / hz)
+		expect(ball.velocity.is_zero_approx(), "rolling ball stops at %d Hz" % hz)
+	ball.reset_to_center()
+	var packet := {"kc": true, "mx": 0.6}
+	expect(scene._dict_to_command(packet).kick_cross, "remote cross decoded")
+	var next_cmd: Variant = scene._dict_to_command(packet)
+	expect(not next_cmd.kick_cross and is_equal_approx(next_cmd.move_dir.x, 0.6), "consume cross once and retain movement")
+	var touch: Variant = scene.touch_controls
+	var group: Control = touch.get_node("Root/ActionButtons")
+	var old_scale := group.scale
+	group.scale = Vector2.ONE * 1.35
+	expect(root.get_visible_rect().encloses(touch.shoot_btn.get_global_rect()), "large touch buttons stay onscreen")
+	group.scale = old_scale
+	var finger := InputEventScreenTouch.new()
+	finger.pressed = true
+	finger.position = Vector2(80, 200)
+	touch._input(finger)
+	var drag := InputEventScreenDrag.new()
+	drag.position = Vector2(190, 200)
+	touch._input(drag)
+	finger.index = 1
+	finger.position = touch.shoot_btn.get_global_rect().get_center()
+	touch._input(finger)
+	expect(touch._shoot_charging and touch.build_player_command(null).sprint, "simultaneous sprint and shot")
+	finger.pressed = false
+	finger.canceled = true
+	touch._input(finger)
+	expect(not touch.build_player_command(null).kick_shoot, "cancel does not fire")
+	touch.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	expect(touch.build_player_command(null).move_dir.is_zero_approx(), "focus loss clears joystick")
+	touch._reset_joystick()
+	finger.canceled = false
+	finger.pressed = true
+	finger.position = touch.cross_btn.get_global_rect().get_center()
+	touch._input(finger)
+	var cross_cmd: Variant = touch.build_player_command(null)
+	expect(cross_cmd.kick_cross and not cross_cmd.tackle, "cross button emits cross only")
+	ball.claim(scene.human_player)
+	scene.human_player.apply_command(cross_cmd, 1.0 / 60)
+	expect(ball.owner_player == null and ball.velocity.y > 3, "lofted cross releases ball")
+	ball.reset_to_center()
+	finger.pressed = false
+	touch._input(finger)
+	for brain in scene.ai_brains:
+		var p: Variant = brain.player_ref
+		var pos: Vector3 = p.global_position
+		if p.role == "GK":
+			var goal: float = brain.tactical_brain.get_own_goal_z()
+			ball.global_position = Vector3(4, 0.25, goal * 0.7)
+			p.global_position = Vector3(0, 0.5, goal - signf(goal) * 1.35)
+			brain._smoothed_move_dir = Vector2.ZERO
+			brain._decision_timer = 0.0
+			for i in range(30):
+				brain.compute_command(1.0 / 60)
+			expect(brain._smoothed_move_dir.x > 0.7 and brain._smoothed_move_dir.x <= 0.781, "keeper tracking speed team %d" % p.team)
+			ball.kick(Vector3(0, 0, -20), p)
+			ball.global_position = p.global_position
+			p.apply_command(brain.compute_command(0.016), 0.016)
+			expect(ball.velocity.z == -20, "keeper cannot parry own clearance")
+			ball.reset_to_center()
+		else:
+			p.global_position = Vector3(0, 0.5, 7)
+			brain.tactical_brain.presser_player = p
+			p.current_stamina = 10
+			brain._make_decision()
+			expect(not brain._want_sprint, "tired presser conserves stamina")
+			p.current_stamina = 100
+			brain.tactical_brain.presser_player = null
+		p.global_position = pos
+		brain._decision_timer = 0.0
+		brain._commit_timer = 0.0
 
 
 func _finish() -> void:

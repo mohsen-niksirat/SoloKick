@@ -360,7 +360,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	# Record 20 Hz replay ring buffer during active offline play
-	if not _is_online and not _is_practice:
+	if not _is_online and not _is_practice and not _countdown_active:
 		_replay_rec_timer += delta
 		if _replay_rec_timer >= REPLAY_SAMPLE_INTERVAL:
 			_replay_rec_timer = 0.0
@@ -464,6 +464,7 @@ func _process_online_client(delta: float) -> void:
 				"my": cmd.move_dir.y,
 				"sp": cmd.sprint,
 				"kp": cmd.kick_pass,
+				"kc": cmd.kick_cross,
 				"ks": cmd.kick_shoot,
 				"spw": cmd.shoot_power,
 				"tk": cmd.tackle,
@@ -586,6 +587,7 @@ func _dict_to_command(d: Variant) -> PlayerCommand:
 	cmd.move_dir = Vector2(float(dict.get("mx", 0.0)), float(dict.get("my", 0.0)))
 	cmd.sprint = bool(dict.get("sp", false))
 	cmd.kick_pass = bool(dict.get("kp", false))
+	cmd.kick_cross = bool(dict.get("kc", false))
 	cmd.kick_shoot = bool(dict.get("ks", false))
 	cmd.shoot_power = float(dict.get("spw", 1.0))
 	cmd.tackle = bool(dict.get("tk", false))
@@ -593,6 +595,9 @@ func _dict_to_command(d: Variant) -> PlayerCommand:
 	cmd.skill_dash = bool(dict.get("sd", false))
 	cmd.curve_input = float(dict.get("cv", 0.0))
 	cmd.aim_dir = Vector3(float(dict.get("ax", 0.0)), 0.0, float(dict.get("az", -1.0)))
+	# A network sample lasts multiple physics frames. Retain axes, consume taps once.
+	for action in ["kp", "kc", "ks", "tk", "cp", "sd"]:
+		dict.erase(action)
 	return cmd
 
 func _reset_positions_for_kickoff() -> void:
@@ -602,6 +607,15 @@ func _reset_positions_for_kickoff() -> void:
 	if cur_frame == _last_kickoff_frame:
 		return
 	_last_kickoff_frame = cur_frame
+	_stop_goal_replay()
+	for brain in ai_brains:
+		brain.reset_steering()
+	if _is_online:
+		NetworkManager.pending_inputs.clear()
+	_replay_buffer.clear()
+	_replay_rec_timer = 0.0
+	if touch_controls != null:
+		touch_controls.reset_input()
 	_goal_celebration_active = false
 	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
 		_setup_penalty_round()
@@ -628,8 +642,8 @@ func _reset_positions_for_kickoff() -> void:
 					var push_z: float = (half_sign if p_team == MatchRules.TEAM_BLUE else -half_sign) * 4.2
 					target_pos.z = push_z
 			p.global_position = target_pos
-			if p is CharacterBody3D:
-				(p as CharacterBody3D).velocity = Vector3.ZERO
+			if p is PlayerController:
+				p.reset_for_kickoff()
 	_start_kickoff_countdown()
 
 func _start_kickoff_countdown() -> void:
@@ -778,6 +792,7 @@ func _on_goal_scored(scoring_team: int) -> void:
 				EventBus.match_event.emit("⚽ %d KM/H FINISH!" % kmh, Color(0.32, 0.95, 0.62))
 	if not _is_online and not _is_practice and _replay_buffer.size() >= 6:
 		_start_goal_replay(scoring_team)
+		GameManager.extend_goal_pause((_replay_playback_frames.size() + 1) * REPLAY_SAMPLE_INTERVAL)
 	if scoring_team == MatchRules.TEAM_BLUE and ball != null and human_player != null:
 		if ball.get("last_touch_player") == human_player:
 			human_goals_scored += 1
@@ -808,7 +823,9 @@ func _record_replay_frame() -> void:
 
 func _start_goal_replay(scoring_team: int) -> void:
 	_is_playing_replay = true
-	_replay_playback_frames = _replay_buffer.duplicate(true)
+	_record_replay_frame()
+	_replay_playback_frames = _replay_buffer.duplicate()
+	ball.set_physics_process(false)
 	_replay_playback_idx = 0
 	_replay_playback_timer = 0.0
 	if camera_rig != null:
@@ -825,7 +842,7 @@ func _start_goal_replay(scoring_team: int) -> void:
 func _process_replay_playback(delta: float) -> void:
 	_replay_playback_timer += delta
 	if _replay_playback_timer >= REPLAY_SAMPLE_INTERVAL:
-		_replay_playback_timer = 0.0
+		_replay_playback_timer -= REPLAY_SAMPLE_INTERVAL
 		if _replay_playback_idx < _replay_playback_frames.size():
 			var frame: Dictionary = _replay_playback_frames[_replay_playback_idx]
 			if ball != null:
@@ -846,6 +863,7 @@ func _stop_goal_replay() -> void:
 		return
 	_is_playing_replay = false
 	_replay_playback_frames.clear()
+	ball.set_physics_process(true)
 	if camera_rig != null:
 		camera_rig.current_mode = _replay_saved_cam_mode as CameraRig.CameraMode
 	if match_hud != null and match_hud.has_method("show_replay_controls"):

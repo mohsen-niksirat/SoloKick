@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 DB_PATH = os.environ.get("SOLOKICK_DB_PATH", "solokick_economy.db")
 SOLOKICK_ENV = os.environ.get("SOLOKICK_ENV", "dev").lower()
@@ -121,6 +121,7 @@ init_db()
 
 
 class RegisterReq(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     username: str = Field(min_length=2, max_length=32)
 
 
@@ -170,12 +171,16 @@ def register_user(req: RegisterReq) -> dict[str, Any]:
         with atomic_tx() as conn:
             conn.execute(
                 "INSERT INTO users (id, username, token, credits, created_at) VALUES (?, ?, ?, 200, ?)",
-                (user_id, req.username.strip(), token, now),
+                (user_id, req.username, token, now),
             )
-            conn.execute(
+            # Keep one active player when the other is listed for sale.
+            conn.executemany(
                 "INSERT INTO players (id, owner_user_id, name, role, jersey_number, attributes_json, appearance_json) "
-                "VALUES (?, ?, ?, 'FWD', 10, ?, ?)",
-                (starter_player_id, user_id, "Striker", default_attrs, default_app),
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (starter_player_id, user_id, "Striker", "FWD", 10, default_attrs, default_app),
+                    (str(uuid.uuid4()), user_id, "Keeper", "GK", 1, default_attrs, default_app),
+                ],
             )
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="Username already exists")

@@ -18,6 +18,36 @@ class TestEconomyAPIAuth(unittest.TestCase):
         economy_main.init_db()
         cls.client = TestClient(economy_main.app)
 
+    def test_trimmed_username_length(self) -> None:
+        for name in ("   ", " x "):
+            with self.subTest(name=name):
+                self.assertEqual(self.client.post("/auth/register", json={"username": name}).status_code, 422)
+
+    def test_starter_trade(self) -> None:
+        def register(name):
+            data = self.client.post("/auth/register", json={"username": name}).json()
+            return data["user_id"], {"Authorization": "Bearer " + data["token"]}
+
+        seller, headers = register("seller")
+        buyer, buyer_headers = register("buyer")
+        players = self.client.get(f"/wallet/{seller}", headers=headers).json()["players"]
+        def offer(player):
+            return self.client.post("/market/list", headers=headers, json={
+                "user_id": seller, "player_id": player["id"], "price_credits": 100,
+            })
+
+        listing = offer(players[0])
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(offer(players[1]).status_code, 400)
+        result = self.client.post("/market/buy", headers=buyer_headers, json={
+            "buyer_user_id": buyer, "listing_id": listing.json()["listing_id"],
+            "idempotency_key": "starter-trade-001",
+        })
+        self.assertEqual(result.status_code, 200, result.text)
+        wallet = self.client.get(f"/wallet/{buyer}", headers=buyer_headers).json()
+        self.assertEqual(wallet["credits"], 100)
+        self.assertIn(players[0]["id"], [p["id"] for p in wallet["players"]])
+
     def test_auth_required_and_enforced(self) -> None:
         reg = self.client.post("/auth/register", json={"username": "tester_one"})
         self.assertEqual(reg.status_code, 200)

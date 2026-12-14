@@ -135,6 +135,11 @@ func register_goal(scoring_team: int) -> void:
 	_kickoff_timer = 1.0 if is_practice_mode else KICKOFF_DELAY
 
 
+func extend_goal_pause(duration: float) -> void:
+	if _goal_cooldown:
+		_kickoff_timer = maxf(_kickoff_timer, duration)
+
+
 func reset_match() -> void:
 	score_blue = 0
 	score_red = 0

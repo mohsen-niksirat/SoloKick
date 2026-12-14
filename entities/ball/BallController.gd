@@ -193,10 +193,10 @@ func _physics_process(delta: float) -> void:
 			return
 
 	# Hybrid Kinematic-Ballistic physics
-	velocity.y += GRAVITY * delta
-
-	var is_on_ground: bool = global_position.y <= BALL_RADIUS + 0.015 and absf(velocity.y) < 0.25
-	if is_on_ground:
+	# Resolve resting contact before gravity so rolling friction works at every tick rate.
+	if global_position.y <= BALL_RADIUS + 0.001 and absf(velocity.y) < 0.25:
+		global_position.y = BALL_RADIUS
+		velocity.y = 0.0
 		var horiz := Vector2(velocity.x, velocity.z)
 		var speed := horiz.length()
 		if speed > 0.001:
@@ -209,6 +209,7 @@ func _physics_process(delta: float) -> void:
 			velocity.x = 0.0
 			velocity.z = 0.0
 	else:
+		velocity.y += GRAVITY * delta
 		var drag_factor := maxf(0.0, 1.0 - AIR_DRAG * delta)
 		velocity.x *= drag_factor
 		velocity.z *= drag_factor
@@ -216,7 +217,7 @@ func _physics_process(delta: float) -> void:
 	# Magnus curved shot spin acceleration
 	if absf(curve_spin) > 0.01:
 		var vel_xz := Vector3(velocity.x, 0.0, velocity.z)
-		if vel_xz.length() > 3.0:
+		if vel_xz.length_squared() > 9.0:
 			var side := Vector3(-vel_xz.z, 0.0, vel_xz.x).normalized()
 			velocity += side * curve_spin * 9.5 * delta
 		curve_spin = move_toward(curve_spin, 0.0, 1.4 * delta)
@@ -368,7 +369,7 @@ func _update_dribble(delta: float) -> void:
 
 func _apply_cage_wall_bounce() -> void:
 	var half_w: float = _get_pitch_width() * 0.5 - 0.3
-	var half_l: float = _get_pitch_length() * 0.5 - 0.3
+	var half_l: float = _get_pitch_length() * 0.5
 	var half_goal_w: float = MatchRules.GOAL_WIDTH * 0.5
 
 	var in_goal_mouth: bool = absf(global_position.x) < half_goal_w and global_position.y < MatchRules.GOAL_HEIGHT
@@ -489,7 +490,7 @@ func claim(player: Node3D) -> bool:
 	last_touch_player = player
 	steal_immunity = 0.65
 	curve_spin = 0.0
-	if incoming_speed > 10.0 and player is PlayerController:
+	if incoming_speed > 10.0 and player is PlayerController and not (player.role == "GK" and player._is_in_own_penalty_box()):
 		var p: PlayerController = player as PlayerController
 		var drib_norm: float = clampf(float(p.stats.dribble - 1) / 98.0, 0.0, 1.0) if p.stats != null else 0.5
 		var cushion_dist: float = lerpf(0.62, 0.24, drib_norm)

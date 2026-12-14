@@ -8,7 +8,7 @@
 [![Renderer](https://img.shields.io/badge/Renderer-GLES3%20(GL%20Compatibility)-22C55E)](#)
 [![Platforms](https://img.shields.io/badge/Platforms-Android%20(arm64--v8a)%20%7C%20Windows-0EA5E9)](#)
 [![Modes](https://img.shields.io/badge/Match%20Formats-5v5%20%7C%207v7%20%7C%2011v11%20%7C%20Boss%20Duel-F59E0B)](#)
-[![Smoke Tests](https://img.shields.io/badge/Automated%20Tests-89%20Checks%20PASS-10B981)](test/solokick_check.gd)
+[![Smoke Tests](https://img.shields.io/badge/Automated%20Tests-125%20Checks%20PASS-10B981)](test/solokick_check.gd)
 
 **[English](#english) | [فارسی](#فارسی)**
 
@@ -70,7 +70,7 @@
 # 1. Open project in Godot 4.7.2-stable (or run directly)
 godot --path .
 
-# 2. Run the 89-check automated headless smoke test suite
+# 2. Run the 125-check automated headless smoke test suite
 godot --headless --path . -s res://test/solokick_check.gd
 
 # 3. Launch headless dedicated ENet UDP server (port 7777)
@@ -116,7 +116,7 @@ cd server/economy_api && pip install -r requirements.txt && uvicorn main:app --r
   - [۰۳ — فیزیک فوتبال AAA، سیستم AnimationTree و خطاها](docs/v2-aaa-roadmap/03-aaa-football-physics-and-mechanics.md)
 
 ### اجرای سریع و تست خودکار
-برای اجرای پروژه در **Godot 4.7.2-stable** کافی است فایل `project.godot` را باز کنید یا دستور تست خودکار (۸۹ تست) را اجرا نمایید:
+برای اجرای پروژه در **Godot 4.7.2-stable** کافی است فایل `project.godot` را باز کنید یا دستور تست خودکار (۱۲۵ تست) را اجرا نمایید:
 
 </div>
 

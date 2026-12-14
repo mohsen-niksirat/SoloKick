@@ -1024,6 +1024,17 @@ func _generate_random_bot_dna() -> Dictionary:
 	}
 
 
+func reset_for_kickoff() -> void:
+	velocity = Vector3.ZERO
+	_shoot_buffer_timer = 0.0
+	_tackle_timer = 0.0
+	_gk_dive_timer = 0.0
+	_skill_dash_timer = 0.0
+	gk_hold_timer = 0.0
+	is_gk_holding = false
+	_prev_pos = global_position
+
+
 func apply_command(cmd: PlayerCommand, delta: float) -> void:
 	if cmd == null:
 		return
@@ -1132,7 +1143,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 	_update_facing(delta)
 
 	# Auto-pickup loose ball (with GK catch/parry in own penalty box)
-	if ball_ref != null and ball_ref.owner_player == null:
+	if ball_ref != null and ball_ref.owner_player == null and not ball_ref.goal_locked and not (ball_ref.last_kicker == self and ball_ref.pickup_cooldown > 0.0):
 		var to_ball := ball_ref.global_position - global_position
 		var horiz_dist := Vector2(to_ball.x, to_ball.z).length()
 		if role == "GK" and _is_in_own_penalty_box():
@@ -1161,7 +1172,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 				owns_ball = true
 
 	# 0.25s Shot Input Buffer (executes if owning OR within 1.55m of a loose ball)
-	if _shoot_buffer_timer > 0.0 and ball_ref != null:
+	if _shoot_buffer_timer > 0.0 and ball_ref != null and not ball_ref.goal_locked:
 		if owns_ball:
 			_shoot_buffer_timer = 0.0
 			_perform_shoot(cmd.aim_dir, _buffered_shoot_power, cmd.curve_input)
@@ -1186,7 +1197,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		elif cmd.kick_pass:
 			_perform_pass(cmd.aim_dir)
 	else:
-		if cmd.kick_pass and ball_ref != null and ball_ref.owner_player == null:
+		if cmd.kick_pass and ball_ref != null and not ball_ref.goal_locked and ball_ref.owner_player == null:
 			var to_b_pass := ball_ref.global_position - global_position
 			var h_dist_pass := Vector2(to_b_pass.x, to_b_pass.z).length()
 			if ball_ref.global_position.y >= 1.2 and ball_ref.global_position.y <= 2.45 and h_dist_pass < 1.75:

@@ -30,7 +30,6 @@ var _shoot_charging: bool = false
 var _shoot_charge: float = 0.0
 const SHOOT_CHARGE_TIME: float = 0.55
 var _queued_tackle: bool = false
-var _queued_call_pass: bool = false
 var _queued_cross: bool = false
 var _power_bar_fill: StyleBoxFlat = null
 
@@ -76,7 +75,6 @@ func _ready() -> void:
 		if tackle_btn != null:
 			tackle_btn.button_down.connect(func():
 				_queued_tackle = true
-				_queued_call_pass = true
 			)
 		if cross_btn != null:
 			cross_btn.button_down.connect(func(): _queued_cross = true)
@@ -94,6 +92,7 @@ func _apply_touch_layout() -> void:
 	_joystick_sensitivity = clampf(float(tl.get("joystick_sensitivity", 1.0)), 0.7, 1.5)
 	var action_grp: Control = get_node_or_null("Root/ActionButtons") as Control
 	if action_grp != null:
+		action_grp.pivot_offset = action_grp.size
 		action_grp.scale = Vector2(btn_scale, btn_scale)
 
 func _process(delta: float) -> void:
@@ -180,12 +179,42 @@ func _style_action_button(btn: Button, bg: Color, pressed_bg: Color, radius: int
 	btn.add_theme_stylebox_override("hover", normal)
 	btn.add_theme_stylebox_override("pressed", pressed)
 
+func reset_input() -> void:
+	_reset_joystick()
+	_key_shift_held = false
+	_shoot_touch_index = -1
+	_pass_touch_index = -1
+	_tackle_touch_index = -1
+	_cross_touch_index = -1
+	_queued_pass = false
+	_queued_tackle = false
+	_queued_cross = false
+	_queued_shoot = false
+	_queued_shoot_power = 1.0
+	_cancel_charge()
+
+
+func _cancel_charge() -> void:
+	_shoot_charging = false
+	_shoot_charge = 0.0
+	if shot_power_bar != null:
+		shot_power_bar.visible = false
+		shot_power_bar.value = 0.0
+
+
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_PAUSED]:
+		reset_input()
+
+
 func _input(event: InputEvent) -> void:
+	if not visible:
+		return
 	# Independent multi-touch finger tracking (left joystick + right action buttons simultaneously)
 	if event is InputEventScreenTouch:
 		var touch_ev: InputEventScreenTouch = event as InputEventScreenTouch
 		var pos: Vector2 = touch_ev.position
-		if touch_ev.pressed:
+		if touch_ev.pressed and not touch_ev.canceled:
 			# 1. Check right-side action buttons first (generous 14px touch slop)
 			if shoot_btn != null and _shoot_touch_index == -1 and shoot_btn.get_global_rect().grow(14.0).has_point(pos):
 				_shoot_touch_index = touch_ev.index
@@ -198,7 +227,6 @@ func _input(event: InputEvent) -> void:
 			if tackle_btn != null and _tackle_touch_index == -1 and tackle_btn.get_global_rect().grow(14.0).has_point(pos):
 				_tackle_touch_index = touch_ev.index
 				_queued_tackle = true
-				_queued_call_pass = true
 				return
 			if cross_btn != null and _cross_touch_index == -1 and cross_btn.get_global_rect().grow(14.0).has_point(pos):
 				_cross_touch_index = touch_ev.index
@@ -218,7 +246,10 @@ func _input(event: InputEvent) -> void:
 				_reset_joystick()
 			elif touch_ev.index == _shoot_touch_index:
 				_shoot_touch_index = -1
-				_release_shoot_charge()
+				if touch_ev.canceled:
+					_cancel_charge()
+				else:
+					_release_shoot_charge()
 			elif touch_ev.index == _pass_touch_index:
 				_pass_touch_index = -1
 			elif touch_ev.index == _tackle_touch_index:
@@ -247,7 +278,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					_queued_pass = true
 				KEY_E:
 					_queued_tackle = true
-					_queued_call_pass = true
 				KEY_L:
 					_queued_cross = true
 				KEY_C:
@@ -264,7 +294,7 @@ func _update_joystick(touch_pos: Vector2) -> void:
 	if _touch_move_dir.length() > 1.0:
 		_touch_move_dir = _touch_move_dir.normalized()
 
-	var is_sprinting_now: bool = _touch_move_dir.length() > 0.75
+	var is_sprinting_now: bool = _touch_move_dir.length_squared() > (0.49 if _auto_sprint else 0.5625)
 	if is_sprinting_now != _auto_sprint:
 		_auto_sprint = is_sprinting_now
 		joystick_knob.add_theme_stylebox_override("panel", _knob_style_sprint if _auto_sprint else _knob_style_normal)
@@ -313,7 +343,7 @@ func build_player_command(camera_rig: CameraRig) -> PlayerCommand:
 	_cmd.kick_shoot = _queued_shoot
 	_cmd.shoot_power = _queued_shoot_power
 	_cmd.tackle = _queued_tackle
-	_cmd.call_pass = _queued_call_pass
+	_cmd.call_pass = false
 	_cmd.kick_cross = _queued_cross
 	_cmd.skill_dash = false
 	_cmd.curve_input = 0.0
@@ -326,7 +356,6 @@ func build_player_command(camera_rig: CameraRig) -> PlayerCommand:
 	_queued_shoot = false
 	_queued_shoot_power = 1.0
 	_queued_tackle = false
-	_queued_call_pass = false
 	_queued_cross = false
 
 	return _cmd

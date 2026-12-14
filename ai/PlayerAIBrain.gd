@@ -8,7 +8,6 @@ var slot_index: int = 0
 
 var _decision_timer: float = 0.0
 var _commit_timer: float = 0.0
-var _gk_hold_wait: float = 0.0
 var _had_ball_last_tick: bool = false
 const DECISION_INTERVAL: float = 0.1
 const COMMIT_DURATION: float = 0.4
@@ -34,6 +33,15 @@ func setup(p_player: Node3D, p_ball: Node3D, p_brain: TeamTacticalBrain, p_slot:
 	_decision_timer = fmod(float(p_slot) * 0.019, DECISION_INTERVAL)
 	_cmd = PlayerCommand.new()
 
+func reset_steering() -> void:
+	_smoothed_move_dir = Vector2.ZERO
+	_move_mode = "FORMATION"
+	_commit_timer = 0.0
+	_had_ball_last_tick = false
+	_decision_timer = fmod(float(slot_index) * 0.019, DECISION_INTERVAL)
+	_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
+
+
 func compute_command(delta: float) -> PlayerCommand:
 	if _cmd == null:
 		_cmd = PlayerCommand.new()
@@ -54,20 +62,27 @@ func compute_command(delta: float) -> PlayerCommand:
 	if _commit_timer > 0.0:
 		_commit_timer -= delta
 	_decision_timer -= delta
-	if _decision_timer <= 0.0:
-		var is_gk: bool = (str(player_ref.get("role")) == "GK")
+	var carrier: Node3D = ball_ref.get("owner_player")
+	var has_ball_now: bool = carrier == player_ref
+	if _decision_timer <= 0.0 or has_ball_now != _had_ball_last_tick:
+		var is_gk: bool = (player_ref.get("role") == "GK")
 		if is_gk and GameManager != null and GameManager.has_method("get_gk_reaction_delay"):
 			_decision_timer = float(GameManager.get_gk_reaction_delay())
 		else:
 			_decision_timer = DECISION_INTERVAL
-		var has_ball_now: bool = (ball_ref.get("owner_player") == player_ref)
 		var state_changed: bool = (has_ball_now != _had_ball_last_tick)
 		var pass_req_active: bool = (has_ball_now and tactical_brain.pass_request_target != null)
 		var urgent_pressure: bool = has_ball_now and _is_opponent_close(2.2)
 		_had_ball_last_tick = has_ball_now
-		if is_gk or _commit_timer <= 0.0 or state_changed or pass_req_active or urgent_pressure:
+		var can_press: bool = carrier == null or (carrier.get("team") != tactical_brain.team and not carrier.get("is_gk_holding"))
+		var should_press: bool = can_press and tactical_brain.is_presser(player_ref)
+		var press_changed: bool = (_move_mode == "PRESS") != should_press
+		if is_gk or press_changed or _commit_timer <= 0.0 or state_changed or pass_req_active or urgent_pressure:
 			_make_decision()
 			_commit_timer = 0.0 if is_gk else COMMIT_DURATION
+		elif _move_mode == "FORMATION":
+			# Refresh formation at tactical frequency, steer every physics frame.
+			_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
 
 	# 60 Hz live target tracking so bots never stutter when chasing a moving human player
 	match _move_mode:
@@ -79,8 +94,6 @@ func compute_command(delta: float) -> PlayerCommand:
 			var bx: float = clampf(ball_ref.global_position.x, -4.5, 4.5)
 			var bz: float = clampf(ball_ref.global_position.z, minf(own_gz, own_gz + att_z * 5.5), maxf(own_gz, own_gz + att_z * 5.5))
 			_desired_target = Vector3(bx, 0.0, bz)
-		"FORMATION":
-			_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
 		"DRIBBLE":
 			_desired_target = Vector3(0.0, 0.0, tactical_brain.get_opp_goal_z())
 		"GK_HOLD":
@@ -98,12 +111,12 @@ func compute_command(delta: float) -> PlayerCommand:
 	else:
 		_want_sprint = false
 
-	_smoothed_move_dir = _smoothed_move_dir.lerp(target_move_dir, clampf(10.0 * delta, 0.0, 1.0))
-	if _smoothed_move_dir.length_squared() < 0.005:
+	# Scale the target once, not the previous frame's accumulated steering.
+	if _move_mode == "GK_HOLD":
+		target_move_dir *= 0.78
+	_smoothed_move_dir = _smoothed_move_dir.lerp(target_move_dir, 1.0 - exp(-10.0 * delta))
+	if target_move_dir == Vector2.ZERO and _smoothed_move_dir.length_squared() < 0.005:
 		_smoothed_move_dir = Vector2.ZERO
-	elif str(player_ref.get("role")) == "GK" and _move_mode == "GK_HOLD":
-		# Cap GK lateral tracking speed to 0.78x so aimed corner/curved shots can beat the keeper
-		_smoothed_move_dir *= 0.78
 	_cmd.move_dir = _smoothed_move_dir
 
 	_cmd.sprint = _want_sprint
@@ -166,7 +179,7 @@ func _make_decision() -> void:
 		_move_mode = "PRESS"
 		_desired_target = ball_pos
 		var dist_to_ball: float = my_pos.distance_to(ball_pos)
-		var stamina_val: Variant = player_ref.get("stamina")
+		var stamina_val: Variant = player_ref.get("current_stamina")
 		var has_stamina: bool = (stamina_val == null) or (float(stamina_val) > 25.0)
 		var chasing_carrier: bool = (ball_owner != null and is_instance_valid(ball_owner) and dist_to_ball > 2.0)
 		var chasing_loose: bool = (ball_owner == null and dist_to_ball > 5.0)
@@ -174,8 +187,8 @@ func _make_decision() -> void:
 
 		# Anti-deadlock: if ball is loose near a wall/corner OR an opponent is contesting it right next to us,
 		# immediately kick/tackle to break any stalemate!
-		var half_w: float = MatchRules.PITCH_WIDTH * 0.5
-		var half_len: float = MatchRules.PITCH_LENGTH * 0.5
+		var half_w: float = GameManager.get_pitch_width() * 0.5
+		var half_len: float = GameManager.get_pitch_length() * 0.5
 		var ball_near_wall: bool = (absf(ball_pos.x) > half_w - 2.2) or (absf(ball_pos.z) > half_len - 2.2)
 		var opp_contesting: bool = _is_opponent_close(1.5)
 		if ball_owner == null and dist_to_ball < 1.8 and (ball_near_wall or opp_contesting):
@@ -199,8 +212,7 @@ func _make_decision() -> void:
 
 func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 	var is_holding: bool = (player_ref.get("is_gk_holding") == true)
-	var half_len: float = MatchRules.PITCH_LENGTH * 0.5
-	var in_own_box: bool = (absf(my_pos.x) < 5.8) and (absf(my_pos.z) > half_len - 6.0)
+	var in_own_box: bool = player_ref._is_in_own_penalty_box()
 
 	if has_ball or is_holding:
 		_move_mode = "GK_HOLD"
@@ -208,11 +220,8 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		_want_sprint = false
 		# If outside penalty box (or dribbling with feet, not holding in hands), clear/pass IMMEDIATELY!
 		var should_release: bool = (not is_holding) or (not in_own_box)
-		if not should_release:
-			_gk_hold_wait += DECISION_INTERVAL
-			should_release = (_gk_hold_wait >= 0.6)
-		if should_release:
-			_gk_hold_wait = 0.0
+		# Catch starts a two-second hold. Use elapsed game time, independent of AI difficulty.
+		if should_release or float(player_ref.get("gk_hold_timer")) <= 1.4:
 			var target_mate: Node3D = tactical_brain.get_best_pass_target(player_ref)
 			if target_mate != null:
 				var to_mate: Vector3 = target_mate.global_position - my_pos
@@ -224,7 +233,6 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 				_want_pass = true
 		return
 
-	_gk_hold_wait = 0.0
 	var own_goal_z: float = tactical_brain.get_own_goal_z()
 	var attack_z: float = tactical_brain.get_attack_dir_z()
 	var dist_ball_to_goal: float = absf(ball_pos.z - own_goal_z)
@@ -237,9 +245,10 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		var speed_toward_goal: float = ball_vel.z * (-attack_z)
 		if speed_toward_goal > 3.5 and dist_ball_to_goal < 26.0:
 			var time_to_line: float = dist_ball_to_goal / maxf(absf(ball_vel.z), 0.1)
+			var time_to_keeper := maxf(0.0, (my_pos.z - ball_pos.z) / ball_vel.z)
 			var predicted_x: float = ball_pos.x + ball_vel.x * time_to_line
 			if absf(predicted_x) < MatchRules.GOAL_WIDTH * 0.60:
-				var clamped_x: float = clampf(predicted_x, -MatchRules.GOAL_WIDTH * 0.46, MatchRules.GOAL_WIDTH * 0.46)
+				var clamped_x: float = clampf(ball_pos.x + ball_vel.x * time_to_keeper, -MatchRules.GOAL_WIDTH * 0.46, MatchRules.GOAL_WIDTH * 0.46)
 				# Only dive when shot is close (< 9.5m) and laterally far (> 0.75m); otherwise step directly into path!
 				if dist_ball_to_goal < 9.5 and absf(clamped_x - my_pos.x) > 0.75 and time_to_line < 1.1 and player_ref.has_method("trigger_gk_dive"):
 					player_ref.trigger_gk_dive(clamped_x)
@@ -322,8 +331,8 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 				closest_opp_dist = d
 				closest_opp = opp
 
-	var half_w: float = MatchRules.PITCH_WIDTH * 0.5
-	var half_len: float = MatchRules.PITCH_LENGTH * 0.5
+	var half_w: float = GameManager.get_pitch_width() * 0.5
+	var half_len: float = GameManager.get_pitch_length() * 0.5
 	var near_wall: bool = (absf(my_pos.x) > half_w - 2.0) or (absf(my_pos.z) > half_len - 2.0)
 
 	if closest_opp_dist < 2.2 or near_wall:
