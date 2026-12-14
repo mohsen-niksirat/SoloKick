@@ -11,6 +11,7 @@ var sub_role: String = ""
 @export var is_human: bool = false
 @export var stats: PlayerStats = null
 
+var kit_materials: Dictionary = {}
 var current_stamina: float = 100.0
 var ball_ref: BallController = null
 var all_players_ref: Array = []
@@ -391,6 +392,13 @@ func apply_visual_setup() -> void:
 			smat.set_shader_parameter("pattern_mode", pattern_mode)
 			torso_mat = smat
 
+	if not kit_materials.is_empty():
+		primary_col = kit_materials.gk_base.albedo_color if role == "GK" else kit_materials.primary.albedo_color
+		shorts_col = kit_materials.gk_sec.albedo_color if role == "GK" else kit_materials.shorts.albedo_color
+		socks_col = kit_materials.socks.albedo_color
+		mat.albedo_color = primary_col
+		torso_mat = mat
+		is_striped = true
 	if _torso != null:
 		_torso.set_surface_override_material(0, torso_mat)
 		var stripe := _torso.get_node_or_null("Stripe") as MeshInstance3D
@@ -489,6 +497,9 @@ func apply_appearance(dna: Dictionary) -> void:
 			var num_lbl := _spine_attach.get_node_or_null("JerseyNumber") as Label3D
 			if num_lbl != null:
 				num_lbl.text = str(dna.get("jersey_number", 10))
+				var name_label := _spine_attach.get_node_or_null("JerseyName") as Label3D
+				if name_label != null:
+					name_label.text = str(dna.get("jersey_name", "")).strip_edges().left(12).to_upper()
 		return
 
 	_clear_glb_model()
@@ -858,6 +869,9 @@ func _setup_skeleton_attachments() -> void:
 		if is_neg_z_rig:
 			hair_root.rotation.y = PI
 			hair_root.position = Vector3(0.0, -0.035, 0.0)
+		if _loaded_model_path.contains("king_football"):
+			var head_rest := _skeleton.get_bone_global_rest(head_idx).affine_inverse()
+			hair_root.transform = head_rest * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.75), Vector3(0, 1.64, 0))
 		_head_attach.add_child(hair_root)
 		var beard_root := Node3D.new()
 		beard_root.name = "BeardRoot"
@@ -886,10 +900,27 @@ func _setup_skeleton_attachments() -> void:
 			num_lbl.position = Vector3(0.0, 0.06, -0.115)
 			num_lbl.rotation_degrees = Vector3(0.0, 180.0, 0.0)
 		_spine_attach.add_child(num_lbl)
+		var name_label := Label3D.new()
+		name_label.name = "JerseyName"
+		name_label.font_size = 32
+		name_label.pixel_size = 0.001
+		name_label.outline_size = 5
+		name_label.rotation = num_lbl.rotation
+		name_label.position = num_lbl.position + Vector3.UP * 0.14
+		_spine_attach.add_child(name_label)
+		if _loaded_model_path.contains("king_football"):
+			# Convert model-space lettering to the bind pose of this rig's single spine.
+			var offset := _skeleton.get_bone_global_rest(spine_idx).affine_inverse()
+			num_lbl.transform = offset * Transform3D(Basis.IDENTITY, Vector3(0, 1.205, 0.128))
+			num_lbl.pixel_size = 0.0027
+			name_label.transform = offset * Transform3D(Basis.IDENTITY, Vector3(0, 1.36, 0.125))
 
 
 func _apply_team_color_to_model() -> void:
 	if _model_root == null or not is_instance_valid(_model_root):
+		return
+	if not kit_materials.is_empty() and _loaded_model_path.contains("king_football"):
+		_apply_baked_kit(_model_root)
 		return
 	# Preserve authentic baked cartoon/realistic textures on Mbappe, Man Player, and Elshenawy
 	if _loaded_model_path.contains("mbappe") or _loaded_model_path.contains("man_player") or _loaded_model_path.contains("elshenawy"):
@@ -956,6 +987,40 @@ func _apply_team_color_to_model() -> void:
 	boot_mat.roughness = 0.4
 
 	_tint_meshes_recursive(_model_root, jersey_mat, skin_mat, shorts_mat, socks_mat, boot_mat)
+
+
+func _apply_baked_kit(node: Node) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var keeper := role == "GK"
+		for i in node.mesh.get_surface_count():
+			var original: Material = node.mesh.surface_get_material(i)
+			if original == null:
+				continue
+			match original.resource_name:
+				"P_Skin", "P_Boots", "P_Hair":
+					if original.resource_name == "P_Hair" and node.get_aabb().size.y > 0.05:
+						node.visible = _last_dna.get("hair_style", "short_fade") != "bald"
+					var detail := StandardMaterial3D.new()
+					match original.resource_name:
+						"P_Skin":
+							detail.albedo_color = Color.from_string(_last_dna.get("skin_tone", "#E0AC69"), Color.TAN)
+						"P_Hair":
+							detail.albedo_color = Color.from_string(_last_dna.get("hair_color", "#1E1E1E"), Color.BLACK)
+						"P_Boots":
+							detail.albedo_color = Color.from_string(_last_dna.get("boot_color", "#FF3B30"), Color.RED)
+					node.set_surface_override_material(i, detail)
+				"P_Jersey":
+					node.set_surface_override_material(i, kit_materials.gk_base if keeper else kit_materials.jersey)
+				"P_Trim":
+					node.set_surface_override_material(i, kit_materials.gk_sec if keeper else kit_materials.trim)
+				"P_Shorts":
+					node.set_surface_override_material(i, kit_materials.gk_sec if keeper else kit_materials.shorts)
+				"P_Socks":
+					node.set_surface_override_material(i, kit_materials.gk_base if keeper else kit_materials.socks)
+				"P_Number":
+					node.visible = _spine_attach == null
+	for child in node.get_children():
+		_apply_baked_kit(child)
 
 
 func _tint_textured_torso_only(node: Node, tint_col: Color) -> void:

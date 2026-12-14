@@ -60,6 +60,22 @@ var _input_send_timer: float = 0.0
 const SNAPSHOT_INTERVAL: float = 0.04 # 25 Hz server -> clients
 const INPUT_SEND_INTERVAL: float = 0.033 # 30 Hz client -> server
 
+const KitBaker = preload("res://core/KitBaker.gd")
+var team_materials: Array[Dictionary] = []
+
+
+func _prepare_kits() -> void:
+	var home := {"primary": "#297AF5", "pattern": "solid"}
+	var away := {"primary": "#EB3838", "socks": "#EB3838", "pattern": "solid", "gk_base": "#F29E1F"}
+	if _is_online:
+		home = NetworkManager.team_kit(0, home)
+		away = NetworkManager.team_kit(5, away)
+	else:
+		home = ProfileManager.match_kit()
+	for data in KitBaker.resolve_teams(home, away):
+		team_materials.append(KitBaker.materials(self, data))
+
+
 func _ready() -> void:
 	_player_scene = load("res://entities/player/Player.tscn") as PackedScene
 	_is_online = (NetworkManager != null and NetworkManager.has_method("is_online") and NetworkManager.is_online())
@@ -67,6 +83,7 @@ func _ready() -> void:
 	_is_practice = (not _is_online) and (GameManager != null and GameManager.get("is_practice_mode") == true)
 	_is_boss_duel = (not _is_online) and (not _is_practice) and (GameManager != null and GameManager.get("is_boss_duel") == true)
 
+	_prepare_kits()
 	_spawn_teams()
 	if _is_server:
 		_setup_ai()
@@ -260,6 +277,7 @@ func _apply_slot_stats(p: Node3D, slot_idx: int, offline_attrs: Dictionary, is_o
 			if prof.has("appearance") and p.has_method("apply_appearance"):
 				var dna: Dictionary = prof["appearance"].duplicate(true)
 				dna["jersey_number"] = int(prof.get("jersey_number", 10))
+				dna["jersey_name"] = prof.get("name", "")
 				p.apply_appearance(dna)
 	elif not _is_online and is_offline_human:
 		if ProfileManager != null:
@@ -270,6 +288,7 @@ func _apply_slot_stats(p: Node3D, slot_idx: int, offline_attrs: Dictionary, is_o
 			if active_prof.has("appearance") and p.has_method("apply_appearance"):
 				var dna: Dictionary = active_prof["appearance"].duplicate(true)
 				dna["jersey_number"] = int(active_prof.get("jersey_number", 10))
+				dna["jersey_name"] = active_prof.get("name", "")
 				p.apply_appearance(dna)
 		elif not offline_attrs.is_empty():
 			p.set("stats", PlayerStats.from_dict(offline_attrs))
@@ -280,6 +299,7 @@ func _spawn_player(p_team: int, p_role: String, p_pos: Vector3, p_is_human: bool
 	var p: Node3D = _player_scene.instantiate() as Node3D
 	p.name = p_name
 	p.set("team", p_team)
+	p.set("kit_materials", team_materials[p_team])
 	p.set("role", p_role)
 	p.set("is_human", p_is_human)
 	p.set("ball_ref", ball)

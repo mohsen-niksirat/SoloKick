@@ -73,6 +73,7 @@ func _process(delta: float) -> bool:
 			expect(gks == 2, "one goalkeeper per team")
 			expect(ball != null, "ball exists")
 			_check_patch(scene, ball)
+			_check_kit(scene)
 			expect(bool(scene.get("_countdown_active")), "kickoff countdown started")
 			state = 1
 			t = 0.0
@@ -155,6 +156,7 @@ func _process(delta: float) -> bool:
 			if t < 2.0:
 				return false
 			expect(players.size() == 2 * state, "%dv%d roster" % [state, state])
+			_check_shared_materials(scene)
 			var keepers := 0
 			var moving := 0
 			var inside := true
@@ -588,6 +590,36 @@ func _check_scenes_instantiate() -> void:
 		root.add_child(l)
 		expect(l != null, "OnlineLobby instantiates cleanly")
 		l.queue_free()
+
+
+func _check_kit(scene: Variant) -> void:
+	var baker = load("res://core/KitBaker.gd")
+	var pm: Variant = root.get_node("ProfileManager")
+	var net: Variant = root.get_node("NetworkManager")
+	var saved: Dictionary = pm.custom_kit.duplicate(true)
+	for pattern in baker.PATTERNS:
+		pm.custom_kit = baker.normalize({"enabled": true, "pattern": pattern, "crest": "shield", "collar": "polo", "sponsor": "apex"})
+		var data: Dictionary = net.lobby_profile().kit
+		expect(data.pattern == pattern and JSON.stringify(data).to_utf8_buffer().size() < 500, "compact kit " + pattern)
+		baker.bake(scene, data)
+	var old: Dictionary = net.slot_profiles
+	net.slot_profiles = {1: net.lobby_profile(), 6: net.lobby_profile()}
+	var kits: Array = baker.resolve_teams(net.team_kit(0, {}), net.team_kit(5, {}))
+	expect(kits[0].pattern == "gradient" and not baker.clash(Color(kits[0].primary), Color(kits[1].primary)), "lobby kit and clash replacement")
+	net.slot_profiles = old
+	pm.custom_kit = saved
+	_check_shared_materials(scene)
+
+
+func _check_shared_materials(scene: Variant) -> void:
+	var matched := 0
+	for p in scene.all_players:
+		var mats: Dictionary = scene.team_materials[p.team]
+		for mesh in p.find_children("*", "MeshInstance3D", true, false):
+			if mesh.mesh != null and mesh.mesh.get_surface_count() > 0 and mesh.get_active_material(0) == (mats.gk_base if p.role == "GK" else mats.jersey):
+				matched += 1
+				break
+	expect(matched == scene.all_players.size(), "shared kit applied to %d/%d players" % [matched, scene.all_players.size()])
 
 
 func _check_patch(scene: Variant, ball: Variant) -> void:

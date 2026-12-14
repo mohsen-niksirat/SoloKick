@@ -51,7 +51,7 @@ func host_match(port: int = DEFAULT_PORT) -> Error:
 	pending_inputs.clear()
 
 	if not is_dedicated_server:
-		var host_profile: Dictionary = ProfileManager.get_active_profile().duplicate(true)
+		var host_profile := lobby_profile()
 		_assign_slot_for_peer(1, host_profile)
 		sync_lobby_state.rpc(peer_to_slot, slot_profiles)
 
@@ -115,6 +115,21 @@ func _find_first_free_slot() -> int:
 	return -1
 
 
+const KitBaker = preload("res://core/KitBaker.gd")
+
+func lobby_profile() -> Dictionary:
+	var profile := ProfileManager.get_active_profile().duplicate(true)
+	profile.kit = ProfileManager.match_kit()
+	return profile
+
+
+func team_kit(first_slot: int, fallback: Dictionary) -> Dictionary:
+	for slot in range(first_slot, first_slot + 5):
+		if slot_profiles.has(slot) and slot_profiles[slot].get("kit") is Dictionary:
+			return KitBaker.normalize(slot_profiles[slot].kit)
+	return fallback
+
+
 func _assign_slot_for_peer(peer_id: int, profile_dict: Dictionary) -> int:
 	if peer_to_slot.has(peer_id):
 		var existing_slot: int = int(peer_to_slot[peer_id])
@@ -147,7 +162,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
-	var local_profile: Dictionary = ProfileManager.get_active_profile().duplicate(true)
+	var local_profile := lobby_profile()
 	register_player_profile.rpc_id(1, local_profile)
 	EventBus.net_connected.emit()
 
@@ -167,6 +182,8 @@ func register_player_profile(profile_dict: Dictionary) -> void:
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	if sender_id == 0:
 		sender_id = 1
+	if profile_dict.has("kit"):
+		profile_dict.kit = KitBaker.normalize(profile_dict.kit)
 	_assign_slot_for_peer(sender_id, profile_dict)
 	sync_lobby_state.rpc(peer_to_slot, slot_profiles)
 

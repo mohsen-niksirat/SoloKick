@@ -131,10 +131,15 @@ layout_mode = 2
 size_flags_vertical = 3
 theme_override_constants/separation = 12
 
-[node name="CustomizeBox" type="VBoxContainer" parent="Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox"]
+[node name="CustomizeScroll" type="ScrollContainer" parent="Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox"]
 visible = false
 layout_mode = 2
 size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="CustomizeBox" type="VBoxContainer" parent="Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/CustomizeScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_constants/separation = 10
 
 [node name="Footer" type="HBoxContainer" parent="Margin/RootVBox"]

@@ -8,7 +8,7 @@
 [![Renderer](https://img.shields.io/badge/Renderer-GLES3%20(GL%20Compatibility)-22C55E)](#)
 [![Platforms](https://img.shields.io/badge/Platforms-Android%20(arm64--v8a)%20%7C%20Windows-0EA5E9)](#)
 [![Modes](https://img.shields.io/badge/Match%20Formats-5v5%20%7C%207v7%20%7C%2011v11%20%7C%20Boss%20Duel-F59E0B)](#)
-[![Smoke Tests](https://img.shields.io/badge/Automated%20Tests-125%20Checks%20PASS-10B981)](test/solokick_check.gd)
+[![Smoke Tests](https://img.shields.io/badge/Automated%20Tests-136%20Checks%20PASS-10B981)](test/solokick_check.gd)
 
 **[English](#english) | [فارسی](#فارسی)**
 
@@ -41,6 +41,8 @@
 **SoloKick** is a fast-paced, stylized 3D football (soccer) game built in **Godot 4.7.2-stable (GLES3 / GL Compatibility)** for **Android (`arm64-v8a`)** and **Windows PC**. Unlike traditional team-switching football games, SoloKick locks you into **one footballer** on the pitch — call for passes, make off-ball runs, bend power shots, defend your lane, and build your career from Bronze to Legend.
 
 ### Key Features
+
+- **Custom Kit Designer (2.3.0)** — Open Customize Look and enable Custom Team Kit. Choose a pattern, collar, crest, sponsor and team colours. In online 5v5 the first occupied slot on each side supplies the kit. Similar colours trigger an away change.
 - **⚽ Single-Player Lock & Match Formats**: Play **5v5**, **7v7**, or **11v11** with true positional/tactical AI (`GK`, `LB/CB/RB`, `CDM/CM/LM/RM`, `LW/RW/ST`) and strict 1-presser zonal defense.
 - **🔥 Game Modes**:
   - **Offline League**: 5-matchday seasons with points, Champion trophy (`+500 CR`), Golden Goal Overtime, and **Penalty Shootouts**.
@@ -70,7 +72,7 @@
 # 1. Open project in Godot 4.7.2-stable (or run directly)
 godot --path .
 
-# 2. Run the 125-check automated headless smoke test suite
+# 2. Run the 136-check automated headless smoke test suite
 godot --headless --path . -s res://test/solokick_check.gd
 
 # 3. Launch headless dedicated ENet UDP server (port 7777)
@@ -116,7 +118,7 @@ cd server/economy_api && pip install -r requirements.txt && uvicorn main:app --r
   - [۰۳ — فیزیک فوتبال AAA، سیستم AnimationTree و خطاها](docs/v2-aaa-roadmap/03-aaa-football-physics-and-mechanics.md)
 
 ### اجرای سریع و تست خودکار
-برای اجرای پروژه در **Godot 4.7.2-stable** کافی است فایل `project.godot` را باز کنید یا دستور تست خودکار (۱۲۵ تست) را اجرا نمایید:
+برای اجرای پروژه در **Godot 4.7.2-stable** کافی است فایل `project.godot` را باز کنید یا دستور تست خودکار (۱۳۶ تست) را اجرا نمایید:
 
 </div>
 

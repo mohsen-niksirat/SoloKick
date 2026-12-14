@@ -16,7 +16,8 @@ const BEARD_STYLES: Array[String] = ["none", "stubble", "full_beard"]
 const SKIN_SWATCHES: Array[String] = ["#F5CBA7", "#E0AC69", "#C68642", "#8D5524", "#5C3317"]
 const HAIR_SWATCHES: Array[String] = ["#1E1E1E", "#4A2E1B", "#D4AF37", "#B83B28", "#E8E8E8"]
 const BOOT_SWATCHES: Array[String] = ["#FF3B30", "#007AFF", "#34C759", "#FFCC00", "#FFFFFF"]
-const KIT_PATTERNS: Array[String] = ["solid", "stripes", "hoops", "sash", "half"]
+const KitBaker = preload("res://core/KitBaker.gd")
+const KIT_PATTERNS = KitBaker.PATTERNS
 const KIT_PRIMARY_SWATCHES: Array[String] = ["#1E88E5", "#E53935", "#00C853", "#FFD600", "#1A1A24"]
 const KIT_SECONDARY_SWATCHES: Array[String] = ["#FFFFFF", "#111827", "#FFD600", "#00E5FF", "#E53935"]
 
@@ -27,7 +28,7 @@ const KIT_SECONDARY_SWATCHES: Array[String] = ["#FFFFFF", "#111827", "#FFD600", 
 @onready var upgrade_tab_btn: Button = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/TabRow/UpgradeTabBtn
 @onready var customize_tab_btn: Button = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/TabRow/CustomizeTabBtn
 @onready var stats_list: VBoxContainer = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/StatsList
-@onready var customize_box: VBoxContainer = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/CustomizeBox
+@onready var customize_box: VBoxContainer = $Margin/RootVBox/BodyHBox/UpgradePanel/UpgradeVBox/CustomizeScroll/CustomizeBox
 @onready var play_btn: Button = $Margin/RootVBox/Footer/PlayBtn
 @onready var play_online_btn: Button = $Margin/RootVBox/Footer/PlayOnlineBtn
 
@@ -54,6 +55,9 @@ var _mystery_result_text: String = ""
 var _mystery_result_color: Color = Color(1.0, 0.88, 0.35, 1.0)
 var _preview_turntable: Node3D = null
 var _preview_player: Node3D = null
+var _kit_cache: Node
+var _preview_kit: Dictionary = {}
+var _preview_materials: Dictionary = {}
 var _is_dragging_preview: bool = false
 var _user_rotated_preview: bool = false
 var _radar_chart: RadarChart = null
@@ -928,6 +932,9 @@ func _apply_modern_theme() -> void:
 		drag_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		drag_hint.add_theme_font_size_override("font_size", 12)
 		drag_hint.add_theme_color_override("font_color", Color(0.70, 0.92, 1.0, 0.72))
+		drag_hint.size_flags_vertical = Control.SIZE_SHRINK_END
+		drag_hint.add_theme_color_override("font_outline_color", Color("#101827"))
+		drag_hint.add_theme_constant_override("outline_size", 4)
 		preview_panel.add_child(drag_hint)
 
 	# Accent CTA buttons
@@ -1156,6 +1163,7 @@ func _setup_locker_room_preview() -> void:
 
 	# Turntable + preview footballer
 	_preview_turntable = Node3D.new()
+	_preview_turntable.rotation.y = PI
 	preview_stage.add_child(_preview_turntable)
 
 	_preview_player = PLAYER_PREVIEW_SCENE.instantiate() as Node3D
@@ -1173,6 +1181,8 @@ func _update_preview_player(profile: Dictionary) -> void:
 		return
 	var dna: Dictionary = profile.get("appearance", {}).duplicate(true)
 	dna["jersey_number"] = int(profile.get("jersey_number", 10))
+	dna["jersey_name"] = profile.get("name", "")
+	_preview_player.set("kit_materials", _preview_materials)
 	if _preview_player.has_method("apply_appearance"):
 		_preview_player.apply_appearance(dna)
 
@@ -1284,7 +1294,7 @@ func _update_right_panel_tabs() -> void:
 	if stats_list != null:
 		stats_list.visible = (_active_right_tab == 0)
 	if customize_box != null:
-		customize_box.visible = (_active_right_tab == 1)
+		customize_box.get_parent().visible = (_active_right_tab == 1)
 	if _shop_scroll != null:
 		_shop_scroll.visible = (_active_right_tab == 2)
 	if _quests_scroll != null:
@@ -1681,6 +1691,14 @@ func _rebuild_market_ui(profile: Dictionary) -> void:
 func _rebuild_customize_ui(profile: Dictionary) -> void:
 	if customize_box == null:
 		return
+	var active := ProfileManager.match_kit()
+	if active != _preview_kit:
+		if _kit_cache != null:
+			_kit_cache.queue_free()
+		_kit_cache = Node.new()
+		add_child(_kit_cache)
+		_preview_kit = active
+		_preview_materials = KitBaker.materials(_kit_cache, active)
 	for c in customize_box.get_children():
 		c.queue_free()
 
@@ -1761,6 +1779,16 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 		customize_box.add_child(ck_btn)
 
 		if ck_enabled:
+			var preview := TextureRect.new()
+			preview.custom_minimum_size = Vector2(0, 132)
+			preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			customize_box.add_child(preview)
+			var panels := AtlasTexture.new()
+			panels.atlas = _preview_materials.jersey.get_shader_parameter("atlas")
+			panels.region = Rect2(0, 0, 512, 256)
+			preview.texture = panels
 			_add_option_row("PATTERN", KIT_PATTERNS, str(ckit.get("pattern", "stripes")), func(choice: String):
 				ProfileManager.update_custom_kit({"pattern": choice})
 				_refresh_ui()
@@ -1773,6 +1801,12 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 				ProfileManager.update_custom_kit({"secondary": hex})
 				_refresh_ui()
 			)
+			for field in KitBaker.OPTIONS:
+				var items: Array[String] = []
+				items.assign(KitBaker.OPTIONS[field])
+				_add_option_row(field.to_upper(), items, ckit[field], _kit_option.bind(field))
+			for field in ["trim", "shorts", "socks", "gk_base", "gk_sec"]:
+				_add_swatch_row(field.to_upper().replace("_", " "), KIT_SECONDARY_SWATCHES, ckit[field], _kit_option.bind(field))
 	# Color Swatches
 	_add_swatch_row("SKIN", SKIN_SWATCHES, str(dna.get("skin_tone", "#E0AC69")), func(hex: String):
 		dna["skin_tone"] = hex
@@ -1825,6 +1859,11 @@ func _add_slider_row(label_text: String, min_v: float, max_v: float, step_v: flo
 		on_change.call(v)
 	)
 	customize_box.add_child(row)
+
+func _kit_option(value: String, key: String) -> void:
+	ProfileManager.update_custom_kit({key: value})
+	_refresh_ui()
+
 
 func _add_option_row(label_text: String, items: Array[String], current: String, on_change: Callable) -> void:
 	var row: HBoxContainer = HBoxContainer.new()

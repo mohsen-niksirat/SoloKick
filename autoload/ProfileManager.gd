@@ -34,32 +34,25 @@ func _ready() -> void:
 	call_deferred("_apply_settings")
 
 
+const KitBaker = preload("res://core/KitBaker.gd")
+
 func _default_custom_kit() -> Dictionary:
-	return {
-		"enabled": false,
-		"primary": "#1E88E5",
-		"secondary": "#FFFFFF",
-		"shorts": "#141820",
-		"socks": "#FFFFFF",
-		"pattern": "stripes",
-	}
+	return KitBaker.normalize({})
 
 
 func _normalize_custom_kit(raw: Variant) -> Dictionary:
-	var base: Dictionary = _default_custom_kit()
-	if typeof(raw) != TYPE_DICTIONARY:
-		return base
-	var d: Dictionary = raw
-	base["enabled"] = bool(d.get("enabled", false))
-	base["primary"] = str(d.get("primary", "#1E88E5"))
-	base["secondary"] = str(d.get("secondary", "#FFFFFF"))
-	base["shorts"] = str(d.get("shorts", "#141820"))
-	base["socks"] = str(d.get("socks", "#FFFFFF"))
-	var pat: String = str(d.get("pattern", "stripes")).to_lower()
-	if pat not in ["solid", "stripes", "hoops", "sash", "half"]:
-		pat = "stripes"
-	base["pattern"] = pat
-	return base
+	return KitBaker.normalize(raw)
+
+
+func match_kit() -> Dictionary:
+	if custom_kit.enabled:
+		return KitBaker.normalize(custom_kit)
+	var palette := EconomyGateway.get_active_kit_palette()
+	var data := {"pattern": palette.pattern}
+	for key in ["primary", "secondary", "shorts", "socks"]:
+		data[key] = "#" + palette[key].to_html(false)
+	data.trim = data.secondary
+	return KitBaker.normalize(data)
 
 
 func update_custom_kit(patch: Dictionary) -> void:
