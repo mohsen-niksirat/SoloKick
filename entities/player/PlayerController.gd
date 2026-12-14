@@ -471,6 +471,28 @@ func apply_visual_setup() -> void:
 	_apply_team_color_to_model()
 
 
+const FaceScan = preload("res://core/FaceScan.gd")
+
+
+func _apply_scanned_face(id: String) -> void:
+	if _head_attach == null or not _loaded_model_path.contains("king_football"):
+		return
+	var old := _head_attach.get_node_or_null("ScannedFace")
+	if old != null:
+		if old.get_meta("face_id", "") == id:
+			return
+		_head_attach.remove_child(old)
+		old.queue_free()
+	var face := FaceScan.load_face(id)
+	if face == null:
+		return
+	face.name = "ScannedFace"
+	face.set_meta("face_id", id)
+	var rest := _skeleton.get_bone_global_rest(_head_attach.bone_idx)
+	face.transform = rest.affine_inverse() * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 1.655, -0.039))
+	_head_attach.add_child(face)
+
+
 func apply_appearance(dna: Dictionary) -> void:
 	_appearance_applied = true
 	_last_dna = dna.duplicate(true)
@@ -489,8 +511,9 @@ func apply_appearance(dna: Dictionary) -> void:
 				break
 	if custom_id != "" and _setup_glb_model(custom_id):
 		_apply_team_color_to_model()
+		_apply_scanned_face(str(dna.get("face_id", "")))
 		var hair_col_glb := Color.html(str(dna.get("hair_color", "#1E1E1E")))
-		if _head_attach != null:
+		if _head_attach != null and not _loaded_model_path.ends_with("atlas_fc.glb"):
 			_build_hair_on(_head_attach.get_node_or_null("HairRoot"), str(dna.get("hair_style", "short_fade")), hair_col_glb, true)
 			_build_beard_on(_head_attach.get_node_or_null("BeardRoot"), str(dna.get("beard_style", "none")), hair_col_glb, true)
 		if _spine_attach != null:
@@ -850,7 +873,7 @@ func _setup_skeleton_attachments() -> void:
 		var bname: String = _skeleton.get_bone_name(i).to_lower()
 		if head_idx == -1 and bname.contains("head") and not bname.contains("top") and not bname.contains("end"):
 			head_idx = i
-		if bname.contains("spine2"):
+		if bname.contains("spine2") or bname == "spine_03":
 			spine_idx = i
 		elif spine_idx == -1 and bname.contains("spine1"):
 			spine_idx = i
@@ -914,12 +937,17 @@ func _setup_skeleton_attachments() -> void:
 			num_lbl.transform = offset * Transform3D(Basis.IDENTITY, Vector3(0, 1.205, 0.128))
 			num_lbl.pixel_size = 0.0027
 			name_label.transform = offset * Transform3D(Basis.IDENTITY, Vector3(0, 1.36, 0.125))
+		elif _loaded_model_path.ends_with("atlas_fc.glb"):
+			var offset := _skeleton.get_bone_global_rest(spine_idx).affine_inverse()
+			num_lbl.transform = offset * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 1.265, -0.158))
+			num_lbl.pixel_size = 0.0025
+			name_label.transform = offset * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 1.41, -0.164))
 
 
 func _apply_team_color_to_model() -> void:
 	if _model_root == null or not is_instance_valid(_model_root):
 		return
-	if not kit_materials.is_empty() and _loaded_model_path.contains("king_football"):
+	if not kit_materials.is_empty() and (_loaded_model_path.contains("king_football") or _loaded_model_path.ends_with("atlas_fc.glb")):
 		_apply_baked_kit(_model_root)
 		return
 	# Preserve authentic baked cartoon/realistic textures on Mbappe, Man Player, and Elshenawy
@@ -998,7 +1026,7 @@ func _apply_baked_kit(node: Node) -> void:
 				continue
 			match original.resource_name:
 				"P_Skin", "P_Boots", "P_Hair":
-					if original.resource_name == "P_Hair" and node.get_aabb().size.y > 0.05:
+					if original.resource_name == "P_Hair" and node.mesh.get_surface_count() == 1 and node.get_aabb().size.y > 0.05:
 						node.visible = _last_dna.get("hair_style", "short_fade") != "bald"
 					var detail := StandardMaterial3D.new()
 					match original.resource_name:
@@ -1010,7 +1038,14 @@ func _apply_baked_kit(node: Node) -> void:
 							detail.albedo_color = Color.from_string(_last_dna.get("boot_color", "#FF3B30"), Color.RED)
 					node.set_surface_override_material(i, detail)
 				"P_Jersey":
-					node.set_surface_override_material(i, kit_materials.gk_base if keeper else kit_materials.jersey)
+					var jersey: ShaderMaterial = kit_materials.jersey
+					if not keeper and _loaded_model_path.ends_with("atlas_fc.glb"):
+						if not kit_materials.has("atlas_jersey"):
+							var adapted := jersey.duplicate() as ShaderMaterial
+							adapted.set_shader_parameter("faces_positive_z", true)
+							kit_materials.atlas_jersey = adapted
+						jersey = kit_materials.atlas_jersey
+					node.set_surface_override_material(i, kit_materials.gk_base if keeper else jersey)
 				"P_Trim":
 					node.set_surface_override_material(i, kit_materials.gk_sec if keeper else kit_materials.trim)
 				"P_Shorts":

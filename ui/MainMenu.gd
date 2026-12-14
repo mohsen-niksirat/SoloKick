@@ -55,6 +55,7 @@ var _mystery_result_text: String = ""
 var _mystery_result_color: Color = Color(1.0, 0.88, 0.35, 1.0)
 var _preview_turntable: Node3D = null
 var _preview_player: Node3D = null
+var _preview_ball: BallController
 var _kit_cache: Node
 var _preview_kit: Dictionary = {}
 var _preview_materials: Dictionary = {}
@@ -183,9 +184,14 @@ var _fs_side_lbl: Label = null
 var _fs_status_lbl: Label = null
 var _fs_file_dialog: FileDialog = null
 var _fs_picking_side: bool = false
+const FaceScan = preload("res://core/FaceScan.gd")
+var _scan := FaceScan.new()
+var _scan_button: Button
 
 func _setup_face_scan_modal() -> void:
+	add_child(_scan)
 	_face_scan_panel = PanelContainer.new()
+	_face_scan_panel.z_index = 20
 	_face_scan_panel.name = "FaceScanPanel"
 	_face_scan_panel.visible = false
 	_face_scan_panel.set_anchors_preset(Control.PRESET_CENTER)
@@ -255,19 +261,27 @@ func _setup_face_scan_modal() -> void:
 	vbox.add_child(side_row)
 
 	_fs_status_lbl = Label.new()
-	_fs_status_lbl.text = "Select Front + Side photos to generate 3D Avatar"
+	_fs_status_lbl.custom_minimum_size = Vector2(420, 44)
+	_fs_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fs_status_lbl.text = "Front + 35° side view. Generate sends both to localhost:42841 using a guest account. Default body only."
+	_scan.progress.connect(func(message: String): _fs_status_lbl.text = message)
 	_fs_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fs_status_lbl.add_theme_font_size_override("font_size", 13)
 	_fs_status_lbl.add_theme_color_override("font_color", Color(0.80, 0.90, 0.96, 0.9))
 	vbox.add_child(_fs_status_lbl)
 
 	var gen_btn: Button = Button.new()
-	gen_btn.text = "GENERATE 3D AVATAR"
+	_scan_button = gen_btn
+	gen_btn.text = "GENERATE ON LOCAL SERVER"
 	gen_btn.custom_minimum_size = Vector2(0, 42)
 	gen_btn.focus_mode = Control.FOCUS_NONE
 	_style_cta_button(gen_btn, Color(0.12, 0.68, 0.42, 1.0), Color(0.18, 0.82, 0.50, 1.0))
 	gen_btn.pressed.connect(_on_generate_face_avatar)
 	vbox.add_child(gen_btn)
+	var clear := Button.new()
+	clear.text = "REMOVE LOCAL FACE"
+	clear.pressed.connect(_remove_scan)
+	vbox.add_child(clear)
 
 	var close_btn: Button = Button.new()
 	close_btn.text = "CLOSE"
@@ -279,6 +293,7 @@ func _setup_face_scan_modal() -> void:
 	add_child(_face_scan_panel)
 
 	_fs_file_dialog = FileDialog.new()
+	_fs_file_dialog.use_native_dialog = true
 	_fs_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	_fs_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	_fs_file_dialog.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp ; Image Files"])
@@ -295,21 +310,55 @@ func _setup_face_scan_modal() -> void:
 	add_child(_fs_file_dialog)
 
 func _on_generate_face_avatar() -> void:
-	if EconomyGateway == null or not EconomyGateway.has_method("submit_face_avatar_job"):
+	if _scan.busy:
 		return
-	var res: Dictionary = EconomyGateway.submit_face_avatar_job(_fs_front_path, _fs_side_path)
-	if bool(res.get("ok", false)):
-		var avatar_dna: Variant = res.get("avatar_dna", {})
-		if avatar_dna is Dictionary and ProfileManager != null and ProfileManager.has_method("update_active_appearance"):
-			ProfileManager.update_active_appearance(avatar_dna)
-			_refresh_ui()
-		if _fs_status_lbl != null:
-			_fs_status_lbl.text = "3D Avatar Applied!"
-			_fs_status_lbl.add_theme_color_override("font_color", Color(0.32, 0.95, 0.62, 1.0))
-	else:
-		if _fs_status_lbl != null:
-			_fs_status_lbl.text = str(res.get("reason", "Failed to generate avatar."))
-			_fs_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42, 1.0))
+	var slot := ProfileManager.active_slot_id
+	var profile := ProfileManager.get_active_profile()
+	_scan_button.disabled = true
+	var result: Dictionary = await _scan.generate(_fs_front_path, _fs_side_path)
+	_scan_button.disabled = false
+	if not result.get("ok", false):
+		_fs_status_lbl.text = result.get("reason", "Scan failed.")
+		return
+	if slot != ProfileManager.active_slot_id or not is_same(profile, ProfileManager.get_active_profile()) or not _face_scan_panel.visible:
+		FaceScan.remove(result.face_id)
+		_fs_status_lbl.text = "Scan cancelled."
+		return
+	var old: Dictionary = profile.appearance
+	var previous_id: String = old.get("face_id", "")
+	ProfileManager.update_active_appearance({
+		"face_id": result.face_id, "skin_tone": result.skin_tone, "custom_model_id": "",
+		"pre_scan_tone": old.skin_tone if previous_id.is_empty() else old.get("pre_scan_tone", old.skin_tone),
+		"pre_scan_model": old.custom_model_id if previous_id.is_empty() else old.get("pre_scan_model", ""),
+	})
+	FaceScan.remove(previous_id)
+	_clear_scan_paths()
+	_refresh_ui()
+	_fs_status_lbl.text = "Face applied to the default player."
+
+
+func _clear_scan_paths() -> void:
+	_fs_front_path = ""
+	_fs_side_path = ""
+	_fs_front_lbl.text = "No file selected"
+	_fs_side_lbl.text = "No file selected"
+
+
+func _remove_scan() -> void:
+	if _scan.busy:
+		return
+	var data: Dictionary = ProfileManager.get_active_profile().appearance
+	FaceScan.remove(data.get("face_id", ""))
+	if not str(data.get("face_id", "")).is_empty():
+		ProfileManager.update_active_appearance({
+			"face_id": "", "skin_tone": data.get("pre_scan_tone", data.skin_tone),
+			"custom_model_id": data.custom_model_id if data.custom_model_id != "" else data.get("pre_scan_model", ""),
+			"pre_scan_tone": "", "pre_scan_model": "",
+		})
+		_refresh_ui()
+	_clear_scan_paths()
+	_fs_status_lbl.text = "Local face cleared."
+
 
 func _setup_match_setup_modal() -> void:
 	_match_setup_panel = PanelContainer.new()
@@ -1173,6 +1222,13 @@ func _setup_locker_room_preview() -> void:
 	_preview_turntable.add_child(_preview_player)
 	_preview_player.set_physics_process(false)
 	_preview_player.position = Vector3.ZERO
+
+	# Same ball and world scale as the match, with no gameplay simulation in the shop.
+	_preview_ball = preload("res://entities/ball/Ball.tscn").instantiate() as BallController
+	_preview_turntable.add_child(_preview_ball)
+	_preview_ball.set_physics_process(false)
+	_preview_ball.position = Vector3(-0.37, BallController.BALL_RADIUS, -0.04)
+	_preview_ball._update_visuals(0.0)
 	if ProfileManager != null:
 		_update_preview_player(ProfileManager.get_active_profile())
 
@@ -1477,6 +1533,8 @@ func _rebuild_shop_ui(profile: Dictionary) -> void:
 		var id_copy: String = item_id
 		btn.pressed.connect(func():
 			if EconomyGateway.buy_or_equip_item(cat_copy, id_copy):
+				if cat_copy == "ball" and _preview_ball != null:
+					_preview_ball._apply_ball_cosmetic()
 				_refresh_ui()
 		)
 		row.add_child(btn)

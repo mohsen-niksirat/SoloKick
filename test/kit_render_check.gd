@@ -7,6 +7,8 @@ func _initialize() -> void:
 func run() -> void:
 	var pm: Variant = root.get_node("ProfileManager")
 	pm.custom_kit = pm._normalize_custom_kit({"enabled": true, "pattern": "chevron", "crest": "shield", "sponsor": "apex", "collar": "polo"})
+	if "--atlas" in OS.get_cmdline_user_args():
+		pm.get_active_profile().appearance.custom_model_id = "res://assets/models/skins/atlas_fc.glb"
 	change_scene_to_file("res://ui/MainMenu.tscn")
 	await scene_changed
 	var menu: Variant = current_scene

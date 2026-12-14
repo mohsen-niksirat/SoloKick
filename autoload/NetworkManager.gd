@@ -119,6 +119,8 @@ const KitBaker = preload("res://core/KitBaker.gd")
 
 func lobby_profile() -> Dictionary:
 	var profile := ProfileManager.get_active_profile().duplicate(true)
+	for field in ["face_id", "pre_scan_tone", "pre_scan_model"]:
+		profile.appearance.erase(field)
 	profile.kit = ProfileManager.match_kit()
 	return profile
 

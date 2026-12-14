@@ -14,11 +14,12 @@ import os
 import secrets
 import sqlite3
 import time
+import threading
 import uuid
 from contextlib import contextmanager
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, Response, FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 DB_PATH = os.environ.get("SOLOKICK_DB_PATH", "solokick_economy.db")
@@ -369,43 +370,92 @@ def upgrade_stadium(req: StadiumUpgradeReq, authorization: str | None = Header(d
 
 class AvatarGenerateReq(BaseModel):
     user_id: str
-    front_image_b64: str = Field(min_length=4)
-    side_image_b64: str = Field(min_length=4)
+    front_image_b64: str = Field(min_length=4, max_length=3_000_000)
+    side_image_b64: str = Field(min_length=4, max_length=3_000_000)
 
 
 _AVATAR_JOBS: dict[str, dict[str, Any]] = {}
+_AVATAR_LOCK = threading.Lock()
+_AVATAR_SLOTS = threading.BoundedSemaphore(2)
 
 
-@app.post("/avatar/generate")
-def generate_avatar(req: AvatarGenerateReq, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
-        _verify_user_token(conn, req.user_id, authorization)
-
-    job_id = str(uuid.uuid4())
-    _AVATAR_JOBS[job_id] = {
-        "user_id": req.user_id,
-        "status": "ready",
-        "avatar_dna": {
-            "height_scale": 1.0,
-            "build_scale": 1.0,
-            "skin_tone": "#E0AC69",
-            "hair_style": "short_fade",
-            "beard_style": "stubble",
-        },
-    }
-    return {"job_id": job_id, "status": "queued"}
-
-
-@app.get("/avatar/status/{job_id}")
-def get_avatar_status(job_id: str, user_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+def _avatar_owner(user_id, authorization):
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         _verify_user_token(conn, user_id, authorization)
 
-    job = _AVATAR_JOBS.get(job_id)
-    if not job or job["user_id"] != user_id:
-        raise HTTPException(status_code=404, detail="Avatar job not found")
-    return {"status": job["status"], "avatar_dna": job["avatar_dna"]}
 
-    return {"ok": True, "facility_key": req.facility_key, "new_level": new_lvl, "cost": cost}
+def _avatar_worker(job_id, front, side):
+    try:
+        from avatar_mesh import build
+        data, tone = build(front, side)
+        if len(data) > 800_000:
+            raise ValueError("Generated face exceeds the mobile size limit.")
+        result = dict(status="ready", avatar_dna={"skin_tone": tone}, data=data)
+    except ValueError as exc:
+        result = dict(status="failed", reason=str(exc))
+    except Exception:
+        result = dict(status="failed", reason="Face processing unavailable. Check the server installation.")
+    finally:
+        _AVATAR_SLOTS.release()
+    with _AVATAR_LOCK:
+        if job_id in _AVATAR_JOBS:
+            _AVATAR_JOBS[job_id].update(result)
+
+
+def _expire_avatar(job_id):
+    with _AVATAR_LOCK:
+        _AVATAR_JOBS.pop(job_id, None)
+
+
+@app.post("/avatar/generate")
+def generate_avatar(req: AvatarGenerateReq, tasks: BackgroundTasks,
+                    authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _avatar_owner(req.user_id, authorization)
+    if not _AVATAR_SLOTS.acquire(blocking=False):
+        raise HTTPException(429, "Face processor busy. Try again shortly.")
+    try:
+        from avatar_mesh import photo
+        front, side = photo(req.front_image_b64), photo(req.side_image_b64)
+        if front.size == side.size and front.tobytes() == side.tobytes():
+            raise ValueError("Choose two different photos.")
+    except ValueError as exc:
+        _AVATAR_SLOTS.release()
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        _AVATAR_SLOTS.release()
+        raise HTTPException(503, "Install the face processing dependencies.") from exc
+    job_id = str(uuid.uuid4())
+    with _AVATAR_LOCK:
+        if len(_AVATAR_JOBS) >= 64:
+            _AVATAR_SLOTS.release()
+            raise HTTPException(429, "Job capacity reached.")
+        _AVATAR_JOBS[job_id] = dict(user_id=req.user_id, status="queued")
+    expiry = threading.Timer(300, _expire_avatar, args=(job_id,))
+    expiry.daemon = True
+    expiry.start()
+    tasks.add_task(_avatar_worker, job_id, front, side)
+    return {"job_id": job_id, "status": "queued"}
+
+
+def _get_avatar(job_id, user_id, authorization):
+    _avatar_owner(user_id, authorization)
+    with _AVATAR_LOCK:
+        job = _AVATAR_JOBS.get(job_id)
+        if not job or job["user_id"] != user_id:
+            raise HTTPException(404, "Avatar job not found")
+        return job.copy()
+
+
+@app.get("/avatar/status/{job_id}")
+def get_avatar_status(job_id: str, user_id: str, authorization: str | None = Header(default=None)):
+    job = _get_avatar(job_id, user_id, authorization)
+    return {key: job[key] for key in ("status", "avatar_dna", "reason") if key in job}
+
+
+@app.get("/avatar/model/{job_id}")
+def get_avatar_model(job_id: str, user_id: str, authorization: str | None = Header(default=None)):
+    job = _get_avatar(job_id, user_id, authorization)
+    if job["status"] != "ready":
+        raise HTTPException(409, "Model not ready")
+    return Response(job["data"], media_type="model/gltf-binary", headers={"Cache-Control": "no-store"})

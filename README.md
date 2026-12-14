@@ -8,7 +8,7 @@
 [![Renderer](https://img.shields.io/badge/Renderer-GLES3%20(GL%20Compatibility)-22C55E)](#)
 [![Platforms](https://img.shields.io/badge/Platforms-Android%20(arm64--v8a)%20%7C%20Windows-0EA5E9)](#)
 [![Modes](https://img.shields.io/badge/Match%20Formats-5v5%20%7C%207v7%20%7C%2011v11%20%7C%20Boss%20Duel-F59E0B)](#)
-[![Smoke Tests](https://img.shields.io/badge/Automated%20Tests-136%20Checks%20PASS-10B981)](test/solokick_check.gd)
+[![Smoke Tests](https://img.shields.io/badge/Automated%20Tests-143%20Checks%20PASS-10B981)](test/solokick_check.gd)
 
 **[English](#english) | [فارسی](#فارسی)**
 
@@ -42,6 +42,10 @@
 
 ### Key Features
 
+- **Local face scan (2.4.0 preview)** — Start [the CPU service](server/economy_api/README.md#local-face-processor-240-preview), then use Look → AI Face Scan with a front and a three-quarter photo. Only the default rig supports this local face overlay.
+
+- **Atlas FC (2.3.1)** — Equip this free rigged player in Shop. The mesh and skeleton are adapted from [Quaternius Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)), via the [packaged GLB](https://github.com/programasweights/avatar/blob/main/ASSETS.md). SoloKick adds team kit materials and idle, walk, run and kick clips.
+
 - **Custom Kit Designer (2.3.0)** — Open Customize Look and enable Custom Team Kit. Choose a pattern, collar, crest, sponsor and team colours. In online 5v5 the first occupied slot on each side supplies the kit. Similar colours trigger an away change.
 - **⚽ Single-Player Lock & Match Formats**: Play **5v5**, **7v7**, or **11v11** with true positional/tactical AI (`GK`, `LB/CB/RB`, `CDM/CM/LM/RM`, `LW/RW/ST`) and strict 1-presser zonal defense.
 - **🔥 Game Modes**:
@@ -72,7 +76,7 @@
 # 1. Open project in Godot 4.7.2-stable (or run directly)
 godot --path .
 
-# 2. Run the 136-check automated headless smoke test suite
+# 2. Run the 143-check automated headless smoke test suite
 godot --headless --path . -s res://test/solokick_check.gd
 
 # 3. Launch headless dedicated ENet UDP server (port 7777)
@@ -118,7 +122,7 @@ cd server/economy_api && pip install -r requirements.txt && uvicorn main:app --r
   - [۰۳ — فیزیک فوتبال AAA، سیستم AnimationTree و خطاها](docs/v2-aaa-roadmap/03-aaa-football-physics-and-mechanics.md)
 
 ### اجرای سریع و تست خودکار
-برای اجرای پروژه در **Godot 4.7.2-stable** کافی است فایل `project.godot` را باز کنید یا دستور تست خودکار (۱۳۶ تست) را اجرا نمایید:
+برای اجرای پروژه در **Godot 4.7.2-stable** کافی است فایل `project.godot` را باز کنید یا دستور تست خودکار (۱۴۳ تست) را اجرا نمایید:
 
 </div>
 

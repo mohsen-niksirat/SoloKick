@@ -1,9 +1,14 @@
 shader_type spatial;
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
+uniform bool faces_positive_z = false;
 varying vec3 position;
 
 void vertex() {
 	position = VERTEX;
+	if (faces_positive_z) {
+		position.xz = -position.xz;
+		position.y = 0.93 + (position.y - 1.03) * 1.09;
+	}
 }
 
 void fragment() {

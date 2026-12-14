@@ -2,7 +2,7 @@ class_name BallController
 extends Node3D
 
 const GRAVITY: float = -18.0
-const BALL_RADIUS: float = 0.25
+const BALL_RADIUS: float = 0.13
 const GROUND_FRICTION: float = 2.6
 const AIR_DRAG: float = 0.25
 const BOUNCE_DAMPING: float = 0.58
@@ -46,8 +46,8 @@ func _setup_drop_ring() -> void:
 	_drop_ring = MeshInstance3D.new()
 	_drop_ring.name = "DropRing"
 	var torus := TorusMesh.new()
-	torus.inner_radius = 0.26
-	torus.outer_radius = 0.33
+	torus.inner_radius = BALL_RADIUS + 0.045
+	torus.outer_radius = BALL_RADIUS + 0.09
 	torus.rings = 16
 	torus.ring_segments = 6
 	_drop_ring.mesh = torus
@@ -241,7 +241,7 @@ func _physics_process(delta: float) -> void:
 func _check_goal_scored() -> void:
 	if goal_locked:
 		return
-	var strict_goal_half_w: float = MatchRules.GOAL_WIDTH * 0.5 - 0.15
+	var strict_goal_half_w: float = MatchRules.GOAL_WIDTH * 0.5 - BALL_RADIUS
 	var half_l: float = _get_pitch_length() * 0.5
 	if absf(global_position.z) > half_l:
 		if absf(global_position.x) < strict_goal_half_w and global_position.y < MatchRules.GOAL_HEIGHT:
@@ -351,7 +351,7 @@ func _update_dribble(delta: float) -> void:
 	else:
 		_dribble_phase += delta * (4.0 + owner_speed * 2.2)
 		var bob_offset: float = absf(sin(_dribble_phase)) * 0.045 * clampf(owner_speed / 5.0, 0.0, 1.0)
-		target_pos = owner_player.global_position + forward * 0.72
+		target_pos = owner_player.global_position + forward * 0.56
 		var max_dribble_x: float = _get_pitch_width() * 0.5 - 0.8
 		var max_dribble_z: float = _get_pitch_length() * 0.5 - 0.8
 		target_pos.x = clampf(target_pos.x, -max_dribble_x, max_dribble_x)

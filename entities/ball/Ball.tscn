@@ -1,10 +1,10 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://entities/ball/BallController.gd" id="1_ball"]
 
 [sub_resource type="SphereMesh" id="SphereMesh_ball"]
-radius = 0.22
-height = 0.44
+radius = 0.13
+height = 0.26
 radial_segments = 16
 rings = 8
 
@@ -13,9 +13,22 @@ albedo_color = Color(0.96, 0.96, 0.94, 1)
 roughness = 0.35
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_shadow"]
-size = Vector2(0.55, 0.55)
+size = Vector2(0.31, 0.31)
+
+[sub_resource type="Gradient" id="Gradient_shadow"]
+offsets = PackedFloat32Array(0, 0.5, 1)
+colors = PackedColorArray(1, 1, 1, 1, 1, 1, 1, 0.75, 1, 1, 1, 0)
+
+[sub_resource type="GradientTexture2D" id="Texture_shadow"]
+gradient = SubResource("Gradient_shadow")
+width = 64
+height = 64
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_shadow"]
+albedo_texture = SubResource("Texture_shadow")
 transparency = 1
 shading_mode = 0
 albedo_color = Color(0, 0, 0, 0.42)
@@ -36,7 +49,7 @@ mesh = SubResource("SphereMesh_ball")
 surface_material_override/0 = SubResource("StandardMaterial3D_ball")
 
 [node name="Shadow" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.2, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.11, 0)
 mesh = SubResource("PlaneMesh_shadow")
 surface_material_override/0 = SubResource("StandardMaterial3D_shadow")
 

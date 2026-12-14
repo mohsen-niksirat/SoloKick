@@ -696,7 +696,7 @@ func _setup_penalty_round() -> void:
 		ball.set("goal_locked", false)
 		ball.set("owner_player", null)
 		ball.set("velocity", Vector3.ZERO)
-		ball.global_position = Vector3(0.0, 0.22, spot_z)
+		ball.global_position = Vector3(0.0, BallController.BALL_RADIUS, spot_z)
 
 	var red_kicker: Node3D = red_players[red_players.size() - 1] if not red_players.is_empty() else null
 	var idx: int = 0
@@ -724,7 +724,7 @@ func _setup_penalty_round() -> void:
 func _process_penalty_shootout(delta: float) -> void:
 	var kicker_team: int = int(GameManager.get("penalty_kicker_team")) if GameManager != null else MatchRules.TEAM_BLUE
 	var is_blue_turn: bool = (kicker_team == MatchRules.TEAM_BLUE)
-	var spot_pos: Vector3 = Vector3(0.0, 0.22, -12.3 if is_blue_turn else 12.3)
+	var spot_pos: Vector3 = Vector3(0.0, BallController.BALL_RADIUS, -12.3 if is_blue_turn else 12.3)
 
 	if is_blue_turn:
 		if human_player != null and is_instance_valid(human_player) and touch_controls != null:
@@ -899,7 +899,7 @@ func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yel
 		EventBus.match_event.emit(msg, Color(1.0, 0.85, 0.15))
 	var half_w: float = (float(GameManager.get_pitch_width()) if (GameManager != null and GameManager.has_method("get_pitch_width")) else MatchRules.PITCH_WIDTH) * 0.5
 	var half_l: float = (float(GameManager.get_pitch_length()) if (GameManager != null and GameManager.has_method("get_pitch_length")) else MatchRules.PITCH_LENGTH) * 0.5
-	var clamped_spot: Vector3 = Vector3(clampf(spot.x, -half_w + 1.5, half_w - 1.5), 0.22, clampf(spot.z, -half_l + 2.0, half_l - 2.0))
+	var clamped_spot: Vector3 = Vector3(clampf(spot.x, -half_w + 1.5, half_w - 1.5), BallController.BALL_RADIUS, clampf(spot.z, -half_l + 2.0, half_l - 2.0))
 	if GameManager != null:
 		GameManager.is_match_active = false
 	_pending_set_piece = {"type": "FREE_KICK", "team": victim_team, "spot": clamped_spot}
@@ -937,7 +937,7 @@ func _execute_pending_set_piece() -> void:
 		ball.set("goal_locked", false)
 		ball.set("owner_player", null)
 		ball.set("velocity", Vector3.ZERO)
-		ball.global_position = Vector3(spot.x, 0.22, spot.z)
+		ball.global_position = Vector3(spot.x, BallController.BALL_RADIUS, spot.z)
 
 	var team_list: Array = blue_players if team == MatchRules.TEAM_BLUE else red_players
 	var taker: Node3D = null

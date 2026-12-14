@@ -18,6 +18,37 @@ class TestEconomyAPIAuth(unittest.TestCase):
         economy_main.init_db()
         cls.client = TestClient(economy_main.app)
 
+    def test_avatar_lifecycle(self):
+        import base64
+        import io
+        from unittest.mock import patch
+        from PIL import Image
+
+        def photo(color):
+            output = io.BytesIO()
+            Image.new("RGB", (128, 128), color).save(output, "PNG")
+            return base64.b64encode(output.getvalue()).decode()
+
+        account = self.client.post("/auth/register", json={"username": "scanner"}).json()
+        uid = account["user_id"]
+        headers = {"Authorization": "Bearer " + account["token"]}
+        payload = dict(user_id=uid, front_image_b64=photo("red"), side_image_b64=photo("red"))
+        self.assertEqual(self.client.post("/avatar/generate", json=payload, headers=headers).status_code, 422)
+        payload["side_image_b64"] = photo("green")
+        with patch("avatar_mesh.build", return_value=(b"glTFdata", "#aa8866")):
+            job = self.client.post("/avatar/generate", json=payload, headers=headers).json()["job_id"]
+        url = f"/avatar/model/{job}?user_id={uid}"
+        self.assertEqual(self.client.get(url, headers=headers).content, b"glTFdata")
+        status = self.client.get(f"/avatar/status/{job}?user_id={uid}", headers=headers).json()
+        self.assertEqual(status["status"], "ready")
+        self.assertNotIn("data", status)
+        economy_main._expire_avatar(job)
+        self.assertEqual(self.client.get(url, headers=headers).status_code, 404)
+        with patch("avatar_mesh.build", side_effect=ValueError("No face")):
+            job = self.client.post("/avatar/generate", json=payload, headers=headers).json()["job_id"]
+        status = self.client.get(f"/avatar/status/{job}?user_id={uid}", headers=headers).json()
+        self.assertEqual(status, {"status": "failed", "reason": "No face"})
+
     def test_trimmed_username_length(self) -> None:
         for name in ("   ", " x "):
             with self.subTest(name=name):
@@ -99,23 +130,9 @@ class TestEconomyAPIAuth(unittest.TestCase):
         )
         self.assertEqual(r_av_bad_auth.status_code, 403)
 
-        # Authenticated avatar generate & status -> 200
-        r_av_ok = self.client.post(
-            "/avatar/generate",
-            json={"user_id": uid, "front_image_b64": "ZmFrZQ==", "side_image_b64": "ZmFrZQ=="},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        self.assertEqual(r_av_ok.status_code, 200)
-        job_id = r_av_ok.json()["job_id"]
-        self.assertEqual(r_av_ok.json()["status"], "queued")
-
-        r_av_status = self.client.get(
-            f"/avatar/status/{job_id}?user_id={uid}",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        self.assertEqual(r_av_status.status_code, 200)
-        self.assertEqual(r_av_status.json()["status"], "ready")
-        self.assertIn("avatar_dna", r_av_status.json())
+        invalid = self.client.post("/avatar/generate", headers={"Authorization": f"Bearer {token}"},
+            json={"user_id": uid, "front_image_b64": "ZmFrZQ==", "side_image_b64": "ZmFrZQ=="})
+        self.assertEqual(invalid.status_code, 422)
 
 
 if __name__ == "__main__":

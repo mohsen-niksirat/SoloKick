@@ -74,6 +74,7 @@ func _process(delta: float) -> bool:
 			expect(ball != null, "ball exists")
 			_check_patch(scene, ball)
 			_check_kit(scene)
+			_check_scale_and_rig(scene, ball)
 			expect(bool(scene.get("_countdown_active")), "kickoff countdown started")
 			state = 1
 			t = 0.0
@@ -109,7 +110,7 @@ func _process(delta: float) -> bool:
 			var human: Variant = scene.get("human_player")
 			if ball.has_method("release"):
 				ball.call("release")
-			ball.set("global_position", Vector3(1.8, 0.25, -19.85))
+			ball.set("global_position", Vector3(1.8, ball.BALL_RADIUS, -19.85))
 			ball.call("kick", Vector3(0.0, 0.0, -22.0), human)
 			state = 3
 			t = 0.0
@@ -128,7 +129,7 @@ func _process(delta: float) -> bool:
 		4:
 			if bool(scene.get("_countdown_active")):
 				expect(true, "kickoff reset triggered after goal")
-				expect(not scene._is_playing_replay and ball.global_position.is_equal_approx(Vector3(0, 0.25, 0)), "replay cannot overwrite kickoff")
+				expect(not scene._is_playing_replay and ball.global_position.is_equal_approx(Vector3(0, ball.BALL_RADIUS, 0)), "replay cannot overwrite kickoff")
 				_check_second_half_swap()
 				_check_profiles_and_body_stats()
 				_check_economy_and_quests()
@@ -444,11 +445,11 @@ func _check_wide_shot_regression(ball: Node) -> void:
 		triggered[1] = piece_type
 	eb.connect("set_piece_triggered", cb)
 	ball.set("goal_locked", false)
-	ball.set("global_position", Vector3(9.0, 0.22, -20.5))
+	ball.set("global_position", Vector3(9.0, ball.BALL_RADIUS, -20.5))
 	if ball.has_method("_check_goal_scored"):
 		ball.call("_check_goal_scored")
 	eb.disconnect("set_piece_triggered", cb)
-	expect(int(gm.get("score_blue")) == prev_blue and int(gm.get("score_red")) == prev_red, "wide shot at (9.0, 0.22, -20.5) does NOT score a false goal")
+	expect(int(gm.get("score_blue")) == prev_blue and int(gm.get("score_red")) == prev_red, "wide shot outside goal does NOT score a false goal")
 	expect(bool(triggered[0]) and str(triggered[1]) in ["CORNER", "GOAL_KICK"], "wide shot triggers set_piece_triggered (%s)" % str(triggered[1]))
 
 	# v1.4.0: 5v5 / 7v7 / 11v11 dynamic pitch sizing & stadium selector
@@ -554,14 +555,10 @@ func _check_v151_stabilization(scene: Node) -> void:
 	var eb: Node = root.get_node_or_null("EventBus")
 	expect(eb != null and eb.has_signal("foul_committed"), "v2.0.0: EventBus.foul_committed signal exists")
 
-	# v2.1.0: AI Face-to-3D Avatar Pipeline (submit_face_avatar_job)
-	if eg != null:
-		expect(eg.has_method("submit_face_avatar_job"), "v2.1.0: EconomyGateway.submit_face_avatar_job() exists")
-		var bad_job: Dictionary = eg.call("submit_face_avatar_job", "", "")
-		expect(not bool(bad_job.get("ok", true)), "v2.1.0: submit_face_avatar_job rejects empty photo paths")
-		var ok_job: Dictionary = eg.call("submit_face_avatar_job", "front_sample.jpg", "side_sample.jpg")
-		var dna: Dictionary = ok_job.get("avatar_dna", {})
-		expect(bool(ok_job.get("ok", false)) and str(ok_job.get("status", "")) == "ready" and dna.has("skin_tone") and dna.has("hair_style"), "v2.1.0: submit_face_avatar_job returns ready avatar_dna in offline blueprint mode")
+	var scan = load("res://core/FaceScan.gd")
+	expect(scan.cache_path("bad").is_empty(), "invalid face cache id ignored")
+	expect(scan.load_face("") == null, "missing face falls back to stock head")
+	expect(not root.get_node("NetworkManager").lobby_profile().appearance.has("face_id"), "face cache stays local")
 
 
 func _check_radar_chart() -> void:
@@ -590,6 +587,35 @@ func _check_scenes_instantiate() -> void:
 		root.add_child(l)
 		expect(l != null, "OnlineLobby instantiates cleanly")
 		l.queue_free()
+
+
+func _check_scale_and_rig(scene: Variant, ball: Variant) -> void:
+	var model: Node3D = ball.get_node("Mesh/FifaBallModel")
+	var bounds: AABB = model.transform * ball._compute_ball_aabb(model)
+	expect(is_equal_approx(bounds.size[bounds.size.max_axis_index()], 0.26), "classic ball has 26 cm diameter")
+	expect(absf(bounds.position.y + ball.global_position.y) < 0.01, "ball rests on pitch")
+	var player: Variant = scene.human_player
+	var original: Dictionary = player._last_dna.duplicate(true)
+	var atlas := original.duplicate(true)
+	atlas.custom_model_id = "res://assets/models/skins/atlas_fc.glb"
+	player.apply_appearance(atlas)
+	var rig: Skeleton3D = player._skeleton
+	var animator: AnimationPlayer = player._anim_player
+	expect(rig != null and rig.get_bone_count() >= 60, "Atlas skeleton imported")
+	if rig != null and animator != null:
+		for clip in ["Idle", "Walk", "Run", "Kick"]:
+			var joint := rig.find_bone("Head" if clip == "Idle" else "thigh_r")
+			if joint < 0 or not animator.has_animation(clip):
+				expect(false, "Atlas missing joint or clip " + clip)
+				continue
+			animator.play(clip, 0.0)
+			animator.seek(0, true)
+			var initial := rig.get_bone_pose_rotation(joint)
+			animator.seek(animator.current_animation_length * 0.33, true)
+			expect(initial.angle_to(rig.get_bone_pose_rotation(joint)) > 0.01, "Atlas joint moves in " + clip)
+	else:
+		expect(false, "Atlas animation player available")
+	player.apply_appearance(original)
 
 
 func _check_kit(scene: Variant) -> void:
@@ -675,7 +701,7 @@ func _check_patch(scene: Variant, ball: Variant) -> void:
 		var pos: Vector3 = p.global_position
 		if p.role == "GK":
 			var goal: float = brain.tactical_brain.get_own_goal_z()
-			ball.global_position = Vector3(4, 0.25, goal * 0.7)
+			ball.global_position = Vector3(4, ball.BALL_RADIUS, goal * 0.7)
 			p.global_position = Vector3(0, 0.5, goal - signf(goal) * 1.35)
 			brain._smoothed_move_dir = Vector2.ZERO
 			brain._decision_timer = 0.0

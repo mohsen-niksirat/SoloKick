@@ -341,6 +341,9 @@ func _normalize_appearance(raw: Variant) -> Dictionary:
 	base["beard_style"] = str(d.get("beard_style", "none"))
 	base["boot_color"] = str(d.get("boot_color", "#FF3B30"))
 	base["custom_model_id"] = str(d.get("custom_model_id", ""))
+	for field in ["face_id", "pre_scan_tone", "pre_scan_model"]:
+		if not str(d.get(field, "")).is_empty():
+			base[field] = str(d[field])
 	return base
 
 
@@ -573,6 +576,7 @@ func delete_slot(id: int) -> void:
 		return
 	if _count_filled_slots() <= 1:
 		return
+	preload("res://core/FaceScan.gd").remove(str(slots[id].get("appearance", {}).get("face_id", "")))
 	slots[id] = null
 	if active_slot_id == id:
 		active_slot_id = _first_filled_slot()
