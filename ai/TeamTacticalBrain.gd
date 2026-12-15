@@ -323,11 +323,15 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 		var side := signf(x - pos.x)
 		if absf(pos.x) > half_w * 0.65:
 			side = -signf(pos.x)
-		x = pos.x + (side if side else 1.0) * half_w * 0.36
+		x = pos.x + (side if side else attack) * half_w * 0.36
 		depth = pos.z * attack - 3.3
 	elif attacking and player == runner:
 		depth = maxf(depth, pos.z * attack + half_l * 0.34)
 		x *= 0.72
+		# Meet wide attacks inside the far post, leaving room for a cutback.
+		if teammates.size() >= 7 and pos.z * attack > half_l - 14.0 and absf(pos.x) > 4.0:
+			x = -signf(pos.x) * 1.8
+			depth = clampf(pos.z * attack + 2.0, half_l - 8.5, half_l - 4.0)
 	elif player.role == "DEF":
 		if attacking and role in ["LB","RB"] and x * pos.x > 0 and mentality >= 0:
 			depth += half_l * 0.24

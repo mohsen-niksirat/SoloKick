@@ -17,7 +17,9 @@ func run() -> void:
 	root.get_node("EventBus").match_ended.connect(func(_a,_b): ended=true)
 	for side in 2:
 		ended = false
-		seed(290)
+		var match_seed := int(OS.get_environment("SK_SEED")) if OS.has_environment("SK_SEED") else 290
+		seed(match_seed)
+		print("Seed ", match_seed)
 		change_scene_to_file("res://levels/MainMatch.tscn")
 		await scene_changed
 		var game: Variant = current_scene
@@ -34,6 +36,15 @@ func run() -> void:
 		game._opening_team = side
 		game._kickoff_team = side
 		game._reset_positions_for_kickoff()
+		# Cosmetic randomness alone can reproduce the same match. Vary the
+		# initial decision phase equally for corresponding slots on both teams.
+		if match_seed != 290:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = match_seed
+			for slot in gm.team_size:
+				var phase := rng.randf_range(0.0, game.ai_brains[0].DECISION_INTERVAL)
+				game.slot_to_brain[slot]._decision_timer = phase
+				game.slot_to_brain[slot + gm.team_size]._decision_timer = phase
 		var control := [0,0]
 		var previous := 1
 		var half_seen := false

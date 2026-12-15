@@ -1,5 +1,9 @@
 # SoloKick · Offline roadmap
 
+## 2.9.2 · Finishing and wide attacks
+
+Larger teams carry closer before shooting when unmarked, look for central cutbacks and send a runner to the far post. See [14 full matches](2.9.2-validation.md). Red won five of six 11v11 matches despite five one-goal margins. Next, compare mirrored starting ends and record shot locations and turnovers by half before tuning further.
+
 ## 2.9.1 · Bot decisions and match balance
 
 Bots evaluate projected interceptions, shooting lanes and space to carry the ball. Standard bot dimensions keep physical reach consistent. Shootouts now support AI on both sides across all field sizes. See [full match results and remaining balance questions](2.9.1-validation.md).

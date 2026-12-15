@@ -52,6 +52,19 @@ func run() -> void:
 			defense[1].velocity = Vector3(0,0,6)
 			check(group.get_best_pass_target(from)==receiver,"accepts opening lane")
 			group.teammates = saved
+			if n >= 7:
+				var old_ball: Vector3 = game.ball.position
+				group.attacking = true
+				group.runner = from
+				group.support = null
+				for wing in [-1,1]:
+					game.ball.position = origin + Vector3.RIGHT * wing * 7
+					var run_target: Vector3 = group.get_formation_anchor(from)
+					check(run_target.x * wing < 0 and absf(run_target.x) < 3.5, "far-post run from either wing")
+					check(absf(goal.z - run_target.z) < 8.0, "runner enters finishing range")
+				game.ball.position = old_ball
+				group.runner = null
+				group.attacking = false
 		finished = false
 		game.human_player.is_human = false
 		game.human_player = null

@@ -395,7 +395,10 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 
 	var goal_depth := absf(opp_goal_pos.z - my_pos.z)
 	var small := tactical_brain.teammates.size() == 5
-	var shooting_range := clampf(GameManager.get_pitch_length() * 0.27, 11.0, 16.0)
+	# Close the distance on an unopposed break before committing to a shot.
+	var shooting_range := 10.5 if tactical_brain.teammates.size() == 7 else 12.0
+	if _is_opponent_close(2.6):
+		shooting_range += 2.5
 	if small:
 		# Take the early finish under pressure, otherwise carry into the box.
 		shooting_range = 12.6 if _is_opponent_close(2.5) else 8.8
@@ -416,6 +419,15 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		var forward_lane: bool = gain > 4.5 and (player_ref.role != "FWD" or gain > 8.0)
 		var recycle := _is_opponent_close(2.7) and gain > -5.0
 		var square := small and goal_depth < 8.0 and absf(my_pos.x) > 4.0 and absf(mate.global_position.x) < 4.0 and gain > -3.0
+		if not small and goal_depth < 11.0 and absf(my_pos.x) > 4.0:
+			# A central cutback must beat the nearest defender.
+			square = absf(mate.global_position.x) < 3.5 and gain > -3.5 and gain < goal_depth and to_mate.length() < 13.0
+			if square:
+				for opp in tactical_brain.opponents:
+					var point: Vector3 = opp.global_position + opp.velocity * 0.18
+					if point.distance_to(Geometry3D.get_closest_point_to_segment(point, my_pos, mate.global_position)) < 1.2:
+						square = false
+						break
 		var should_pass: bool = forward_lane or recycle or (player_ref.role == "DEF" and gain > 0)
 		if small:
 			var breakaway: bool = gain > 4.0 and gain < 15.5 and (gain>7.0 or recycle or mate.role=="FWD")
