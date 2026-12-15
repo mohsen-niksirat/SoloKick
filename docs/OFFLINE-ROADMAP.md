@@ -1,5 +1,22 @@
 # SoloKick · Offline roadmap
 
+## 2.6.4 · Goalkeepers
+
+Keepers face play during lateral steps and guard the near post against wide
+carriers. The shot estimate uses velocity and gravity at the keeper plane.
+A descending cross can trigger a high claim. Parried shots travel toward
+the flank and away from goal. The keeper recovers with reduced reach for
+0.26 seconds and can still stop a rebound. Before distributing, check
+the receiver's space and the passing lane, then wait briefly if blocked.
+
+Run `godot --headless --fixed-fps 60 --path . --script res://test/keeper_check.gd`.
+The 38 scripted checks cover both directions at each goal, both rigs, a
+second save, directed distribution past a marked outlet and high crosses.
+The scenario calls the keeper decision directly for the first shot. The
+general suite checks reaction delay separately. These are functional
+checks, not match save-rate estimates. Save contact still uses the keeper's
+reach volume. Animated hands follow the contact point independently.
+
 ## 2.6.3 · Close control and mobile input
 
 - Turn on the ball with a planted step. Bots have time to carry in space.

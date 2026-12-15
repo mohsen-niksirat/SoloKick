@@ -28,6 +28,13 @@ var _tackle_cooldown: float = 0.0
 var _tackle_dir: Vector3 = Vector3.FORWARD
 var _call_pass_cooldown: float = 0.0
 var _facing_dir: Vector3 = Vector3.FORWARD
+var keeper_recovery := 0.0
+var _high_reach := 0.0
+var _jump_lock := 0.0
+var _save_height := 0.8
+var _save_point := Vector3.ZERO
+var _throw_time := 0.0
+var _throw_dir := Vector3.ZERO
 var _gk_dive_timer: float = 0.0
 var _gk_dive_cooldown: float = 0.0
 var _gk_dive_dir_x: float = 0.0
@@ -197,6 +204,8 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 	if _visuals == null:
 		return
 
+	if is_instance_valid(_boot):
+		_boot.keeper = role == "GK" and _celebrate_timer <= 0 and _action == "" and (_kick_anim_timer<=0 or _throw_time>0)
 	if _celebrate_timer > 0.0:
 		if delta >= _celebrate_timer:
 			stop_celebration()
@@ -205,11 +214,10 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 			_motion.pose(_visuals, 1.0 - _celebrate_timer / _motion.duration)
 		return
 
+	if role == "GK":
+		_keeper_pose(delta)
 	if _anim_player != null:
-		if _gk_dive_timer > 0.0:
-			_visuals.rotation.z = lerpf(_visuals.rotation.z, -_gk_dive_dir_x * deg_to_rad(65.0), clampf(delta * 16.0, 0.0, 1.0))
-			_visuals.rotation.x = lerpf(_visuals.rotation.x, 0.0, clampf(delta * 12.0, 0.0, 1.0))
-		else:
+		if role != "GK":
 			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 			var lean: float = -0.10 if horiz_speed > 6.5 else 0.0
@@ -217,7 +225,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 
 		var desired_anim: String = _anim_idle
 		var desired_speed: float = 1.0
-		if _kick_anim_timer > 0.0 and _anim_kick != "":
+		if _kick_anim_timer > 0.0 and _anim_kick != "" and _throw_time <= 0 and not is_gk_holding:
 			desired_anim = _anim_kick
 			desired_speed = 1.4
 		elif horiz_speed > (3.65 if _anim_player.current_animation == _anim_run else 4.35) and _anim_run != "":
@@ -1198,6 +1206,14 @@ func reset_for_kickoff() -> void:
 	_shoot_buffer_timer = 0.0
 	_tackle_timer = 0.0
 	_gk_dive_timer = 0.0
+	_gk_dive_cooldown = 0
+	_high_reach = 0
+	_jump_lock = 0
+	_throw_time = 0
+	_kick_anim_timer = 0
+	_volley_anim_timer = 0
+	_header_timer = 0
+	keeper_recovery = 0
 	_skill_dash_timer = 0.0
 	gk_hold_timer = 0.0
 	is_gk_holding = false
@@ -1214,6 +1230,10 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		_tackle_cooldown = maxf(0.0, _tackle_cooldown - delta)
 	if _call_pass_cooldown > 0.0:
 		_call_pass_cooldown = maxf(0.0, _call_pass_cooldown - delta)
+	keeper_recovery = maxf(0,keeper_recovery-delta)
+	_high_reach = maxf(0,_high_reach-delta)
+	_jump_lock = maxf(0,_jump_lock-delta)
+	_throw_time = maxf(0,_throw_time-delta)
 	if _gk_dive_cooldown > 0.0:
 		_gk_dive_cooldown = maxf(0.0, _gk_dive_cooldown - delta)
 	if _shoot_buffer_timer > 0.0:
@@ -1257,11 +1277,11 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 	# Movement, GK dive, or active tackle lunge
 	if _gk_dive_timer > 0.0:
 		_gk_dive_timer = maxf(0.0, _gk_dive_timer - delta)
-		var rem_x: float = _gk_dive_target_x - global_position.x
-		var dive_speed: float = clampf(absf(rem_x) * 8.0, 0.0, stats.get_max_speed() * 1.35)
+		# Leave space for the torso and outstretched hands beyond the hips.
+		var reach := minf(0.64,absf(_gk_dive_target_x-global_position.x)*0.58)
+		var rem_x: float = _gk_dive_target_x - global_position.x - _gk_dive_dir_x*reach
+		var dive_speed: float = clampf(absf(rem_x) * 10.0, 0.0, stats.get_max_speed() * 1.35)
 		velocity = Vector3(signf(rem_x) * dive_speed if absf(rem_x) > 0.05 else 0.0, 0.0, 0.0)
-		if _visuals != null:
-			_visuals.rotation.z = lerpf(_visuals.rotation.z, -_gk_dive_dir_x * deg_to_rad(65.0), clampf(delta * 16.0, 0.0, 1.0))
 	elif _tackle_timer > 0.0:
 		_tackle_timer = maxf(0.0, _tackle_timer - delta)
 		var lunge_speed: float = stats.get_max_speed() * 1.65
@@ -1309,7 +1329,11 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		velocity.z = move_toward(velocity.z, target_vel.z, step)
 		velocity.y = 0.0
 
-		if move_len > 0.05:
+		if role == "GK" and not is_human and _is_in_own_penalty_box() and ball_ref != null:
+			var attack := float(GameManager.get_attack_dir_z(team))
+			var across := clampf((ball_ref.global_position.x-global_position.x)*0.13,-0.62,0.62)
+			_facing_dir = Vector3(across,0,attack).normalized()
+		elif move_len > 0.05:
 			_facing_dir = move_vec.normalized()
 		elif not is_human and not owns_ball and ball_ref != null:
 			var look := ball_ref.global_position - global_position
@@ -1331,12 +1355,23 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			var gk_reach: float = (1.08 if _gk_dive_timer > 0.0 else 0.78) * GameManager.get_gk_reach_mult()
 			if ball_speed > 26.0:
 				gk_reach = minf(gk_reach, 0.62)
-			if horiz_dist < gk_reach and ball_ref.global_position.y < 2.15:
+			var top := 2.07 + 0.52*sin(PI*_high_reach/0.46)
+			if _gk_dive_timer>0:
+				top = clampf(_save_height+0.72,1.05,2.46)
+			if keeper_recovery>0:
+				gk_reach *= 0.78
+			if horiz_dist < gk_reach and ball_ref.global_position.y < top:
 				if ball_speed > 16.0:
 					# Parry hard shot outward away from goal
 					var out_z: float = GameManager.get_attack_dir_z(team)
 					var side_x: float = signf(to_ball.x) if absf(to_ball.x) > 0.1 else (1.0 if global_position.x >= 0.0 else -1.0)
-					var deflect_dir := Vector3(side_x * 0.75, 0.35, out_z * 0.85).normalized()
+					if absf(global_position.x)>0.7:
+						side_x = signf(global_position.x)
+					var deflect_dir := Vector3(side_x, 0.22, out_z * 0.55).normalized()
+					_save_point = ball_ref.global_position
+					keeper_recovery = 0.26
+					_gk_dive_timer = minf(_gk_dive_timer,0.16)
+					_gk_dive_cooldown = minf(_gk_dive_cooldown,0.43)
 					ball_ref.kick(deflect_dir * (ball_speed * 0.55), self)
 					ball_ref.pickup_cooldown = 0.35
 					EventBus.match_event.emit("GREAT SAVE!", Color(0.2, 0.9, 1.0))
@@ -1479,7 +1514,47 @@ func _update_facing(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-16.0 * delta))
 
 
-func trigger_gk_dive(target_x: float) -> void:
+func reach_high() -> void:
+	if role == "GK" and _jump_lock <= 0 and _gk_dive_timer <= 0 and not is_gk_holding:
+		_high_reach = 0.46
+		_jump_lock = 0.75
+
+
+func _keeper_pose(delta: float) -> void:
+	var phase := 1.0-_gk_dive_timer/0.45
+	var dive := smoothstep(0,0.42,phase)*(1.0-smoothstep(0.68,1,phase))
+	var leap := sin(PI*_high_reach/0.46)
+	var local_side := global_basis.x.dot(Vector3.RIGHT)*_gk_dive_dir_x
+	var tilt := -local_side*dive*lerpf(1.23,0.48,clampf(_save_height/2.3,0,1))
+	var lift := leap*0.38 + dive*maxf(0.0,_save_height-1.6)*0.34
+	var follow := sin(PI*_throw_time/0.36)
+	var blend := 1-exp(-20*delta)
+	_visuals.rotation.z = lerpf(_visuals.rotation.z,tilt,blend)
+	_visuals.rotation.x = lerpf(_visuals.rotation.x,-0.12-0.20*follow,blend)
+	_visuals.position.y = lerpf(_visuals.position.y,lift,blend)
+	if not is_instance_valid(_boot):
+		return
+	var front := -global_basis.z
+	var hands := global_position + front*0.55 + Vector3.UP*0.96
+	if is_gk_holding:
+		hands = ball_ref.global_position
+	elif _throw_time>0:
+		hands += _throw_dir*follow*0.65 + Vector3.UP*0.3
+	elif keeper_recovery > 0.10:
+		hands = _save_point
+	elif _gk_dive_timer>0:
+		hands.x = _gk_dive_target_x + _gk_dive_dir_x*0.26
+		hands.y = maxf(0.18,_save_height)
+	elif leap>0:
+		hands += Vector3.UP*leap*1.68
+	elif ball_ref != null and ball_ref.global_position.distance_to(global_position)<2.4:
+		hands = ball_ref.global_position
+	_boot.glove_target = hands
+	_boot.glove_width = 0.13 if is_gk_holding else lerpf(0.52,0.17,maxf(leap,dive))
+	_boot.glove_right = global_basis.x
+
+
+func trigger_gk_dive(target_x: float, height: float = 0.8) -> void:
 	if role != "GK" or _gk_dive_cooldown > 0.0 or _gk_dive_timer > 0.0 or is_gk_holding:
 		return
 	var max_goal_x: float = MatchRules.GOAL_WIDTH * 0.46
@@ -1489,6 +1564,7 @@ func trigger_gk_dive(target_x: float) -> void:
 	var dx: float = _gk_dive_target_x - global_position.x
 	if absf(dx) < 0.15:
 		return
+	_save_height = height
 	_gk_dive_dir_x = signf(dx)
 	_gk_dive_timer = 0.45
 	_gk_dive_cooldown = 0.85
@@ -1621,7 +1697,10 @@ func _perform_pass(aim_dir: Vector3) -> void:
 		power = route.length()
 		pass_dir = route.normalized()
 
-	var lift: float = 0.22 if was_gk_holding else 0.008
+	if was_gk_holding:
+		_throw_time = 0.36
+		_throw_dir = pass_dir
+	var lift: float = (0.035 if power<19 and best_teammate!=null else 0.20) if was_gk_holding else 0.008
 	var impulse := (pass_dir + Vector3(0.0, lift, 0.0)).normalized() * power
 	passes_played += 1
 	ball_ref.kick(impulse, self)

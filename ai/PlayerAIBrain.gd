@@ -228,6 +228,35 @@ func _make_decision() -> void:
 		var advancing := (_desired_target.z-my_pos.z)*tactical_brain.get_attack_dir_z()
 		_want_sprint = tactical_brain.attacking and player_ref.role != "DEF" and advancing > 4.0 and player_ref.current_stamina > 40.0
 
+func _keeper_outlet() -> Node3D:
+	var start := player_ref.global_position
+	var best: Node3D
+	var best_score := -INF
+	for mate in tactical_brain.teammates:
+		if mate == player_ref:
+			continue
+		var end: Vector3 = mate.global_position + (mate.velocity*0.45).limit_length(2.0)
+		var advance := (end.z-start.z)*tactical_brain.get_attack_dir_z()
+		var distance := start.distance_to(end)
+		if advance < 2.5 or distance > 26:
+			continue
+		var space := 6.0
+		var lane := 4.0
+		for opp in tactical_brain.opponents:
+			var q: Vector3 = opp.global_position + opp.velocity*0.2
+			lane = minf(lane,q.distance_to(Geometry3D.get_closest_point_to_segment(q,start,end)))
+			space = minf(space,q.distance_to(end))
+		if lane < 1.35 or space < 2.4:
+			continue
+		var score := lane*2.0+space-absf(distance-10)*0.48+absf(end.x)*0.22
+		if mate == tactical_brain.pass_request_target:
+			score += 4
+		if score > best_score:
+			best_score = score
+			best = mate
+	return best
+
+
 func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 	var is_holding: bool = (player_ref.get("is_gk_holding") == true)
 	var in_own_box: bool = player_ref._is_in_own_penalty_box()
@@ -240,7 +269,7 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		var should_release: bool = (not is_holding) or (not in_own_box)
 		# Catch starts a two-second hold. Use elapsed game time, independent of AI difficulty.
 		if should_release or float(player_ref.get("gk_hold_timer")) <= 1.4:
-			var target_mate: Node3D = tactical_brain.get_best_pass_target(player_ref)
+			var target_mate := _keeper_outlet()
 			if target_mate != null:
 				player_ref.pass_receiver = target_mate
 				var to_mate: Vector3 = target_mate.global_position - my_pos
@@ -248,7 +277,13 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 				_aim_dir = to_mate.normalized() if to_mate.length_squared() > 0.01 else Vector3(0.0, 0.0, tactical_brain.get_attack_dir_z())
 				_want_pass = true
 			else:
-				_aim_dir = Vector3(0.0, 0.0, tactical_brain.get_attack_dir_z())
+				if is_holding and player_ref.gk_hold_timer > 0.55:
+					return
+				player_ref.pass_receiver = null
+				var pressure := 0.0
+				for opp in tactical_brain.opponents:
+					pressure += signf(opp.global_position.x-my_pos.x)/maxf(1.0,my_pos.distance_to(opp.global_position))
+				_aim_dir = Vector3(-0.52 if pressure>0 else 0.52,0,tactical_brain.get_attack_dir_z()).normalized()
 				_want_pass = true
 		return
 
@@ -257,32 +292,53 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 	var dist_ball_to_goal: float = absf(ball_pos.z - own_goal_z)
 	var ball_owner: Variant = ball_ref.get("owner_player")
 
-	# Detect incoming shot ON TARGET from up to 26m (entire half!) -> step into trajectory / dive
-	var ball_vel_var: Variant = ball_ref.get("velocity")
-	if ball_owner == null and ball_vel_var is Vector3:
-		var ball_vel: Vector3 = ball_vel_var as Vector3
-		var speed_toward_goal: float = ball_vel.z * (-attack_z)
-		if speed_toward_goal > 3.5 and dist_ball_to_goal < 26.0:
-			var time_to_line: float = dist_ball_to_goal / maxf(absf(ball_vel.z), 0.1)
-			var time_to_keeper := maxf(0.0, (my_pos.z - ball_pos.z) / ball_vel.z)
-			var predicted_x: float = ball_pos.x + ball_vel.x * time_to_line
-			if absf(predicted_x) < MatchRules.GOAL_WIDTH * 0.60:
-				var clamped_x: float = clampf(ball_pos.x + ball_vel.x * time_to_keeper, -MatchRules.GOAL_WIDTH * 0.46, MatchRules.GOAL_WIDTH * 0.46)
-				# Only dive when shot is close (< 9.5m) and laterally far (> 0.75m); otherwise step directly into path!
-				if dist_ball_to_goal < 9.5 and absf(clamped_x - my_pos.x) > 0.75 and time_to_line < 1.1 and player_ref.has_method("trigger_gk_dive"):
-					player_ref.trigger_gk_dive(clamped_x)
+	# Set the feet after a parry, but stay available for the next shot.
+	var v: Vector3 = ball_ref.velocity
+	if ball_owner == null and v.z*attack_z < -3.5 and dist_ball_to_goal < 26:
+		var t := (my_pos.z-ball_pos.z)/v.z
+		var line := (own_goal_z-ball_pos.z)/v.z
+		var at_goal := ball_pos.x + v.x*line
+		if t >= 0 and absf(at_goal)<MatchRules.GOAL_WIDTH*0.55:
+			var x := clampf(ball_pos.x+v.x*t,-2.65,2.65)
+			var height := maxf(BallController.BALL_RADIUS,ball_pos.y+v.y*t+0.5*BallController.GRAVITY*t*t)
+			if t < 0.40 and height < 2.8:
+				if absf(x-my_pos.x)>0.72:
+					player_ref.trigger_gk_dive(x,height)
+				elif height>1.78:
+					player_ref.reach_high()
+			_move_mode = "GK_HOLD"
+			_desired_target = Vector3(x,0,my_pos.z)
+			_want_sprint = false
+			return
+	if player_ref.keeper_recovery > 0:
+		_move_mode = "GK_HOLD"
+		_desired_target = my_pos
+		return
+	# Meet crosses at their descending catch point inside the six-metre box.
+	if ball_owner == null and ball_pos.y>1.4:
+		var disc := v.y*v.y-2.0*BallController.GRAVITY*(ball_pos.y-2.0)
+		if disc>=0:
+			var arrival := (-v.y-sqrt(disc))/BallController.GRAVITY
+			var landing := ball_pos + v*arrival
+			var depth := (landing.z-own_goal_z)*attack_z
+			landing.y = 0
+			if arrival>=0 and arrival<0.9 and absf(landing.x)<3.6 and depth>0.35 and depth<5 and my_pos.distance_to(landing)<arrival*5+0.9:
 				_move_mode = "GK_HOLD"
-				_desired_target = Vector3(clamped_x, 0.0, own_goal_z + attack_z * 1.35)
-				_want_sprint = false
+				_desired_target = landing
+				if arrival<0.26:
+					player_ref.reach_high()
 				return
+		_move_mode = "GK_HOLD"
+		_desired_target = Vector3(clampf(ball_pos.x*0.4,-2.3,2.3),0,own_goal_z+attack_z)
+		return
 
 	# Aggressive GK rush-out when an opposing dribbler enters the penalty box!
 	var opp_dribbler_in_box: bool = (
 		ball_owner != null
 		and is_instance_valid(ball_owner)
 		and ball_owner.get("team") != tactical_brain.team
-		and dist_ball_to_goal < 6.5
-		and absf(ball_pos.x) < 6.5
+		and dist_ball_to_goal < 5.2
+		and absf(ball_pos.x) < 2.8
 	)
 	if opp_dribbler_in_box:
 		_move_mode = "PRESS"
@@ -297,14 +353,17 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		return
 
 	# Step out to intercept loose ball strictly inside penalty box
-	if ball_owner == null and dist_ball_to_goal < 5.5 and absf(ball_pos.x) < 4.8:
+	if ball_owner == null and dist_ball_to_goal < 5.5 and absf(ball_pos.x) < 3.7 and v.length()<10:
 		_move_mode = "GK_INTERCEPT"
 		_desired_target = ball_pos
 		_want_sprint = false
 	elif dist_ball_to_goal < 8.5:
 		# Tight near-post / ball-line tracking when attacker dribbles close
 		_move_mode = "GK_HOLD"
-		_desired_target = Vector3(clampf(ball_pos.x * 0.45, -2.1, 2.1), 0.0, own_goal_z + attack_z * 1.35)
+		var wide := smoothstep(2.4,5.0,absf(ball_pos.x))
+		var post := signf(ball_pos.x)*(MatchRules.GOAL_WIDTH*0.5-0.44)
+		var set_x := lerpf(ball_pos.x*0.48,post,wide)
+		_desired_target = Vector3(set_x,0,own_goal_z+attack_z*lerpf(1.45,0.68,wide))
 		_want_sprint = false
 	else:
 		_move_mode = "FORMATION"

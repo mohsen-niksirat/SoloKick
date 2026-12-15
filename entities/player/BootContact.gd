@@ -87,8 +87,22 @@ func _balance(rig: Skeleton3D) -> void:
 		var hip := rig.get_bone_global_pose(chain[0]).origin
 		_aim(rig,chain[0],chain[1],hip+front-up*0.45,strike*(1.0-weight))
 
+var keeper := false
+var glove_target := Vector3.ZERO
+var glove_right := Vector3.RIGHT
+var glove_width := 0.5
+
 func _process_modification() -> void:
-	if enabled_pose and stride+strike+lunge > 0.01:
+	if keeper:
+		var rig_keeper := get_skeleton()
+		for i in arms.size():
+			var arm: Array = arms[i]
+			var side := -1.0 if i==0 else 1.0
+			var glove := glove_target + glove_right*side*glove_width
+			var elbow := glove + glove_right*side*0.22 - Vector3.UP*0.29
+			_aim(rig_keeper,arm[0],arm[1],rig_keeper.to_local(elbow),0.9)
+			_aim(rig_keeper,arm[1],arm[2],rig_keeper.to_local(glove),0.98)
+	elif enabled_pose and stride+strike+lunge > 0.01:
 		_balance(get_skeleton())
 	if weight <= 0 or chains.is_empty():
 		return
