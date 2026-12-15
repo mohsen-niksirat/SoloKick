@@ -85,6 +85,26 @@ func run() -> void:
 			player.apply_command(cmd,1.0/60)
 			ball._physics_process(1.0/60)
 		check(ball.owner_player == player, "curved carry")
+		check(player._boot.arms.size()==2,"both arms mapped")
+		if player._boot.arms.size()==2:
+			var rig: Skeleton3D = player._skeleton
+			var hand: int = player._boot.arms[0][2]
+			player._boot.stride = 1.0
+			player._boot.phase = PI*0.5
+			player._boot._balance(rig)
+			var forward := rig.to_global(rig.get_bone_global_pose(hand).origin)
+			player._boot.phase += PI
+			player._boot._balance(rig)
+			var back := rig.to_global(rig.get_bone_global_pose(hand).origin)
+			check(forward.distance_to(back)>0.15,"hand swings over 15 cm")
+		cmd.move_dir = -cmd.move_dir
+		for i in 40:
+			await physics_frame
+			player._physics_process(1.0/60)
+			player.apply_command(cmd,1.0/60)
+			ball._physics_process(1.0/60)
+		check(ball.owner_player == player,"reverse carry")
+		cmd.aim_dir = Vector3(0.3,0,1).normalized()
 		cmd.kick_shoot = true
 		for i in 9:
 			await physics_frame
@@ -93,7 +113,50 @@ func run() -> void:
 			cmd.kick_shoot = false
 			ball._physics_process(1.0/60)
 		check(ball.velocity.length() > 15 and ball.last_kicker == player, "running shot")
+		check(Vector3(ball.velocity.x,0,ball.velocity.z).normalized().dot(cmd.aim_dir)>0.9999,"manual backward shot")
 		player.position = Vector3.ZERO
+	var mate: Variant = load("res://entities/player/Player.tscn").instantiate()
+	var defender: Variant = load("res://entities/player/Player.tscn").instantiate()
+	for p in [mate,defender]:
+		p.ball_ref = ball
+		world.add_child(p)
+		p.set_physics_process(false)
+		p.apply_appearance({"custom_model_id":"res://assets/models/skins/atlas_fc.glb"})
+		p.rotation.y = PI
+	mate.team = player.team
+	defender.team = 1-player.team
+	player.all_players_ref = [player,mate,defender]
+	await process_frame
+	await process_frame
+	for blocked in [false,true]:
+		player.reset_for_kickoff()
+		ball.reset_to_center()
+		ball.position = Vector3(0,ball.BALL_RADIUS,-0.35)
+		mate.position = Vector3(0,0,-10)
+		defender.position = Vector3(0 if blocked else 4,0,-5)
+		ball.claim(player)
+		player._perform_pass(Vector3(0.15,0,-1).normalized())
+		check(ball.intended_receiver == mate and absf(ball.velocity.x)<0.01,"assisted ground pass")
+		for tick in 100:
+			await physics_frame
+			ball._physics_process(1.0/60)
+			for p in [defender,mate]:
+				p.apply_command(PlayerCommand.new(),1.0/60)
+			if ball.owner_player != null:
+				break
+		check(ball.owner_player == (defender if blocked else mate),"intercept" if blocked else "open reception")
+	ball.reset_to_center()
+	var gm: Variant = root.get_node("GameManager")
+	var own_end: float = -gm.get_attack_dir_z(player.team)
+	ball.position = Vector3(0,ball.BALL_RADIUS,own_end*(gm.get_pitch_length()*0.5-3))
+	var goals := []
+	root.get_node("EventBus").goal_scored.connect(func(team: int): goals.append(team))
+	player._perform_shoot(Vector3(0,0,own_end))
+	for tick in 30:
+		ball._physics_process(1.0/60)
+		if ball.goal_locked:
+			break
+	check(goals == [defender.team],"own goal credited to opposite side")
 	world.queue_free()
 	await process_frame
 	quit(1 if failed else 0)

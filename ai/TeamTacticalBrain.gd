@@ -162,7 +162,7 @@ func _update_presser() -> void:
 			intercept += ball_ref.velocity.limit_length(14.0) * 0.28
 		var d_sq: float = p.global_position.distance_squared_to(intercept)
 		if ball_ref.intended_receiver == p:
-			d_sq *= 0.08
+			d_sq = 0.0 if ball_ref.pass_window > 0.0 else d_sq*0.08
 		elif ball_ref.last_kicker == p and ball_ref.pickup_cooldown > 0:
 			d_sq += 30.0
 		if p == presser_player:

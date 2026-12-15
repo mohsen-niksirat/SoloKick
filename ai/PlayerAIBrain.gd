@@ -325,6 +325,11 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	_carry_lane = 0.0
 	var mate := tactical_brain.get_best_pass_target(player_ref)
 	var requested := mate != null and mate == tactical_brain.pass_request_target
+	# Carry into free space before recycling. Leave quick returns and finishes available.
+	if _control_time < 0.38 and not requested and not shooting_lane and not _is_opponent_close(2.6) and goal_depth > 8.0 and tactical_brain.wall != player_ref:
+		_move_mode = "DRIBBLE"
+		_carry_lane = 0.0
+		return
 	if mate != null:
 		var to_mate := mate.global_position - my_pos
 		to_mate.y = 0

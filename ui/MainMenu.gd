@@ -151,16 +151,30 @@ func _show_home() -> void:
 	match_day.show()
 	match_day.refresh()
 
+var _last_back_ms := -500
+var _exit_prompt: ConfirmationDialog
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_close_top_modal()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if (event as InputEventKey).keycode == KEY_BACK:
+		if (event as InputEventKey).keycode in [KEY_BACK, KEY_ESCAPE]:
+			get_viewport().set_input_as_handled()
 			_close_top_modal()
 
 func _close_top_modal() -> void:
+	var now := Time.get_ticks_msec()
+	if not is_node_ready() or now - _last_back_ms < 180:
+		return
+	_last_back_ms = now
+	if _exit_prompt != null and _exit_prompt.visible:
+		_exit_prompt.hide()
+		return
+	if _fs_file_dialog != null and _fs_file_dialog.visible:
+		_fs_file_dialog.hide()
+		return
 	if _face_scan_panel != null and _face_scan_panel.visible:
 		_face_scan_panel.visible = false
 	elif _match_setup_panel != null and _match_setup_panel.visible:
@@ -171,6 +185,16 @@ func _close_top_modal() -> void:
 		create_modal.visible = false
 	elif not match_day.visible:
 		_show_home()
+	else:
+		if _exit_prompt == null:
+			_exit_prompt = ConfirmationDialog.new()
+			_exit_prompt.title = "SoloKick"
+			_exit_prompt.dialog_text = "Leave the game?"
+			_exit_prompt.ok_button_text = "Exit"
+			_exit_prompt.cancel_button_text = "Stay"
+			add_child(_exit_prompt)
+			_exit_prompt.confirmed.connect(func(): get_tree().quit())
+		_exit_prompt.popup_centered(Vector2i(340,150))
 
 var _face_scan_panel: PanelContainer = null
 var _fs_front_path: String = ""
@@ -1043,6 +1067,8 @@ func _on_preview_gui_input(event: InputEvent) -> void:
 		_preview_turntable.rotation.y += sd.relative.x * 0.012
 
 func _setup_locker_room_preview() -> void:
+	if not is_inside_tree():
+		return
 	var vpc: SubViewportContainer = $Margin/RootVBox/BodyHBox/PreviewPanel/PreviewViewportContainer
 	if vpc != null:
 		vpc.mouse_filter = Control.MOUSE_FILTER_STOP

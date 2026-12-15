@@ -32,6 +32,7 @@ var _gk_dive_timer: float = 0.0
 var _gk_dive_cooldown: float = 0.0
 var _gk_dive_dir_x: float = 0.0
 var _gk_dive_target_x: float = 0.0
+var _buffered_aim := Vector3.FORWARD
 var _shoot_buffer_timer: float = 0.0
 var _buffered_shoot_power: float = 1.0
 var _skill_dash_timer: float = 0.0
@@ -170,6 +171,13 @@ func stop_celebration() -> void:
 
 
 func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
+	if is_instance_valid(_boot):
+		_boot.enabled_pose = _celebrate_timer <= 0 and _gk_dive_timer <= 0 and not is_gk_holding
+		_boot.facing = -global_basis.z
+		_boot.phase += delta * clampf(horiz_speed*2.0,5.0,15.0)
+		_boot.stride = lerpf(_boot.stride,clampf(horiz_speed/4.0,0,1),1-exp(-14*delta))
+		_boot.lunge = clampf(_tackle_timer*6 + _skill_dash_timer*3,0,1)
+		_boot.strike = _strike_strength*sin(PI*clampf(_kick_anim_timer/_strike_duration,0,1))
 	if _contact_time > 0 and is_instance_valid(_boot):
 		_contact_time = maxf(0, _contact_time - delta)
 		_boot.weight = smoothstep(0.0, 0.085, _contact_time)
@@ -1140,6 +1148,8 @@ func _generate_random_bot_dna() -> Dictionary:
 
 
 const Boot = preload("res://entities/player/BootContact.gd")
+var _strike_duration := 0.24
+var _strike_strength := 0.0
 var _boot: Boot
 var _contact_time := 0.0
 var _action := ""
@@ -1221,6 +1231,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 	if cmd.kick_shoot:
 		_shoot_buffer_timer = 0.25
 		_buffered_shoot_power = cmd.shoot_power
+		_buffered_aim = cmd.aim_dir
 
 	var owns_ball: bool = ball_ref != null and ball_ref.owner_player == self
 	if cmd.skill_dash and owns_ball and current_stamina >= 18.0 and _skill_dash_cooldown <= 0.0:
@@ -1287,10 +1298,15 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		if is_on_fire:
 			target_speed *= 1.12
 
+		if owns_ball and not is_gk_holding:
+			# Plant before pivoting so the next step does not leave the ball behind.
+			var alignment := (-global_basis.z).dot(move_vec.normalized())
+			target_speed *= smoothstep(0.0,0.9,alignment)
 		var target_vel := move_vec * target_speed
 		var accel: float = 14.0 if move_len > 0.05 else 18.0
-		velocity.x = move_toward(velocity.x, target_vel.x, accel * target_speed * delta)
-		velocity.z = move_toward(velocity.z, target_vel.z, accel * target_speed * delta)
+		var step := maxf(82.0 if owns_ball else 0.0, accel * target_speed) * delta
+		velocity.x = move_toward(velocity.x, target_vel.x, step)
+		velocity.z = move_toward(velocity.z, target_vel.z, step)
 		velocity.y = 0.0
 
 		if move_len > 0.05:
@@ -1356,7 +1372,10 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			_shoot_buffer_timer = 0
 			_windup = 0.085 if _action == "shot" else 0.055
 			_kick_anim_timer = 0.27
-			_strike_aim = cmd.aim_dir
+			_strike_strength = 0.0
+			_strike_aim = _buffered_aim if _action == "shot" else cmd.aim_dir
+			if is_human and _action == "pass":
+				pass_receiver = find_best_pass_target(_strike_aim)
 			_spin = cmd.curve_input
 			_shot_power = _buffered_shoot_power
 	if _action != "":
@@ -1454,7 +1473,10 @@ func _update_facing(delta: float) -> void:
 	if _facing_dir.length_squared() < 0.001:
 		return
 	var target_yaw: float = atan2(-_facing_dir.x, -_facing_dir.z)
-	rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-16.0 * delta))
+	if ball_ref != null and ball_ref.owner_player == self and not is_gk_holding:
+		rotation.y = rotate_toward(rotation.y,target_yaw,7.5*delta)
+	else:
+		rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-16.0 * delta))
 
 
 func trigger_gk_dive(target_x: float) -> void:
@@ -1493,7 +1515,9 @@ func _perform_cross(aim_dir: Vector3, curve_spin: float = 0.0) -> void:
 	var impulse := Vector3(cross_dir.x * horiz_speed, vert_loft, cross_dir.z * horiz_speed)
 	var spin: float = curve_spin if absf(curve_spin) > 0.1 else (-0.45 * signf(global_position.x))
 	ball_ref.kick(impulse, self, false, spin)
-	_kick_anim_timer = 0.28
+	_strike_duration = 0.40
+	_strike_strength = 0.9
+	_kick_anim_timer = _strike_duration
 	if AudioManager:
 		AudioManager.play_kick(1.05)
 
@@ -1507,7 +1531,7 @@ func _perform_header(aim_dir: Vector3) -> void:
 	var head_dir := to_goal.normalized() if to_goal.length_squared() > 0.01 else _facing_dir
 	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
 	if flat_aim.length_squared() > 0.05:
-		head_dir = head_dir.lerp(flat_aim.normalized(), 0.5).normalized()
+		head_dir = flat_aim.normalized() if is_human else head_dir.lerp(flat_aim.normalized(), 0.5).normalized()
 	var height_scale: float = clampf(float(_last_dna.get("height_scale", 1.0)), 0.85, 1.15)
 	var horiz_speed: float = 24.0 * height_scale
 	var impulse := Vector3(head_dir.x * horiz_speed, 1.2, head_dir.z * horiz_speed)
@@ -1533,7 +1557,7 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 
 	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
 	if flat_aim.length_squared() > 0.05:
-		shoot_dir = shoot_dir.lerp(flat_aim.normalized(), 0.45 if is_human else 0.88).normalized()
+		shoot_dir = flat_aim.normalized() if is_human else shoot_dir.lerp(flat_aim.normalized(), 0.88).normalized()
 
 	var power_mult: float = clampf(shoot_power, 0.85, 2.0)
 	var charge_t: float = clampf((power_mult - 0.95) / 1.0, 0.0, 1.0)
@@ -1548,7 +1572,9 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 	var is_power_shot: bool = power_mult >= 1.35 or is_volley
 	shot_attempts += 1
 	ball_ref.kick(impulse, self, is_power_shot, curve_spin)
-	_kick_anim_timer = 0.24
+	_strike_duration = 0.36
+	_strike_strength = 1.0
+	_kick_anim_timer = _strike_duration
 	if is_volley:
 		_volley_anim_timer = 0.3
 		if AudioManager:
@@ -1563,6 +1589,18 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 			EventBus.camera_shake_requested.emit(0.28, 0.18)
 
 
+func pass_route(mate: Node3D) -> Vector3:
+	var offset := mate.global_position - ball_ref.global_position
+	offset.y = 0
+	var run: Vector3 = mate.velocity
+	run.y = 0
+	var time := clampf(offset.length()/15.0,0.22,1.05)
+	var route := offset + (run*time*0.65).limit_length(3.0)
+	# Rolling resistance removes roughly 0.91 m/s per metre at pass speed.
+	var pace := clampf(5.0 + route.length()*0.97,7.0,35.0)
+	return route.normalized()*pace
+
+
 func _perform_pass(aim_dir: Vector3) -> void:
 	if ball_ref == null:
 		return
@@ -1574,29 +1612,25 @@ func _perform_pass(aim_dir: Vector3) -> void:
 
 	var best_teammate: PlayerController = pass_receiver as PlayerController
 	pass_receiver = null
-	if is_human:
+	if is_human and best_teammate == null:
 		best_teammate = _find_best_teammate(pass_dir)
 	var power: float = stats.get_pass_power()
 
 	if best_teammate != null:
-		# Smart leading through-ball: aim ahead of teammate's run
-		var travel := clampf(ball_ref.global_position.distance_to(best_teammate.global_position)/power,0.15,0.65)
-		var lead_pos := best_teammate.global_position + best_teammate.velocity * travel * 0.72
-		var to_mate := lead_pos - ball_ref.global_position
-		to_mate.y = 0.0
-		var dist := to_mate.length()
-		if dist > 0.1:
-			pass_dir = to_mate / dist
-			power = clampf(dist * 1.25, 10.5, stats.get_pass_power() * 1.15)
+		var route := pass_route(best_teammate)
+		power = route.length()
+		pass_dir = route.normalized()
 
-	var lift: float = 0.22 if was_gk_holding else 0.045
+	var lift: float = 0.22 if was_gk_holding else 0.008
 	var impulse := (pass_dir + Vector3(0.0, lift, 0.0)).normalized() * power
 	passes_played += 1
 	ball_ref.kick(impulse, self)
 	if best_teammate != null:
 		ball_ref.intended_receiver = best_teammate
-		ball_ref.pass_window = clampf(global_position.distance_to(best_teammate.global_position) / power + 0.26, 0.45, 1.55)
-	_kick_anim_timer = 0.2
+		ball_ref.pass_window = clampf(global_position.distance_to(best_teammate.global_position) / power * 1.6 + 0.22, 0.45, 2.0)
+	_strike_duration = 0.28
+	_strike_strength = 0.62
+	_kick_anim_timer = _strike_duration
 	if AudioManager:
 		AudioManager.play_kick(0.85)
 
@@ -1613,12 +1647,12 @@ func _find_best_teammate(aim_dir: Vector3) -> PlayerController:
 		var to_p := p.global_position - global_position
 		to_p.y = 0.0
 		var dist := to_p.length()
-		if dist < 1.5 or dist > 22.0:
+		if dist < 1.5 or dist > 30.0:
 			continue
 		var alignment := aim_dir.dot(to_p / dist)
 		if alignment <= 0.45:
 			continue
-		var score := alignment * 2.5 - (dist / 26.0)
+		var score := alignment * 7.0 - dist / 32.0
 		if score > best_score:
 			best_score = score
 			best = p

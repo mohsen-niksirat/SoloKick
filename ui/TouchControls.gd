@@ -47,7 +47,80 @@ func set_has_ball(has_ball: bool) -> void:
 var _knob_style_normal: StyleBoxFlat = null
 var _knob_style_sprint: StyleBoxFlat = null
 
+var _guide := Control.new()
+var _seen_strike := 0
+var _flash := 0.0
+var _origin := Vector3.ZERO
+var _route := Vector3.ZERO
+var _tint := Color.WHITE
+
+func _draw_guide() -> void:
+	if _route.is_zero_approx():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or cam.is_position_behind(_origin) or cam.is_position_behind(_origin+_route):
+		return
+	var start := cam.unproject_position(_origin)
+	var end := cam.unproject_position(_origin+_route)
+	var dir := start.direction_to(end)
+	var normal := dir.orthogonal()
+	if dir.is_zero_approx():
+		return
+	var size := get_viewport().get_visible_rect().size
+	var unit := clampf(size.y/540.0,0.8,2.5)
+	var length := maxf(start.distance_to(end),unit*(88.0+_shoot_charge*62.0))
+	for axis in 2:
+		if absf(dir[axis])>0.001:
+			var limit := size[axis]-unit*16 if dir[axis]>0 else unit*16
+			length = minf(length,(limit-start[axis])/dir[axis])
+	if length < 25*unit:
+		return
+	end = start + dir*length
+	var tip := end-dir*14*unit
+	var fill := _tint
+	fill.a = smoothstep(0.0,0.16,_flash) if _flash>0 else 0.92
+	var edge := Color(0.02,0.07,0.12,fill.a*0.82)
+	_guide.draw_line(start+dir*9*unit,tip,edge,8*unit,true)
+	_guide.draw_line(start+dir*9*unit,tip,fill,4*unit,true)
+	_guide.draw_colored_polygon(PackedVector2Array([end+dir*3*unit,tip+normal*10*unit,tip-normal*10*unit]),edge)
+	_guide.draw_colored_polygon(PackedVector2Array([end,tip+normal*7*unit,tip-normal*7*unit]),fill)
+
+func _update_guide(delta: float) -> void:
+	var game: Variant = get_parent()
+	if game == null or not ("human_player" in game) or game.human_player == null or game.ball == null:
+		return
+	var player: Variant = game.human_player
+	var ball: Variant = game.ball
+	_flash = maxf(0,_flash-delta)
+	if ball.strike_id != _seen_strike:
+		_seen_strike = ball.strike_id
+		_flash = 0
+		if ball.last_kicker == player:
+			_flash = 0.42
+			_origin = ball.global_position
+			_route = Vector3(ball.velocity.x,0,ball.velocity.z).normalized()*4.5
+			_tint = Color("4cdeff") if ball.intended_receiver != null else Color("ffb43e")
+	if ball.owner_player == player:
+		_flash = 0
+		_origin = ball.global_position
+		var mate: Variant = player.find_best_pass_target(_last_aim_dir)
+		if _shoot_charging:
+			_route = _last_aim_dir*(3.6+3.6*_shoot_charge)
+			_tint = Color("ffe359").lerp(Color("ff613d"),_shoot_charge)
+		else:
+			_route = player.pass_route(mate).normalized()*minf(4.0,_origin.distance_to(mate.global_position)) if mate != null else _last_aim_dir*3.0
+			_tint = Color("4cdeff")
+	elif _flash <= 0:
+		if _route.is_zero_approx():
+			return
+		_route = Vector3.ZERO
+	_guide.queue_redraw()
+
 func _ready() -> void:
+	_guide.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_guide)
+	move_child(_guide,0)
+	_guide.draw.connect(_draw_guide)
 	_cmd = PlayerCommand.new()
 	_setup_styles()
 	_apply_touch_layout()
@@ -96,6 +169,7 @@ func _apply_touch_layout() -> void:
 		action_grp.scale = Vector2(btn_scale, btn_scale)
 
 func _process(delta: float) -> void:
+	_update_guide(delta)
 	if _shoot_charging:
 		_shoot_charge = minf(1.0, _shoot_charge + delta / SHOOT_CHARGE_TIME)
 		if shot_power_bar != null:

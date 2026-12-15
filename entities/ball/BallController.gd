@@ -298,25 +298,28 @@ func _update_dribble(delta: float) -> void:
 	_since_touch += delta
 	var offset := global_position - player.global_position
 	offset.y = 0
-	if offset.length() > 0.98 or (_since_touch > 0.32 and player.velocity.length() > 0.4):
+	if offset.length() > 0.94 or _since_touch > 0.52 and offset.length() > 0.64:
 		release()
 		return
-	# A short first stride needs a second tap before the runner overtakes it.
-	var catching_up := offset.length() < 0.32 and player.velocity.length() - velocity.length() > 1.2
-	var braking := velocity.length() > 1.0 and player.velocity.dot(velocity.normalized()) < velocity.length() - 1.8
-	if (_next_touch > 0 and not catching_up and not braking) or (player.velocity.length() < 0.15 and velocity.length() < 0.05):
+	var speed := player.velocity.length()
+	var forward := -player.global_basis.z
+	var lead := forward * (0.32 + minf(speed,9.0)*0.012)
+	var error := lead - offset
+	var urgent := (velocity-player.velocity).length() > 2.0 or error.length()>0.17
+	if speed < 0.08 and velocity.length()<0.08 and error.length()<0.14:
+		return
+	if _next_touch > 0 and not urgent:
 		return
 	if not player.touch_boot():
+		if _since_touch > 0.48:
+			release()
 		return
-	_since_touch = 0.0
-	var speed := player.velocity.length()
-	_next_touch = clampf(0.165 - speed * 0.009, 0.085, 0.16)
-	var lead := player.velocity.normalized() * (0.38 + speed * 0.006)
-	var adjust := ((lead - offset) * 5.0).limit_length(1.7)
-	if braking and speed < velocity.length() * 0.82:
-		velocity = player.velocity * 0.35 if speed > 1.0 else Vector3.ZERO
-	else:
-		velocity = player.velocity * 1.06 + adjust if speed > 0.15 else Vector3.ZERO
+	_since_touch = 0
+	_next_touch = clampf(0.145-speed*0.007,0.08,0.145)
+	# Each contact sets a rolling velocity. The ball remains free between steps.
+	velocity = player.velocity * 1.055 + (error*13.0).limit_length(4.0)
+	if speed < 0.08 and error.length()<0.15:
+		velocity = Vector3.ZERO
 	velocity.y = 0.0
 
 
@@ -440,7 +443,7 @@ func claim(player: Node3D) -> bool:
 		return false
 	if owner_player != null and owner_player != player:
 		return false
-	var incoming_speed: float = velocity.length()
+
 	intended_receiver = null
 	owner_player = player
 	last_touch_player = player
@@ -452,8 +455,7 @@ func claim(player: Node3D) -> bool:
 	if player is PlayerController and not (player.role == "GK" and player._is_in_own_penalty_box()):
 		velocity = player.velocity * 0.92
 		_next_touch = 0.05
-		if incoming_speed > 10.0:
-			velocity += -player.global_basis.z * lerpf(1.6, 0.25, player.stats.dribble / 100.0)
+
 	return true
 
 

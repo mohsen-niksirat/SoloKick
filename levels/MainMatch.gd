@@ -543,13 +543,8 @@ func _apply_human_context(cmd: PlayerCommand, player: Node3D) -> void:
 		cmd.skill_dash = true
 		cmd.tackle = false
 		cmd.call_pass = false
-	# Compute lateral curve input perpendicular to attack direction
-	var att_z: float = -1.0
-	if GameManager != null and GameManager.has_method("get_attack_dir_z"):
-		att_z = float(GameManager.get_attack_dir_z(int(player.get("team"))))
-	var aim_right: Vector3 = Vector3(-att_z, 0.0, 0.0).normalized()
-	var move_3d: Vector3 = Vector3(cmd.move_dir.x, 0.0, cmd.move_dir.y)
-	cmd.curve_input = clampf(aim_right.dot(move_3d), -1.0, 1.0)
+	# Movement controls aim. Never add sidespin from the same stick.
+	cmd.curve_input = 0.0
 
 func _update_pass_target_highlight(aim_dir: Vector3) -> void:
 	var target: Node3D = null
@@ -798,17 +793,6 @@ func _process_penalty_shootout(delta: float) -> void:
 				finished = bool(res.get("finished", false))
 			if not finished:
 				_setup_penalty_round()
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if match_hud != null and match_hud.has_method("_toggle_pause"):
-			match_hud._toggle_pause()
-
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		if (event as InputEventKey).keycode == KEY_BACK:
-			if match_hud != null and match_hud.has_method("_toggle_pause"):
-				match_hud._toggle_pause()
 
 func _exit_tree() -> void:
 	if _previous_format != 0:

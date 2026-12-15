@@ -8,7 +8,21 @@ var weight := 0.0
 var reach_error := INF
 var forward := Vector3.FORWARD
 
+var arms: Array = []
+var phase := 0.0
+var stride := 0.0
+var strike := 0.0
+var lunge := 0.0
+var enabled_pose := true
+var facing := Vector3.FORWARD
+
 func bind(rig: Skeleton3D) -> void:
+	for names in [["UpperArm_L_4","LowerArm_L_3","Hand_L_2"],["UpperArm_R_7","LowerArm_R_6","Hand_R_5"],
+			["upperarm_l","lowerarm_l","hand_l"],["upperarm_r","lowerarm_r","hand_r"],
+			["mixamorig_LeftArm","mixamorig_LeftForeArm","mixamorig_LeftHand"],["mixamorig_RightArm","mixamorig_RightForeArm","mixamorig_RightHand"]]:
+		var indices := [rig.find_bone(names[0]),rig.find_bone(names[1]),rig.find_bone(names[2])]
+		if -1 not in indices:
+			arms.append(indices)
 	for name in ["Foot_L_10", "Foot_R_13", "foot_l", "foot_r", "mixamorig_LeftFoot", "mixamorig_RightFoot"]:
 		var foot := rig.find_bone(name)
 		if foot < 0:
@@ -43,16 +57,39 @@ func target(ball: Vector3, direction: Vector3, radius: float) -> bool:
 	var toe := ankle + forward * 0.105
 	return toe.distance_to(ball) <= radius + BOOT + 0.018
 
-func _aim(rig: Skeleton3D, bone: int, child: int, point: Vector3) -> void:
+func _aim(rig: Skeleton3D, bone: int, child: int, point: Vector3, blend: float = -1.0) -> void:
 	var pose := rig.get_bone_global_pose(bone)
 	var axis := rig.get_bone_global_pose(child).origin - pose.origin
 	if axis.length_squared() < 0.000001 or pose.origin.is_equal_approx(point):
 		return
 	var turn := Quaternion(axis.normalized(), (point - pose.origin).normalized())
-	pose.basis = Basis(Quaternion.IDENTITY.slerp(turn, weight)) * pose.basis
+	pose.basis = Basis(Quaternion.IDENTITY.slerp(turn, weight if blend < 0 else blend)) * pose.basis
 	rig.set_bone_global_pose(bone, pose)
 
+func _balance(rig: Skeleton3D) -> void:
+	var inverse := rig.global_basis.inverse()
+	var front := (inverse*facing).normalized()
+	var up := (inverse*Vector3.UP).normalized()
+	var right := front.cross(up)
+	for i in arms.size():
+		var arm: Array = arms[i]
+		var side := -1.0 if i == 0 else 1.0
+		var swing := sin(phase)*stride*side
+		var shoulder := rig.get_bone_global_pose(arm[0]).origin
+		var spread := 0.14 + strike*0.95 + lunge*0.65
+		var elbow := shoulder - up + right*spread*side + front*(swing*0.78-side*strike*0.6-lunge*0.5)
+		var blend := clampf(stride+strike+lunge,0,1)
+		_aim(rig,arm[0],arm[1],elbow,blend)
+		var forearm := front*(0.55+stride*0.65+swing*0.35) + up*(swing*0.8-0.3) + right*side*spread
+		_aim(rig,arm[1],arm[2],rig.get_bone_global_pose(arm[1]).origin+forearm,blend)
+	if strike > 0 and not chains.is_empty() and weight < 0.75:
+		var chain: Array = chains[leg]
+		var hip := rig.get_bone_global_pose(chain[0]).origin
+		_aim(rig,chain[0],chain[1],hip+front-up*0.45,strike*(1.0-weight))
+
 func _process_modification() -> void:
+	if enabled_pose and stride+strike+lunge > 0.01:
+		_balance(get_skeleton())
 	if weight <= 0 or chains.is_empty():
 		return
 	var rig := get_skeleton()

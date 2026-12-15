@@ -1,5 +1,20 @@
 # SoloKick · Offline roadmap
 
+## 2.6.3 · Close control and mobile input
+
+- Turn on the ball with a planted step. Bots have time to carry in space.
+- Aim with the stick and release Shoot to use the last direction. The blue
+  guide previews a ground pass. Holding Shoot displays direction and power.
+  The pass follows a predicted line and opponents can intercept it.
+- Android Back closes the active overlay, pauses or resumes play, and
+  prompts before exiting from home.
+- Run `test/boot_check.gd` for both rigs, reversals, arm swing, backward
+  shots, own goals and interceptions. Run `test/controls_check.gd` for
+  the menu, pause stack and aim guide.
+- Follow up with preferred-foot selection, shielding under pressure and
+  a longer 30/60 FPS device comparison. Review resources retained at
+  test shutdown on the desktop OpenGL renderer.
+
 ## 2.6.2 · Combination play
 
 Short midfield and forward passes start a 1.85 s run beyond the receiver.

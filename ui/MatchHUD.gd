@@ -465,11 +465,31 @@ func _refresh_pause_settings_ui() -> void:
 	if _p_perf_btn != null:
 		_p_perf_btn.text = "GRAPHICS: %s" % ("PERF (30)" if bool(st.get("performance_mode", false)) else "HIGH (60)")
 
+var _last_back_ms := -500
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
+		_handle_back()
+
+func _handle_back() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _last_back_ms < 180:
+		return
+	_last_back_ms = now
+	if match_over_panel != null and match_over_panel.visible:
+		main_menu_btn.pressed.emit()
+	elif _pause_settings_box != null and _pause_settings_box.is_visible_in_tree():
+		_pause_settings_box.hide()
+		_pause_main_box.show()
+	else:
+		_toggle_pause()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: Key = (event as InputEventKey).keycode
 		if kc == KEY_ESCAPE or kc == KEY_BACK:
-			_toggle_pause()
+			get_viewport().set_input_as_handled()
+			_handle_back()
 		elif kc == KEY_T:
 			_on_cycle_tactic()
 
@@ -504,6 +524,9 @@ func _toggle_pause() -> void:
 	if match_over_panel != null and match_over_panel.visible:
 		return
 	var next_paused: bool = not get_tree().paused
+	var controls := get_node_or_null("../TouchControls")
+	if controls != null:
+		controls.reset_input()
 	get_tree().paused = next_paused
 	if _pause_panel != null:
 		_pause_panel.visible = next_paused
