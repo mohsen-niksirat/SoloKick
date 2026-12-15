@@ -42,6 +42,8 @@
 
 ### Key Features
 
+- **Online market (2.5.0)** — [Start the market API](server/economy_api/README.md#online-market-in-250) and connect from Market. Upgrade and transfer players or sell kit licenses. A designer earns 70% per license. The club balance is separate from career credits.
+- **Goal celebrations (2.5.0)** — Preview and equip Siu Jump, Knee Slide, Heart Hands and Backflip in Shop. League titles also unlock celebrations. [Android builds and QA](docs/v2-aaa-roadmap/2.5.0-validation.md)
 - **Local face scan (2.4.0 preview)** — Start [the CPU service](server/economy_api/README.md#local-face-processor-240-preview), then use Look → AI Face Scan with a front and a three-quarter photo. Only the default rig supports this local face overlay.
 
 - **Atlas FC (2.3.1)** — Equip this free rigged player in Shop. The mesh and skeleton are adapted from [Quaternius Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)), via the [packaged GLB](https://github.com/programasweights/avatar/blob/main/ASSETS.md). SoloKick adds team kit materials and idle, walk, run and kick clips.

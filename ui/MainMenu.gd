@@ -118,6 +118,7 @@ var _ms_time_btn: Button = null
 var _ms_wx_btn: Button = null
 
 func _ready() -> void:
+	EconomyGateway.market.changed.connect(_refresh_ui)
 	if create_modal != null:
 		create_modal.visible = false
 
@@ -1247,16 +1248,17 @@ func _refresh_ui() -> void:
 		return
 
 	var profile: Dictionary = ProfileManager.get_active_profile()
+	var playing := EconomyGateway.match_profile()
 	if active_info_label != null:
-		var p_name: String = str(profile.get("name", "Player"))
-		var p_role: String = str(profile.get("role", "FWD"))
-		var p_num: int = int(profile.get("jersey_number", 10))
-		var p_lvl: int = int(profile.get("level", 1))
+		var p_name: String = str(playing.get("name", "Player"))
+		var p_role: String = str(playing.get("role", "FWD"))
+		var p_num: int = int(playing.get("jersey_number", 10))
+		var p_lvl: int = int(playing.get("level", 1))
 		active_info_label.text = "%s  #%d  [%s]  LV %d" % [p_name, p_num, p_role, p_lvl]
 
 	if credits_label != null:
 		var wallet_cr: int = ProfileManager.get_credits() if ProfileManager.has_method("get_credits") else int(profile.get("credits", 0))
-		credits_label.text = "CREDITS: %d CR" % wallet_cr
+		credits_label.text = ("LOCAL %d CR" if EconomyGateway.is_server_mode() else "CREDITS: %d CR") % wallet_cr
 
 	if _division_badge != null and ProfileManager.has_method("get_club_division"):
 		var div: Dictionary = ProfileManager.get_club_division()
@@ -1270,8 +1272,8 @@ func _refresh_ui() -> void:
 	_rebuild_quests_ui()
 	_rebuild_market_ui(profile)
 	_update_right_panel_tabs()
-	_update_preview_player(profile)
-	_update_radar_chart(profile)
+	_update_preview_player(EconomyGateway.match_profile())
+	_update_radar_chart(EconomyGateway.match_profile())
 	_update_league_and_difficulty_ui()
 
 func _setup_shop_tab() -> void:
@@ -1368,6 +1370,45 @@ func _update_right_panel_tabs() -> void:
 	if _market_tab_btn != null:
 		_market_tab_btn.disabled = (_active_right_tab == 4)
 
+func _preview_dance(style: String) -> void:
+	if _preview_player == null:
+		return
+	_user_rotated_preview = true
+	_preview_turntable.rotation.y = PI
+	_preview_player.set_physics_process(true)
+	_preview_player.trigger_celebration(1.6, style)
+
+
+func _add_celebration_shop(credits: int) -> void:
+	var header := Label.new()
+	header.text = "GOAL CELEBRATIONS"
+	header.add_theme_color_override("font_color", Color("#48edcc"))
+	_shop_box.add_child(header)
+	var inventory := ProfileManager.inventory
+	for style in ProfileManager.Celebrations.PRICES:
+		var row := HBoxContainer.new()
+		var preview := Button.new()
+		preview.text = "▶  " + str(ProfileManager.Celebrations.TITLES[style])
+		preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preview.custom_minimum_size.y = 38
+		preview.pressed.connect(_preview_dance.bind(style))
+		row.add_child(preview)
+		var select := Button.new()
+		var owned: bool = style in inventory.owned_celebrations
+		var equipped: bool = inventory.celebration == style
+		var price := int(ProfileManager.Celebrations.PRICES[style])
+		select.text = ("EQUIPPED" if equipped else "EQUIP") if owned else "%d CR" % price
+		select.custom_minimum_size.x = 126
+		select.disabled = equipped or (not owned and credits < price)
+		select.pressed.connect(func():
+			if ProfileManager.equip_celebration(style):
+				_refresh_ui()
+				_preview_dance(style)
+		)
+		row.add_child(select)
+		_shop_box.add_child(row)
+
+
 func _rebuild_shop_ui(profile: Dictionary) -> void:
 	if _shop_box == null or EconomyGateway == null:
 		return
@@ -1379,13 +1420,16 @@ func _rebuild_shop_ui(profile: Dictionary) -> void:
 	# Economy mode honesty badge (#13)
 	var econ_lbl: Label = Label.new()
 	var is_srv: bool = (EconomyGateway.has_method("is_server_mode") and EconomyGateway.is_server_mode())
-	econ_lbl.text = "Economy: Online Server" if is_srv else "Economy: Offline (Server Not Connected)"
+	econ_lbl.text = "Online club active. Go offline in Market for the local shop." if is_srv else "Offline career credits"
 	econ_lbl.add_theme_font_size_override("font_size", 11)
 	econ_lbl.add_theme_color_override("font_color", Color(0.65, 0.78, 0.88, 0.8))
 	_shop_box.add_child(econ_lbl)
+	if is_srv:
+		_add_celebration_shop(credits)
+		return
 
 	# 0a. UNLOCK ALL (TEST) Button
-	if EconomyGateway.has_method("unlock_all_for_testing"):
+	if OS.is_debug_build() and not is_srv and EconomyGateway.has_method("unlock_all_for_testing"):
 		var unlock_btn: Button = Button.new()
 		unlock_btn.custom_minimum_size = Vector2(0, 34)
 		unlock_btn.focus_mode = Control.FOCUS_NONE
@@ -1487,6 +1531,7 @@ func _rebuild_shop_ui(profile: Dictionary) -> void:
 		row.add_child(btn)
 		_shop_box.add_child(row)
 
+	_add_celebration_shop(credits)
 	# 2. Cosmetics Shop
 	var shop_hdr: Label = Label.new()
 	shop_hdr.text = "COSMETICS SHOP (Balls & Kits)"
@@ -1651,6 +1696,11 @@ func _rebuild_market_ui(profile: Dictionary) -> void:
 		return
 	for c in _market_box.get_children():
 		c.queue_free()
+	var panel := preload("res://ui/MarketPanel.gd").new()
+	_market_box.add_child(panel)
+	panel.build(EconomyGateway.market, _refresh_ui)
+	if panel.active:
+		return
 
 	var credits: int = int(profile.get("credits", 0))
 	var filled_slots: int = 0
@@ -1749,7 +1799,7 @@ func _rebuild_market_ui(profile: Dictionary) -> void:
 func _rebuild_customize_ui(profile: Dictionary) -> void:
 	if customize_box == null:
 		return
-	var active := ProfileManager.match_kit()
+	var active := EconomyGateway.match_kit()
 	if active != _preview_kit:
 		if _kit_cache != null:
 			_kit_cache.queue_free()

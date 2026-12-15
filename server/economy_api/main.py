@@ -16,8 +16,12 @@ import sqlite3
 import time
 import threading
 import uuid
-from contextlib import contextmanager
-from typing import Any
+from typing import Any, Literal
+
+if __package__:
+    from .storage import URL, connection, lock
+else:
+    from storage import URL, connection, lock
 
 from fastapi import BackgroundTasks, Response, FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,7 +36,7 @@ if not _RAW_SECRET:
 SERVER_SHARED_SECRET = _RAW_SECRET
 MARKET_TAX_RATE = 0.05
 
-app = FastAPI(title="SoloKick Authoritative Economy API", version="1.5.1")
+app = FastAPI(title="SoloKick Authoritative Economy API", version="2.5.0")
 
 
 def _extract_bearer_token(authorization: str | None) -> str:
@@ -55,8 +59,9 @@ def _verify_user_token(conn: sqlite3.Connection, user_id: str, authorization: st
 
 
 def init_db() -> None:
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.execute("PRAGMA journal_mode=WAL;")
+    with connection(DB_PATH) as conn:
+        if not URL:
+            conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -91,6 +96,30 @@ def init_db() -> None:
                 created_at INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS kit_designs (
+                id TEXT PRIMARY KEY,
+                creator_id TEXT NOT NULL REFERENCES users(id),
+                dna TEXT NOT NULL,
+                price INTEGER NOT NULL CHECK (price > 0),
+                created_at INTEGER NOT NULL,
+                UNIQUE (creator_id, dna)
+            );
+            CREATE TABLE IF NOT EXISTS kit_licenses (
+                kit_id TEXT NOT NULL REFERENCES kit_designs(id),
+                owner_id TEXT NOT NULL REFERENCES users(id),
+                paid INTEGER NOT NULL,
+                royalty INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (kit_id, owner_id)
+            );
+            CREATE TABLE IF NOT EXISTS market_history (
+                id TEXT PRIMARY KEY,
+                player_id TEXT NOT NULL,
+                seller_user_id TEXT NOT NULL,
+                price_credits INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS wallet_ledger (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id TEXT NOT NULL REFERENCES users(id),
@@ -103,19 +132,13 @@ def init_db() -> None:
         )
 
 
-@contextmanager
 def atomic_tx():
-    conn = sqlite3.connect(DB_PATH, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("BEGIN IMMEDIATE;")
-        yield conn
-        conn.execute("COMMIT;")
-    except Exception:
-        conn.execute("ROLLBACK;")
-        raise
-    finally:
-        conn.close()
+    return connection(DB_PATH, write=True)
+
+
+def _lock_users(conn, *ids):
+    for uid in sorted(set(ids)):
+        conn.execute(lock("SELECT id FROM users WHERE id = ?"), (uid,)).fetchone()
 
 
 init_db()
@@ -138,7 +161,7 @@ class MatchSubmitReq(BaseModel):
 class MarketListReq(BaseModel):
     user_id: str
     player_id: str
-    price_credits: int = Field(gt=0)
+    price_credits: int = Field(gt=0, le=1000000)
 
 
 class MarketBuyReq(BaseModel):
@@ -191,11 +214,15 @@ def register_user(req: RegisterReq) -> dict[str, Any]:
 
 @app.get("/wallet/{user_id}")
 def get_wallet(user_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
+    with connection(DB_PATH) as conn:
         user = _verify_user_token(conn, user_id, authorization)
         players = conn.execute("SELECT * FROM players WHERE owner_user_id = ?", (user_id,)).fetchall()
+        kits = conn.execute(
+            "SELECT d.id, d.dna FROM kit_designs d JOIN kit_licenses l ON l.kit_id = d.id WHERE l.owner_id = ?",
+            (user_id,),
+        ).fetchall()
         return {
+            "kits": [{"id": k["id"], "dna": json.loads(k["dna"])} for k in kits],
             "user_id": user["id"],
             "username": user["username"],
             "credits": user["credits"],
@@ -231,7 +258,7 @@ def submit_match_result(req: MatchSubmitReq) -> dict[str, Any]:
     now = int(time.time())
 
     with atomic_tx() as conn:
-        user = conn.execute("SELECT credits FROM users WHERE id = ?", (req.user_id,)).fetchone()
+        user = conn.execute(lock("SELECT credits FROM users WHERE id = ?"), (req.user_id,)).fetchone()
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
         try:
@@ -256,6 +283,7 @@ def list_player_for_sale(req: MarketListReq, authorization: str | None = Header(
 
     with atomic_tx() as conn:
         _verify_user_token(conn, req.user_id, authorization)
+        _lock_users(conn, req.user_id)
         player = conn.execute(
             "SELECT id, owner_user_id, status FROM players WHERE id = ?",
             (req.player_id,),
@@ -272,6 +300,9 @@ def list_player_for_sale(req: MarketListReq, authorization: str | None = Header(
         if owned_count <= 1:
             raise HTTPException(status_code=400, detail="Cannot list your last active player")
 
+        # Preserve previous receipts while allowing a sold player to be listed again.
+        conn.execute("INSERT INTO market_history SELECT * FROM market_listings WHERE player_id = ? AND status <> 'ACTIVE'", (req.player_id,))
+        conn.execute("DELETE FROM market_listings WHERE player_id = ? AND status <> 'ACTIVE'", (req.player_id,))
         conn.execute("UPDATE players SET status = 'IN_ESCROW' WHERE id = ?", (req.player_id,))
         conn.execute(
             "INSERT INTO market_listings (id, player_id, seller_user_id, price_credits, status, created_at) "
@@ -289,7 +320,7 @@ def buy_market_listing(req: MarketBuyReq, authorization: str | None = Header(def
     with atomic_tx() as conn:
         buyer = _verify_user_token(conn, req.buyer_user_id, authorization)
         listing = conn.execute(
-            "SELECT * FROM market_listings WHERE id = ? AND status = 'ACTIVE'",
+            lock("SELECT * FROM market_listings WHERE id = ? AND status = 'ACTIVE'"),
             (req.listing_id,),
         ).fetchone()
         if not listing:
@@ -297,6 +328,8 @@ def buy_market_listing(req: MarketBuyReq, authorization: str | None = Header(def
         if listing["seller_user_id"] == req.buyer_user_id:
             raise HTTPException(status_code=400, detail="Cannot buy your own listing")
 
+        _lock_users(conn, req.buyer_user_id, listing["seller_user_id"])
+        buyer = _verify_user_token(conn, req.buyer_user_id, authorization)
         seller = conn.execute("SELECT credits FROM users WHERE id = ?", (listing["seller_user_id"],)).fetchone()
         if not seller:
             raise HTTPException(status_code=404, detail="User not found")
@@ -342,6 +375,8 @@ def upgrade_stadium(req: StadiumUpgradeReq, authorization: str | None = Header(d
     with atomic_tx() as conn:
         user = _verify_user_token(conn, req.user_id, authorization)
 
+        _lock_users(conn, req.user_id)
+        user = _verify_user_token(conn, req.user_id, authorization)
         current_lvl = int(user[req.facility_key])
         if current_lvl >= 5:
             raise HTTPException(status_code=400, detail="Facility already at max level (5)")
@@ -368,6 +403,153 @@ def upgrade_stadium(req: StadiumUpgradeReq, authorization: str | None = Header(d
     return {"ok": True, "facility_key": req.facility_key, "new_level": new_lvl, "cost": cost}
 
 
+class KitDNA(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = True
+    primary: str = Field(pattern="^#[0-9a-fA-F]{6}$")
+    secondary: str = Field(pattern="^#[0-9a-fA-F]{6}$")
+    trim: str = Field(pattern="^#[0-9a-fA-F]{6}$")
+    shorts: str = Field(pattern="^#[0-9a-fA-F]{6}$")
+    socks: str = Field(pattern="^#[0-9a-fA-F]{6}$")
+    gk_base: str = Field(pattern="^#[0-9a-fA-F]{6}$")
+    gk_sec: str = Field(pattern="^#[0-9a-fA-F]{6}$")
+    pattern: Literal["solid", "stripes", "hoops", "sash", "half", "chevron", "gradient"]
+    collar: Literal["crew", "v_neck", "polo"]
+    crest: Literal["none", "shield", "diamond"]
+    sponsor: Literal["none", "solokick", "apex"]
+    density: Literal["4", "6", "8"]
+
+
+class KitPublish(BaseModel):
+    user_id: str
+    dna: KitDNA
+    price_credits: int = Field(ge=10, le=1000000, multiple_of=10)
+
+
+class UpgradePlayer(BaseModel):
+    user_id: str
+    player_id: str
+    attribute: Literal["speed", "pass", "dribble", "shot", "stamina", "tackling"]
+    idempotency_key: str = Field(min_length=1, max_length=96)
+
+
+def _charge(conn, uid, price, reason, key):
+    try:
+        conn.execute(
+            "INSERT INTO wallet_ledger (user_id, delta_credits, reason, idempotency_key, created_at) "
+            "VALUES (?, ?, ?, ?, ?)", (uid, -price, reason, key, int(time.time())),
+        )
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "Transaction already processed") from exc
+    result = conn.execute("UPDATE users SET credits = credits - ? WHERE id = ? AND credits >= ?",
+                          (price, uid, price))
+    if result.rowcount != 1:
+        raise HTTPException(402, "Insufficient credits")
+
+
+@app.post("/players/upgrade")
+def upgrade_player(req: UpgradePlayer, authorization: str | None = Header(default=None)):
+    with atomic_tx() as conn:
+        _verify_user_token(conn, req.user_id, authorization)
+        _lock_users(conn, req.user_id)
+        row = conn.execute(
+            "SELECT attributes_json FROM players WHERE id = ? AND owner_user_id = ? AND status = 'OWNED'",
+            (req.player_id, req.user_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "Player unavailable")
+        stats = json.loads(row["attributes_json"])
+        if stats[req.attribute] >= 99:
+            raise HTTPException(400, "Maximum level reached")
+        price = 50 + max(0, stats[req.attribute] - 50) * 8
+        _charge(conn, req.user_id, price, "PLAYER_UPGRADE", f"upgrade:{req.user_id}:{req.idempotency_key}")
+        stats[req.attribute] += 1
+        conn.execute("UPDATE players SET attributes_json = ? WHERE id = ?",
+                     (json.dumps(stats), req.player_id))
+    return {"attributes": stats, "cost": price}
+
+
+@app.get("/market")
+def market(user_id: str, authorization: str | None = Header(default=None)):
+    with connection(DB_PATH) as conn:
+        _verify_user_token(conn, user_id, authorization)
+        players = conn.execute(
+            "SELECT l.id,l.price_credits,l.seller_user_id,p.role,p.name,p.attributes_json "
+            "FROM market_listings l JOIN players p ON l.player_id=p.id "
+            "WHERE l.status='ACTIVE' ORDER BY l.created_at DESC,l.id"
+        ).fetchall()
+        kits = conn.execute(
+            "SELECT d.id,d.price,d.dna,d.creator_id,u.username,l.owner_id FROM kit_designs d "
+            "JOIN users u ON u.id=d.creator_id LEFT JOIN kit_licenses l "
+            "ON l.kit_id=d.id AND l.owner_id=? ORDER BY d.created_at DESC,d.id", (user_id,),
+        ).fetchall()
+        return {
+            "players": [dict(id=p["id"], price=p["price_credits"], mine=p["seller_user_id"] == user_id,
+                             name=p["name"], role=p["role"], attributes=json.loads(p["attributes_json"])) for p in players],
+            "kits": [dict(id=k["id"], price=k["price"], dna=json.loads(k["dna"]), creator=k["username"],
+                          mine=k["creator_id"] == user_id, owned=k["owner_id"] is not None) for k in kits],
+        }
+
+
+@app.post("/market/cancel")
+def cancel_listing(req: MarketBuyReq, authorization: str | None = Header(default=None)):
+    with atomic_tx() as conn:
+        _verify_user_token(conn, req.buyer_user_id, authorization)
+        listing = conn.execute(lock("SELECT player_id FROM market_listings WHERE id=? AND seller_user_id=? AND status='ACTIVE'"),
+                               (req.listing_id, req.buyer_user_id)).fetchone()
+        if not listing:
+            raise HTTPException(404, "Listing unavailable")
+        _lock_users(conn, req.buyer_user_id)
+        conn.execute("UPDATE market_listings SET status='CANCELLED' WHERE id=?", (req.listing_id,))
+        conn.execute("UPDATE players SET status='OWNED' WHERE id=?", (listing["player_id"],))
+    return {"ok": True}
+
+
+@app.post("/market/kits")
+def publish_kit(req: KitPublish, authorization: str | None = Header(default=None)):
+    data = req.dna.model_dump()
+    data["enabled"] = True
+    for key, value in data.items():
+        if isinstance(value, str) and value.startswith("#"):
+            data[key] = value.upper()
+    dna = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    kit_id = str(uuid.uuid4())
+    with atomic_tx() as conn:
+        _verify_user_token(conn, req.user_id, authorization)
+        try:
+            conn.execute("INSERT INTO kit_designs (id,creator_id,dna,price,created_at) VALUES (?,?,?,?,?)",
+                         (kit_id, req.user_id, dna, req.price_credits, int(time.time())))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "This design is already listed") from exc
+    return {"id": kit_id}
+
+
+@app.post("/market/kits/buy")
+def buy_kit(req: MarketBuyReq, authorization: str | None = Header(default=None)):
+    uid = req.buyer_user_id
+    with atomic_tx() as conn:
+        _verify_user_token(conn, uid, authorization)
+        kit = conn.execute("SELECT * FROM kit_designs WHERE id=?", (req.listing_id,)).fetchone()
+        if not kit or kit["creator_id"] == uid:
+            raise HTTPException(400, "Choose another creator's kit")
+        creator = kit["creator_id"]
+        _lock_users(conn, creator, uid)
+        price = kit["price"]
+        royalty = price * 7 // 10
+        now = int(time.time())
+        try:
+            conn.execute("INSERT INTO kit_licenses (kit_id,owner_id,paid,royalty,created_at) VALUES (?,?,?,?,?)",
+                         (kit["id"], uid, price, royalty, now))
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "Kit already owned") from exc
+        key = f"kit:{uid}:{req.idempotency_key}"
+        _charge(conn, uid, price, "KIT_BUY", key)
+        conn.execute("UPDATE users SET credits=credits+? WHERE id=?", (royalty, creator))
+        conn.execute("INSERT INTO wallet_ledger (user_id,delta_credits,reason,idempotency_key,created_at) "
+                     "VALUES (?,?,'KIT_ROYALTY',?,?)", (creator, royalty, "royalty:" + key, now))
+    return {"price_paid": price, "creator_royalty": royalty, "fee": price - royalty}
+
+
 class AvatarGenerateReq(BaseModel):
     user_id: str
     front_image_b64: str = Field(min_length=4, max_length=3_000_000)
@@ -380,8 +562,7 @@ _AVATAR_SLOTS = threading.BoundedSemaphore(2)
 
 
 def _avatar_owner(user_id, authorization):
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
+    with connection(DB_PATH) as conn:
         _verify_user_token(conn, user_id, authorization)
 
 

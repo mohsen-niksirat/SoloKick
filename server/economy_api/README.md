@@ -1,6 +1,35 @@
 # SoloKick Authoritative Economy API (`server/economy_api`)
 
-Lightweight FastAPI + SQLite ACID backend scaffold (1-line swap to PostgreSQL) for anti-crack online economy, HMAC-SHA256 match settlement, atomic Escrow P2P player trading, and stadium upgrades.
+FastAPI supports PostgreSQL and a local SQLite development database.
+It handles player upgrades and transfers, kit licenses, HMAC-SHA256 match settlement and stadium upgrades.
+
+## Online market in 2.5.0
+
+From this directory, install requirements.txt with Python 3.10 in a virtual environment.
+Set SOLOKICK_DATABASE_URL to a PostgreSQL connection URI for a dedicated database.
+Use a role with permission to create tables in its schema. Keep the URI on the server.
+If the variable is empty the service opens SQLite instead. Existing SQLite data stays separate.
+
+On Windows, start-market.cmd creates its own virtual environment and binds to loopback.
+It requires SOLOKICK_DATABASE_URL. For a local SQLite demo use the quick run below.
+For Android USB testing, run `adb reverse tcp:8000 tcp:8000` on the development PC.
+Select Market and connect to `http://127.0.0.1:8000` or enter a hosted HTTPS endpoint.
+Use `adb reverse --remove tcp:8000` after testing.
+
+The first connection creates a club. The token is stored locally per endpoint.
+Clearing app data can lose access. There is no account recovery flow yet.
+Local credits and online club credits are independent. Local match rewards stay local.
+
+- Select a stat and upgrade an owned player. List locks the player until purchase or cancellation.
+  Player sales retain the 5% transfer fee.
+- Customize a kit in Look, then publish it in Market. Buyers receive a reusable license.
+  Each license pays the designer 70% and removes 30% from circulation.
+- Select Play or equip a kit before entering a match. Go Offline returns to the local roster.
+
+Run `python -m pip install pytest httpx` then `python -m pytest test_economy_api.py`.
+Tests default to temporary SQLite. For PostgreSQL set SOLOKICK_TEST_POSTGRES to a test
+database URI with schema creation permission. The suite creates and drops its own schema.
+
 
 ## Quick Run
 ```bash

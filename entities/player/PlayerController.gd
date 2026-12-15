@@ -43,6 +43,7 @@ var _kick_anim_timer: float = 0.0
 var _volley_anim_timer: float = 0.0
 var _header_timer: float = 0.0
 var _celebrate_timer: float = 0.0
+var _motion := preload("res://entities/player/CelebrationMotion.gd").new()
 var _prev_pos: Vector3 = Vector3.ZERO
 var _appearance_applied: bool = false
 var _loaded_model_path: String = ""
@@ -152,8 +153,20 @@ func _physics_process(delta: float) -> void:
 	_update_procedural_anim(delta, horiz_speed)
 
 
-func trigger_celebration(duration: float = 1.4) -> void:
-	_celebrate_timer = duration
+func trigger_celebration(duration: float = 1.4, style: String = "") -> void:
+	if _visuals == null:
+		return
+	stop_celebration()
+	if style.is_empty():
+		style = str(ProfileManager.inventory.get("celebration", "SiuJump")) if is_human else "SiuJump"
+	_motion.start(_visuals, _skeleton, _anim_player, style, duration)
+	_celebrate_timer = _motion.duration
+
+
+func stop_celebration() -> void:
+	if _celebrate_timer > 0.0:
+		_motion.finish(_visuals)
+		_celebrate_timer = 0.0
 
 
 func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
@@ -174,18 +187,11 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		return
 
 	if _celebrate_timer > 0.0:
-		_celebrate_timer = maxf(0.0, _celebrate_timer - delta)
-		_visuals.position.y = absf(sin(_celebrate_timer * 9.0)) * 0.45
-		_visuals.rotation.x = 0.0
-		_visuals.rotation.z = 0.0
-		rotation.y += 5.0 * delta
-		var c_blend: float = clampf(delta * 16.0, 0.0, 1.0)
-		if _left_arm != null:
-			_left_arm.rotation.x = lerpf(_left_arm.rotation.x, -2.4, c_blend)
-			_left_arm.rotation.z = lerpf(_left_arm.rotation.z, -0.35, c_blend)
-		if _right_arm != null:
-			_right_arm.rotation.x = lerpf(_right_arm.rotation.x, -2.4, c_blend)
-			_right_arm.rotation.z = lerpf(_right_arm.rotation.z, 0.35, c_blend)
+		if delta >= _celebrate_timer:
+			stop_celebration()
+		else:
+			_celebrate_timer -= delta
+			_motion.pose(_visuals, 1.0 - _celebrate_timer / _motion.duration)
 		return
 
 	if _anim_player != null:
@@ -494,6 +500,7 @@ func _apply_scanned_face(id: String) -> void:
 
 
 func apply_appearance(dna: Dictionary) -> void:
+	stop_celebration()
 	_appearance_applied = true
 	_last_dna = dna.duplicate(true)
 	if _visuals == null:
@@ -1125,6 +1132,7 @@ func _generate_random_bot_dna() -> Dictionary:
 
 
 func reset_for_kickoff() -> void:
+	stop_celebration()
 	velocity = Vector3.ZERO
 	_shoot_buffer_timer = 0.0
 	_tackle_timer = 0.0

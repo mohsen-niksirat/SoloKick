@@ -724,6 +724,8 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 			won_league = bool(lres.get("champion", false))
 			if won_league:
 				reward_text += "\nLEAGUE CHAMPION! +%d CR" % int(lres.get("bonus_credits", 500))
+				if not str(lres.get("celebration_reward", "")).is_empty():
+					reward_text += "  + " + str(lres.celebration_reward)
 			else:
 				reward_text += "\nLeague S%d — PTS: %d (Match %d/5)" % [
 					int(lres.get("season", 1)),

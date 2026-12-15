@@ -7,17 +7,27 @@ const MAX_SLOTS: int = 10 # Online Multiplayer is fixed 5v5 (slots 0..4 Blue, 5.
 var is_online_mode: bool = false
 var is_dedicated_server: bool = false
 var peer_to_slot: Dictionary = {}   # peer_id (int) -> slot_index (0..9)
+signal celebration_received(slot: int, style: String)
 var slot_profiles: Dictionary = {}  # slot_index (int) -> profile Dictionary
 var pending_inputs: Dictionary = {} # peer_id (int) -> PlayerCommand Dictionary
 
 
+var _lobby_refresh_pending := false
+
+
 func _ready() -> void:
+	# Inputs and snapshots always go through the authority.
+	if multiplayer is SceneMultiplayer:
+		multiplayer.server_relay = false
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 
+	if OS.has_feature("thermal_probe") and OS.is_debug_build():
+		call_deferred("_start_thermal_probe")
+		return
 	var args: PackedStringArray = OS.get_cmdline_user_args() + OS.get_cmdline_args()
 	if "--server" in args:
 		is_dedicated_server = true
@@ -27,6 +37,30 @@ func _ready() -> void:
 			call_deferred("_start_dedicated_server_match")
 		else:
 			push_error("[NetworkManager] Failed to start dedicated server: %s" % error_string(err))
+
+
+func _start_thermal_probe() -> void:
+	DisplayServer.screen_set_keep_on(true)
+	GameManager.team_size = 11
+	get_tree().change_scene_to_file("res://levels/MainMatch.tscn")
+	await get_tree().scene_changed
+	var game := get_tree().current_scene
+	GameManager.match_time_left = 7200.0
+	var start := Time.get_ticks_msec()
+	var frames := Engine.get_frames_drawn()
+	var previous := start
+	print("SK_THERMAL start players=", game.all_players.size())
+	while Time.get_ticks_msec() - start < 1800000:
+		await get_tree().create_timer(15, true, false, true).timeout
+		if not is_instance_valid(game):
+			break
+		var now := Time.get_ticks_msec()
+		var fps := 1000.0 * (Engine.get_frames_drawn() - frames) / maxi(1, now - previous)
+		print("SK_THERMAL seconds=%d fps=%.2f score=%d-%d" % [(now - start) / 1000, fps, GameManager.score_blue, GameManager.score_red])
+		frames = Engine.get_frames_drawn()
+		previous = now
+	print("SK_THERMAL done")
+	get_tree().quit()
 
 
 func _start_dedicated_server_match() -> void:
@@ -118,10 +152,11 @@ func _find_first_free_slot() -> int:
 const KitBaker = preload("res://core/KitBaker.gd")
 
 func lobby_profile() -> Dictionary:
-	var profile := ProfileManager.get_active_profile().duplicate(true)
+	var profile := EconomyGateway.match_profile().duplicate(true)
 	for field in ["face_id", "pre_scan_tone", "pre_scan_model"]:
 		profile.appearance.erase(field)
-	profile.kit = ProfileManager.match_kit()
+	profile.kit = EconomyGateway.match_kit()
+	profile.celebration = ProfileManager.inventory.get("celebration", "SiuJump")
 	return profile
 
 
@@ -160,6 +195,16 @@ func _on_peer_disconnected(id: int) -> void:
 		peer_to_slot.erase(id)
 		slot_profiles.erase(freed_slot)
 		EventBus.peer_bot_backfill.emit(freed_slot)
+		# ENet may deliver several disconnects in one poll. Broadcast after all
+		# of those peers have been removed from the transport.
+		if not _lobby_refresh_pending:
+			_lobby_refresh_pending = true
+			_refresh_after_disconnect.call_deferred()
+
+
+func _refresh_after_disconnect() -> void:
+	_lobby_refresh_pending = false
+	if is_online() and multiplayer.is_server():
 		sync_lobby_state.rpc(peer_to_slot, slot_profiles)
 
 
@@ -212,6 +257,11 @@ func submit_client_input(cmd_dict: Dictionary) -> void:
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	if sender_id > 0:
 		pending_inputs[sender_id] = cmd_dict
+
+
+@rpc("authority", "call_local", "reliable")
+func receive_celebration(slot: int, style: String) -> void:
+	celebration_received.emit(slot, style)
 
 
 @rpc("authority", "unreliable_ordered")

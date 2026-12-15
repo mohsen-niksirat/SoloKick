@@ -6,6 +6,27 @@ const MYSTERY_PACK_COST: int = 150
 var server_url: String = "" # Empty = Offline Career; e.g. "http://127.0.0.1:8000" = Online Server mode
 
 
+var market := preload("res://core/OnlineMarket.gd").new()
+
+
+func _ready() -> void:
+	add_child(market)
+
+
+func match_profile() -> Dictionary:
+	var player := market.player()
+	if is_server_mode() and not player.is_empty():
+		return player
+	return ProfileManager.get_active_profile()
+
+
+func match_kit() -> Dictionary:
+	var design := market.kit()
+	if is_server_mode() and not design.is_empty():
+		return preload("res://core/KitBaker.gd").normalize(design)
+	return ProfileManager.match_kit()
+
+
 func is_server_mode() -> bool:
 	return not server_url.strip_edges().is_empty()
 

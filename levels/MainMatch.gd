@@ -41,6 +41,7 @@ var _goal_celebration_active: bool = false
 var _kickoff_team: int = MatchRules.TEAM_BLUE
 
 var _replay_buffer: Array = []
+var _celebrating_player: PlayerController
 var _replay_rec_timer: float = 0.0
 var _is_playing_replay: bool = false
 var _replay_playback_frames: Array = []
@@ -71,7 +72,7 @@ func _prepare_kits() -> void:
 		home = NetworkManager.team_kit(0, home)
 		away = NetworkManager.team_kit(5, away)
 	else:
-		home = ProfileManager.match_kit()
+		home = EconomyGateway.match_kit()
 	for data in KitBaker.resolve_teams(home, away):
 		team_materials.append(KitBaker.materials(self, data))
 
@@ -85,12 +86,16 @@ func _ready() -> void:
 
 	_prepare_kits()
 	_spawn_teams()
+	if OS.has_feature("thermal_probe") and OS.is_debug_build():
+		human_player.set("is_human", false)
+		human_player = null
 	if _is_server:
 		_setup_ai()
 	_wire_ui_and_camera()
 
 	if EventBus.has_signal("kickoff_reset"):
 		EventBus.kickoff_reset.connect(_reset_positions_for_kickoff)
+	NetworkManager.celebration_received.connect(_play_network_celebration)
 	if EventBus.has_signal("goal_scored"):
 		EventBus.goal_scored.connect(_on_goal_scored)
 	if EventBus.has_signal("match_ended"):
@@ -119,7 +124,7 @@ func _ready() -> void:
 		GameManager.start_match()
 
 func _spawn_teams() -> void:
-	var profile: Dictionary = ProfileManager.get_active_profile() if ProfileManager != null else {}
+	var profile: Dictionary = EconomyGateway.match_profile()
 	var human_role: String = str(profile.get("role", "FWD"))
 	var human_attrs: Dictionary = profile.get("attributes", {})
 
@@ -281,7 +286,7 @@ func _apply_slot_stats(p: Node3D, slot_idx: int, offline_attrs: Dictionary, is_o
 				p.apply_appearance(dna)
 	elif not _is_online and is_offline_human:
 		if ProfileManager != null:
-			var active_prof: Dictionary = ProfileManager.get_active_profile()
+			var active_prof: Dictionary = EconomyGateway.match_profile()
 			var eff_attrs: Dictionary = ProfileManager.get_effective_attributes(active_prof) if ProfileManager.has_method("get_effective_attributes") else offline_attrs
 			if not eff_attrs.is_empty():
 				p.set("stats", PlayerStats.from_dict(eff_attrs))
@@ -348,6 +353,8 @@ func _wire_ui_and_camera() -> void:
 			match_hud.set_match_refs(human_player, blue_players, red_players, ball)
 
 func _physics_process(delta: float) -> void:
+	if _is_online and not NetworkManager.is_online():
+		return
 	if _is_online and not _is_server:
 		_process_online_client(delta)
 		return
@@ -475,7 +482,7 @@ func _physics_process(delta: float) -> void:
 func _process_online_client(delta: float) -> void:
 	_input_send_timer -= delta
 	if _input_send_timer <= 0.0:
-		_input_send_timer = INPUT_SEND_INTERVAL
+		_input_send_timer += INPUT_SEND_INTERVAL
 		if touch_controls != null and NetworkManager != null:
 			var cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
 			_apply_human_context(cmd, human_player)
@@ -529,7 +536,7 @@ func _tick_server_snapshot(delta: float) -> void:
 	_snapshot_timer -= delta
 	if _snapshot_timer > 0.0:
 		return
-	_snapshot_timer = SNAPSHOT_INTERVAL
+	_snapshot_timer += SNAPSHOT_INTERVAL
 	if NetworkManager == null:
 		return
 
@@ -778,6 +785,11 @@ func _unhandled_input(event: InputEvent) -> void:
 func _exit_tree() -> void:
 	Engine.time_scale = 1.0
 
+func _play_network_celebration(slot: int, style: String) -> void:
+	if _is_online and slot >= 0 and slot < all_players.size() and is_instance_valid(all_players[slot]):
+		all_players[slot].trigger_celebration(1.4, style)
+
+
 func _on_goal_scored(scoring_team: int) -> void:
 	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
 		var kicker_team: int = int(GameManager.get("penalty_kicker_team"))
@@ -798,8 +810,16 @@ func _on_goal_scored(scoring_team: int) -> void:
 		camera_rig.trigger_goal_zoom(1.1)
 	if ball != null:
 		var scorer: Variant = ball.get("last_touch_player")
-		if scorer != null and is_instance_valid(scorer) and scorer.has_method("trigger_celebration"):
-			scorer.trigger_celebration(1.4)
+		if scorer != null and is_instance_valid(scorer) and scorer.has_method("trigger_celebration") and scorer.team == scoring_team:
+			if _is_online:
+				if _is_server and NetworkManager.is_online():
+					var slot := int(scorer.net_slot_id)
+					var style := str(NetworkManager.slot_profiles.get(slot, {}).get("celebration", "SiuJump"))
+					NetworkManager.receive_celebration.rpc(slot, style)
+			elif not _is_practice and _replay_buffer.size() >= 6:
+				_celebrating_player = scorer
+			else:
+				scorer.trigger_celebration(1.4)
 	if not _is_online and get_tree() != null:
 		Engine.time_scale = 0.35
 		get_tree().create_timer(0.65, true, false, true).timeout.connect(func(): Engine.time_scale = 1.0)
@@ -812,7 +832,7 @@ func _on_goal_scored(scoring_team: int) -> void:
 				EventBus.match_event.emit("⚽ %d KM/H FINISH!" % kmh, Color(0.32, 0.95, 0.62))
 	if not _is_online and not _is_practice and _replay_buffer.size() >= 6:
 		_start_goal_replay(scoring_team)
-		GameManager.extend_goal_pause((_replay_playback_frames.size() + 1) * REPLAY_SAMPLE_INTERVAL)
+		GameManager.extend_goal_pause((_replay_playback_frames.size() + 1) * REPLAY_SAMPLE_INTERVAL + 1.5)
 	if scoring_team == MatchRules.TEAM_BLUE and ball != null and human_player != null:
 		if ball.get("last_touch_player") == human_player:
 			human_goals_scored += 1
@@ -882,6 +902,9 @@ func _stop_goal_replay() -> void:
 	if not _is_playing_replay:
 		return
 	_is_playing_replay = false
+	if is_instance_valid(_celebrating_player):
+		_celebrating_player.trigger_celebration(1.4)
+		_celebrating_player = null
 	_replay_playback_frames.clear()
 	ball.set_physics_process(true)
 	if camera_rig != null:

@@ -227,8 +227,29 @@ func _normalize_stadium(raw: Variant) -> Dictionary:
 	return base
 
 
+const Celebrations = preload("res://entities/player/CelebrationMotion.gd")
+
+
+func equip_celebration(style: String) -> bool:
+	if not Celebrations.PRICES.has(style):
+		return false
+	var owned: Array = inventory.get("owned_celebrations", ["SiuJump"])
+	if style not in owned:
+		var price := int(Celebrations.PRICES[style])
+		if wallet_credits < price:
+			return false
+		wallet_credits -= price
+		owned.append(style)
+	inventory.owned_celebrations = owned
+	inventory.celebration = style
+	save_profiles()
+	return true
+
+
 func _default_inventory() -> Dictionary:
 	return {
+		"owned_celebrations": ["SiuJump"],
+		"celebration": "SiuJump",
 		"owned_balls": ["classic"],
 		"equipped_ball": "classic",
 		"owned_kits": ["blue_classic"],
@@ -243,6 +264,13 @@ func _normalize_inventory(raw: Variant) -> Dictionary:
 	if typeof(raw) != TYPE_DICTIONARY:
 		return base
 	var d: Dictionary = raw
+	var dances: Variant = d.get("owned_celebrations", [])
+	if dances is Array:
+		for style in Celebrations.PRICES:
+			if style in dances and style not in base.owned_celebrations:
+				base.owned_celebrations.append(style)
+	if d.get("celebration") in base.owned_celebrations:
+		base.celebration = d.celebration
 	var balls_raw: Variant = d.get("owned_balls", ["classic"])
 	var balls: Array = []
 	if typeof(balls_raw) == TYPE_ARRAY:
@@ -663,6 +691,7 @@ func record_league_match(gf: int, ga: int) -> Dictionary:
 
 	var season_finished: bool = false
 	var champion: bool = false
+	var celebration_reward := ""
 	var bonus_credits: int = 0
 
 	if int(league["matchday"]) > total_md:
@@ -671,6 +700,11 @@ func record_league_match(gf: int, ga: int) -> Dictionary:
 			champion = true
 			bonus_credits = 500
 			wallet_credits += bonus_credits
+			for style in Celebrations.PRICES:
+				if style not in inventory.owned_celebrations:
+					inventory.owned_celebrations.append(style)
+					celebration_reward = Celebrations.TITLES[style]
+					break
 		league["season"] = current_season + 1
 		league["matchday"] = 1
 		league["points"] = 0
@@ -685,6 +719,7 @@ func record_league_match(gf: int, ga: int) -> Dictionary:
 		"season_finished": season_finished,
 		"champion": champion,
 		"bonus_credits": bonus_credits,
+		"celebration_reward": celebration_reward,
 		"points": final_points,
 		"matchday": int(league["matchday"]),
 		"season": int(league["season"]),
