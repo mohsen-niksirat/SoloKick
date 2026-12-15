@@ -784,7 +784,92 @@ func _check_team_shape(game: Variant) -> void:
 	match_ball.release()
 
 
+func _check_combinations(game: Variant) -> void:
+	var side: Variant = game.red_tactics
+	var ball: Variant = game.ball
+	var red: Array = game.red_players
+	var blue: Array = game.blue_players
+	var saved := {}
+	for p in red + blue:
+		saved[p] = [p.position,p.velocity]
+		p.velocity = Vector3.ZERO
+	var initial := [ball.position,ball.owner_player,ball.last_kicker,ball.intended_receiver]
+	var a: Variant = red[2]
+	var b: Variant = red[3]
+	var c: Variant = red[4]
+	side.teammates = [a,b]
+	side.opponents = [blue[1]]
+	a.position = Vector3(-4,0,0)
+	b.position = Vector3(0,0,2)
+	blue[1].position = Vector3(-4,0,3)
+	ball.position = a.position
+	ball.owner_player = null
+	ball.last_kicker = a
+	ball.intended_receiver = b
+	side._track_pass(0.016)
+	expect(side.get_formation_anchor(a).z > b.position.z, "2v1 passer runs beyond wall")
+	ball.owner_player = b
+	ball.intended_receiver = null
+	ball.position = b.position
+	a.position = Vector3(-4,0,6)
+	side._track_pass(0.016)
+	expect(side.get_best_pass_target(b) == a and side.combination_score(b,a)>0, "2v1 wall returns through clear lane")
+	blue[1].position = Vector3(-2,0,4)
+	expect(side.get_best_pass_target(b) == null, "blocked return lane rejected")
+	side._on_kickoff_reset()
+	side.teammates = [a,b,c]
+	side.opponents = [blue[1],blue[2]]
+	blue[2].position = Vector3(1,0,-3)
+	a.position = Vector3(-4,0,0)
+	c.position = Vector3(4,0,3)
+	ball.owner_player = null
+	ball.intended_receiver = b
+	side._track_pass(0.016)
+	expect(side.third == c and side.get_formation_anchor(c).x > 0 and side.get_formation_anchor(c).z > 6, "3v2 third runner opens opposite channel")
+	ball.owner_player = b
+	ball.intended_receiver = null
+	a.position = Vector3(-4,0,6)
+	c.position = Vector3(4,0,6)
+	expect(side.get_best_pass_target(b) == c, "3v2 blocked wall releases third player")
+	ball.owner_player = blue[1]
+	side._track_pass(0.016)
+	expect(side.runs.is_empty(), "interception cancels both runs")
+	side.teammates = [a,b]
+	a.position = Vector3(7,0,side.get_opp_goal_z()-2)
+	b.position = a.position + Vector3(-7,0,-3)
+	expect(side.get_best_pass_target(a)==b and side.combination_score(a,b)==10, "cutback finds central finisher")
+	a.position = Vector3(8,0,0)
+	b.position = Vector3(-6,0,1)
+	blue[1].position = Vector3(8,0,2)
+	expect(side.get_best_pass_target(a)==b and side.combination_score(a,b)==6, "pressure triggers weak-side switch")
+	side.teammates = red
+	side.opponents = blue
+	var goal := Vector3(0,0,side.get_own_goal_z())
+	for p in blue:
+		p.position = Vector3.ZERO
+	blue[1].position = goal + Vector3(7,0,6)
+	blue[2].position = goal + Vector3(-4,0,5)
+	side.presser_player = red[1]
+	side.cover = null
+	a.position = goal + Vector3(-5,0,4)
+	b.position = goal + Vector3(5,0,4)
+	side._assign_marker(blue[1].position)
+	expect(side.marker == a and side.get_formation_anchor(a).z < blue[2].position.z, "marker stays goal-side")
+	blue[2].position.x = 4
+	side._assign_marker(blue[1].position)
+	expect(side.marker == b, "crossing runner handed to nearer midfielder")
+	for p in saved:
+		p.position = saved[p][0]
+		p.velocity = saved[p][1]
+	ball.position = initial[0]
+	ball.owner_player = initial[1]
+	ball.last_kicker = initial[2]
+	ball.intended_receiver = initial[3]
+	side._on_kickoff_reset()
+
+
 func _check_small_sided(game: Variant) -> void:
+	_check_combinations(game)
 	var side: Variant = game.red_tactics
 	var ball: Variant = game.ball
 	var original: Vector3 = ball.position

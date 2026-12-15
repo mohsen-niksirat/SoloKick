@@ -339,7 +339,8 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 			if player_ref.role == "FWD" and gain < 2.0 and goal_depth < 14.0:
 				should_pass = false
 		var open_break := small and goal_depth < 13.0 and absf(my_pos.x)<5.5 and not _is_opponent_close(2.5)
-		if requested or square or (not shooting_lane and not open_break and should_pass):
+		var pattern := tactical_brain.combination_score(player_ref, mate)
+		if requested or square or pattern >= 10 or (not shooting_lane and not open_break and (should_pass or pattern > 0)):
 			player_ref.pass_receiver = mate
 			_aim_dir = to_mate.normalized()
 			_want_pass = true

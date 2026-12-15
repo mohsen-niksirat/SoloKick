@@ -33,7 +33,91 @@ func _on_pass_requested(requester: Node) -> void:
 		pass_request_target = requester as Node3D
 		pass_request_timer = 1.5
 
+var wall: Node3D
+var passer: Node3D
+var third: Node3D
+var runs: Dictionary = {}
+var combination_left := 0.0
+var marker: Node3D
+var threat: Node3D
+
+
+func _clear_runs() -> void:
+	wall = null
+	passer = null
+	third = null
+	runs.clear()
+	combination_left = 0.0
+
+
+func _track_pass(delta: float) -> void:
+	var owner: Node3D = ball_ref.owner_player
+	var target: Node3D = ball_ref.intended_receiver
+	var kicker: Node3D = ball_ref.last_kicker
+	if wall != null:
+		combination_left -= delta
+		if combination_left <= 0 or (owner != null and owner != wall) or (owner == null and (target != wall or kicker != passer)):
+			_clear_runs()
+	if owner != null or target == null or kicker == null or wall != null:
+		return
+	if kicker.team != team or target.team != team or kicker.role in ["DEF","GK"]:
+		return
+	var origin := kicker.global_position
+	var end := target.global_position
+	var attack := get_attack_dir_z()
+	if origin.distance_to(end) > 11.0 or (end.z-origin.z)*attack < -3.0:
+		return
+	passer = kicker
+	wall = target
+	combination_left = 1.85
+	var side := signf(origin.x-end.x) if absf(origin.x-end.x)>0.5 else attack
+	runs[passer] = Vector3(end.x+side*4.0,0,end.z+attack*5.2)
+	var far := Vector3(end.x-side*5.0,0,end.z+attack*6.5)
+	var cost := 10.0
+	for p in teammates:
+		if p == passer or p == wall or p.role in ["GK","DEF"] or p.is_human:
+			continue
+		var distance: float = p.global_position.distance_to(far)
+		if distance < cost:
+			third = p
+			cost = distance
+	if third != null:
+		runs[third] = far
+
+
+func _assign_marker(pos: Vector3) -> void:
+	var old := marker
+	marker = null
+	threat = null
+	var goal := Vector3(0,0,get_own_goal_z())
+	if attacking or pos.distance_to(goal)>16.0:
+		return
+	var danger := 11.0
+	for opp in opponents:
+		if opp == ball_ref.owner_player or opp.role == "GK":
+			continue
+		var d: float = opp.global_position.distance_to(goal)
+		if d < danger:
+			threat = opp
+			danger = d
+	if threat == null:
+		return
+	var best := 14.0
+	for mate in teammates:
+		if mate == presser_player or mate == cover or mate.is_human or mate.role in ["GK","FWD"]:
+			continue
+		var cost: float = mate.global_position.distance_to(threat.global_position)
+		if mate == old:
+			cost -= 1.5
+		if cost < best:
+			best = cost
+			marker = mate
+
+
 func _on_kickoff_reset() -> void:
+	_clear_runs()
+	marker = null
+	threat = null
 	presser_player = null
 	pass_request_target = null
 	pass_request_timer = 0.0
@@ -45,6 +129,8 @@ func _on_kickoff_reset() -> void:
 
 func _physics_process(delta: float) -> void:
 
+	if ball_ref != null:
+		_track_pass(delta)
 	if pass_request_timer > 0.0:
 		pass_request_timer -= delta
 		if pass_request_timer <= 0.0:
@@ -89,6 +175,7 @@ func _update_presser() -> void:
 
 	presser_player = best_player
 	_assign_unit(ball_pos)
+	_assign_marker(ball_pos)
 	# In a low block, wait for the carrier to cross the pressing line.
 	if mentality < 0 and ball_ref.owner_player != null and not attacking and ball_pos.z * get_attack_dir_z() > _get_pitch_len() * 0.12:
 		presser_player = null
@@ -242,7 +329,34 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 			depth = minf(depth, half_l * 0.08)
 	elif not attacking and role == "CDM":
 		x *= 0.55
+	if runs.has(player) and (ball_ref.owner_player == wall or ball_ref.intended_receiver == wall):
+		x = runs[player].x
+		depth = runs[player].z * attack
+	elif player == marker and threat != null and not attacking:
+		var point := threat.global_position.move_toward(Vector3(0,0,get_own_goal_z()),1.15)
+		x = point.x
+		depth = point.z * attack
 	return Vector3(clampf(x, 1.2-half_w, half_w-1.2), 0, attack * clampf(depth, 2.6-half_l, half_l-2.6))
+
+
+func combination_score(carrier: Node3D, mate: Node3D) -> float:
+	var start := carrier.global_position
+	var end := mate.global_position
+	var gain := (end.z-start.z)*get_attack_dir_z()
+	if carrier == wall and runs.has(mate) and gain > 1.2 and start.distance_to(end)<12:
+		return 7.0 if mate == passer else 5.0
+	if absf(start.z-get_opp_goal_z())<7 and absf(start.x)>4 and absf(end.x)<3.8 and gain > -4.5:
+		return 10.0
+	if absf(start.x)>_get_pitch_wid()*0.25 and start.x*end.x<0 and absf(end.x)>_get_pitch_wid()*0.18 and gain > -1:
+		var pressure := false
+		for opp in opponents:
+			if opp.global_position.distance_to(end)<3.5:
+				return 0.0
+			if opp.global_position.distance_to(start)<3:
+				pressure = true
+		if pressure:
+			return 6.0
+	return 0.0
 
 
 func get_best_pass_target(carrier: Node3D) -> Node3D:
@@ -273,6 +387,7 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 			score -= maxf(0.0,dist-11.0)*1.45
 			if progress < -2.0 and carrier.role == "FWD":
 				score -= 2.5
+		score += combination_score(carrier, mate)
 		if mate == pass_request_target:
 			score += 20
 		elif mate == runner or mate == support:

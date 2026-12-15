@@ -1,5 +1,22 @@
 # SoloKick · Offline roadmap
 
+## 2.6.2 · Combination play
+
+Short midfield and forward passes start a 1.85 s run beyond the receiver.
+A third runner can attack the other channel. Losing the ball clears the runs.
+The receiver scores open returns and third-player options after checking
+the pass corridor. Pressure on a flank can trigger a switch to an unmarked
+teammate. A wide carrier near goal can cut back to a central finisher.
+Near the defending goal, a free midfielder or defender tracks the closest
+off-ball threat. A 1.5 m preference for the current marker limits handoffs.
+
+Run `godot --headless --path . --script res://test/solokick_check.gd`.
+The ten new checks use staged positions and inspect targets and anchors.
+They do not measure completed combinations in live play.
+In 10 paired 5v5 trials of up to 720 ticks, blue/red shots were 12/14,
+goals 1/1, final-third entries 20/34 and turnovers 120/120.
+Repeat over full matches before tuning for side bias.
+
 ## 2.6.1 · Attacks and stadiums
 
 [Results from 30 paired starts per format and preview checks](2.6.1-validation.md).
