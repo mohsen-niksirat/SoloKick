@@ -29,6 +29,7 @@ var _countdown_active: bool = false
 var _countdown_timer: float = 0.0
 var _last_countdown_sec: int = -1
 
+var drill: RefCounted
 var _practice_reset_timer: float = 0.0
 var _set_piece_timer: float = 0.0
 var _pending_set_piece: Dictionary = {}
@@ -135,6 +136,9 @@ func _ready() -> void:
 			if EventBus.has_signal("world_snapshot_received"):
 				EventBus.world_snapshot_received.connect(_on_world_snapshot_received)
 
+	if _is_practice and GameManager.drill!=0:
+		drill = preload("res://levels/PracticeDrill.gd").new()
+		drill.setup(self,GameManager.drill)
 	if _is_server and GameManager != null and GameManager.has_method("start_match"):
 		GameManager.start_match()
 
@@ -151,7 +155,7 @@ func _spawn_teams() -> void:
 		human_player = p_hum
 		_apply_slot_stats(p_hum, 0, human_attrs, true)
 
-		var p_gk: Node3D = _spawn_player(MatchRules.TEAM_RED, "GK", Vector3(0.0, 0.5, -18.5), false, "Red_Practice_GK", 5, 0)
+		var p_gk: Node3D = _spawn_player(MatchRules.TEAM_RED, "GK", Vector3(0.0, 0.5, -GameManager.get_pitch_length()*0.5+1.5), false, "Red_Practice_GK", 5, 0)
 		red_players.append(p_gk)
 		all_players.append(p_gk)
 		return
@@ -448,6 +452,8 @@ func _setup_ai() -> void:
 	red_tactics.name = "RedTacticalBrain"
 	ai_container.add_child(red_tactics)
 	red_tactics.setup(MatchRules.TEAM_RED, red_players, blue_players, ball)
+	if not _is_online and not _is_boss_duel and not _is_practice:
+		red_tactics.rival_style = ProfileManager.STYLES[ProfileManager.rival_index()]
 
 	# Create a PlayerAIBrain for every slot so any online peer disconnect can instantly backfill to AI
 	for slot_idx in range(all_players.size()):
@@ -495,6 +501,8 @@ func _physics_process(delta: float) -> void:
 			_reset_positions_for_kickoff()
 		return
 
+	if drill and drill.tick(delta):
+		return
 	# Set piece (Corner Kick / Goal Kick) brief pause & placement
 	if _set_piece_timer > 0.0:
 		_set_piece_timer -= delta
@@ -578,6 +586,8 @@ func _physics_process(delta: float) -> void:
 						human_player.ignite_on_fire(12.0)
 			if human_player.has_method("apply_command"):
 				human_player.apply_command(human_cmd, delta)
+				if drill and GameManager.drill==2 and not drill.attempt and human_player.shot_attempts>drill.baseline:
+					drill.tick(0)
 
 		_step_bots(ai_brains,delta)
 	else:
@@ -806,6 +816,8 @@ func _reset_positions_for_kickoff() -> void:
 
 func _start_kickoff_countdown() -> void:
 	if _is_practice:
+		if drill:
+			drill.prepare()
 		_countdown_active = false
 		if GameManager != null:
 			GameManager.is_match_active = true
@@ -914,6 +926,8 @@ func _play_network_celebration(slot: int, style: String) -> void:
 
 
 func _on_goal_scored(scoring_team: int) -> void:
+	if drill:
+		drill.finish_attempt(scoring_team==MatchRules.TEAM_BLUE)
 	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
 		var kicker_team: int = int(GameManager.get("penalty_kicker_team"))
 		if scoring_team == kicker_team:
@@ -984,6 +998,17 @@ func _record_replay_frame() -> void:
 	if _replay_buffer.size() > REPLAY_MAX_FRAMES:
 		_replay_buffer.pop_front()
 
+func bookmark_frames() -> Array:
+	var samples := []
+	for frame in _replay_playback_frames:
+		var points := [roundi(frame.b.x*100),roundi(frame.b.z*100)]
+		for pos in frame.p:
+			points.append(roundi(pos.x*100))
+			points.append(roundi(pos.z*100))
+		samples.append(points)
+	return samples
+
+
 func _start_goal_replay(scoring_team: int) -> void:
 	_is_playing_replay = true
 	_record_replay_frame()
@@ -998,7 +1023,11 @@ func _start_goal_replay(scoring_team: int) -> void:
 		var rdata: Dictionary = {
 			"scoring_team": scoring_team,
 			"speed_kmh": int(ball.get("last_goal_speed_kmh")) if ball != null else 0,
-			"frames": _replay_playback_frames.size()
+			"frames": _replay_playback_frames.size(),
+			"samples": bookmark_frames(),
+			"width": GameManager.get_pitch_width(),
+			"length": GameManager.get_pitch_length(),
+			"opponent": "Boss duel" if _is_boss_duel else ProfileManager.rival_name()
 		}
 		match_hud.show_replay_controls(true, rdata)
 
@@ -1052,6 +1081,8 @@ func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yel
 	_set_piece_timer = 0.85
 
 func _on_set_piece_triggered(piece_type: String, team: int, spot: Vector3) -> void:
+	if drill:
+		drill.finish_attempt(false)
 	if not _is_server:
 		return
 	if _is_practice:
@@ -1151,6 +1182,11 @@ func _on_match_ended(_score_blue: int, _score_red: int) -> void:
 		AudioManager.play_whistle(true)
 
 func _on_play_again() -> void:
+	if drill:
+		_practice_reset_timer = 0
+		drill.reset()
+	if not _is_online and not _is_practice and not _is_boss_duel:
+		red_tactics.rival_style = ProfileManager.STYLES[ProfileManager.rival_index()]
 	human_goals_scored = 0
 	human_shots = 0
 	human_passes = 0

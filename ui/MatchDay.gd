@@ -36,7 +36,8 @@ func setup(menu: Control) -> void:
 	_button("MY CLUB", Rect2(858,36,162,48), _open_club)
 	_button("SETTINGS", Rect2(1032,36,178,48), func(): host._settings_btn.pressed.emit())
 	_button("KICK OFF      ➜", Rect2(70,438,460,82), host._on_play_pressed, true)
-	_button("TRAINING", Rect2(70,534,222,60), host._on_practice_pressed)
+	_button("TRAINING", Rect2(70,534,222,60), func(): preload("res://ui/SeasonHub.gd").new().open(host,true))
+	_button("SEASON", Rect2(495,36,172,48), func(): preload("res://ui/SeasonHub.gd").new().open(host,false))
 	_button("BOSS DUEL", Rect2(306,534,224,60), host._on_boss_duel_pressed)
 	formation = _button("", Rect2(682,536,218,55), _cycle_size)
 	mode = _button("", Rect2(914,536,234,55), _cycle_plan)
@@ -115,7 +116,7 @@ func _draw() -> void:
 	for i in 3:
 		draw_line(Vector2(74+i*12,75),Vector2(86+i*12,44),LIME,7,true)
 	_label("SOLOKICK",126,73,32,WHITE,true)
-	_label("OFFLINE   /   CAREER",70,186,18,LIME,true)
+	_label("NEXT   /   "+ProfileManager.rival_name().to_upper(),70,186,18,LIME,true)
 	_label("MATCH",63,285,101,WHITE,true)
 	_label("DAY",63,380,101,LIME,true)
 	_label("%s    /    %s    /    #%d" % [str(profile.get("name","Player")).left(18),role,number],72,414,21,MUTED)

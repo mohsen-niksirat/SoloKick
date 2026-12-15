@@ -63,8 +63,28 @@ func update_custom_kit(patch: Dictionary) -> void:
 	save_profiles()
 
 
+const RIVALS := ["Northbank","Harbor City","Iron Vale","Cedar United","Solar Athletic"]
+const STYLES := [0,1,-1,0,1]
+
+func rival_index() -> int:
+	return posmod(int(league.get("matchday",1))-1,RIVALS.size())
+
+func rival_name() -> String:
+	return RIVALS[rival_index()]
+
+func record_drill(key: String,value: int) -> void:
+	if career.is_empty():
+		career = _default_career()
+	var best: Dictionary = career.get("drills",{})
+	var old := int(best.get(key,value))
+	best[key] = mini(old,value) if key=="gates" else maxi(old,value)
+	career["drills"] = best
+	save_profiles()
+
+
 func _default_career() -> Dictionary:
 	return {
+		"rivals": {}, "seasons": [], "drills": {},
 		"total_matches": 0,
 		"total_wins": 0,
 		"total_goals": 0,
@@ -79,6 +99,11 @@ func _normalize_career(raw: Variant) -> Dictionary:
 	if typeof(raw) != TYPE_DICTIONARY:
 		return base
 	var d: Dictionary = raw
+	for key in ["rivals","drills"]:
+		if d.get(key) is Dictionary:
+			base[key] = d[key].duplicate(true)
+	if d.get("seasons") is Array:
+		base.seasons = d.seasons.filter(func(s): return s is Dictionary).slice(-10)
 	base["total_matches"] = maxi(0, int(d.get("total_matches", 0)))
 	base["total_wins"] = maxi(0, int(d.get("total_wins", 0)))
 	base["total_goals"] = maxi(0, int(d.get("total_goals", 0)))
@@ -474,6 +499,7 @@ func _read_json_dict(path: String) -> Variant:
 
 
 func load_profiles() -> void:
+	saved_replays = []
 	slots = [null, null, null, null, null]
 	active_slot_id = 0
 	wallet_credits = STARTING_CREDITS
@@ -696,6 +722,16 @@ func record_league_match(gf: int, ga: int) -> Dictionary:
 	else:
 		league["losses"] = int(league.get("losses", 0)) + 1
 
+	if career.is_empty():
+		career = _default_career()
+	var rivals: Dictionary = career.get("rivals",{})
+	var rival := rival_name()
+	var record: Dictionary = rivals.get(rival,{})
+	var outcome := "W" if gf>ga else "L" if gf<ga else "D"
+	record[outcome] = int(record.get(outcome,0))+1
+	record["last"] = "%d – %d" % [gf,ga]
+	rivals[rival] = record
+	career["rivals"] = rivals
 	var final_points: int = int(league["points"])
 	var current_season: int = int(league.get("season", 1))
 	var total_md: int = int(league.get("total_matchdays", 5))
@@ -717,6 +753,12 @@ func record_league_match(gf: int, ga: int) -> Dictionary:
 					inventory.owned_celebrations.append(style)
 					celebration_reward = Celebrations.TITLES[style]
 					break
+		var history: Array = career.get("seasons",[])
+		var recap := league.duplicate(true)
+		recap["champion"] = champion
+		recap["matchday"] = total_md
+		history.append(recap)
+		career["seasons"] = history.slice(-10)
 		league["season"] = current_season + 1
 		league["matchday"] = 1
 		league["points"] = 0

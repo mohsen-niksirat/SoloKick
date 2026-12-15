@@ -1,5 +1,39 @@
 # SoloKick · Offline roadmap
 
+## 2.8.0 · Training and season history
+
+Open Training on Match Day for free play, a timed five-gate carry or five
+finishing attempts. Pause and restart to try again. The club keeps the
+fastest time and highest score locally.
+
+Season shows the next opponent, the current table and up to ten completed
+season summaries. Five recurring opponents use balanced, high-press or
+deep-block tactics. Head-to-head records accumulate across seasons.
+Boss duels no longer advance the league. An existing midseason save keeps
+its points and starts collecting opponent history from the next result.
+
+Tap Save Goal during an instant replay, then open Season → Saved Goals.
+The latest ten bookmarks include a seekable overhead view of the ball
+and both teams. Earlier metadata-only saves have no recorded movement.
+
+### Two-process offline check
+
+Use a clean disposable profile. The first process scripts five final scores
+through the match timer, stages the drill outcomes and saves a sample replay.
+The second reads those records and checks the screens and replay slider.
+This tests the end-of-match and persistence paths without playing five
+full-length matches.
+
+```powershell
+$env:APPDATA = Join-Path $env:TEMP ("season-qa-" + [guid]::NewGuid())
+New-Item -ItemType Directory $env:APPDATA
+New-Item -Force -ItemType Directory "$env:TEMP/SoloKick250"
+$env:CHECK_READ = "0"
+godot --headless --fixed-fps 60 --path . --script res://test/season_check.gd
+$env:CHECK_READ = "1"
+godot --resolution 960x540 --path . --script res://test/season_check.gd
+```
+
 ## 2.7.0 · Team management
 
 Open Tactics on Match Day, tap the pitch, or use the match setup panel.

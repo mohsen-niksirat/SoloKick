@@ -667,11 +667,12 @@ func _update_score_display() -> void:
 			if timer_label != null:
 				timer_label.text = "SHOOTOUT"
 		elif GameManager != null and GameManager.get("is_practice_mode") == true:
-			score_label.text = "FREE PRACTICE  |  GOALS: %d" % _score_blue
+			score_label.text = ["FREE PRACTICE  |  GOALS: %d" % _score_blue,"CLOSE CONTROL","FINISHING"][GameManager.drill]
 			if timer_label != null:
 				timer_label.text = "PRACTICE"
 		else:
-			score_label.text = "BLUE  %d  -  %d  RED" % [_score_blue, _score_red]
+			var opponent: String = "RED" if NetworkManager.is_online() or GameManager.is_boss_duel else ProfileManager.rival_name().to_upper()
+			score_label.text = "BLUE  %d  -  %d  %s" % [_score_blue, _score_red,opponent]
 
 func _on_goal_scored(scoring_team: int) -> void:
 	if GameManager != null:
@@ -753,13 +754,15 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 				reward_text += "  |  +%d Stadium Bonus" % ticket_bonus
 		var is_offline: bool = (NetworkManager == null) or (not NetworkManager.is_online())
 		var won_league: bool = false
-		if is_offline and ProfileManager.has_method("record_league_match"):
+		if is_offline and not GameManager.is_boss_duel and not GameManager.is_practice_mode and ProfileManager.has_method("record_league_match"):
 			var lres: Dictionary = ProfileManager.record_league_match(score_blue, score_red)
 			won_league = bool(lres.get("champion", false))
 			if won_league:
 				reward_text += "\nLEAGUE CHAMPION! +%d CR" % int(lres.get("bonus_credits", 500))
 				if not str(lres.get("celebration_reward", "")).is_empty():
 					reward_text += "  + " + str(lres.celebration_reward)
+			elif lres.get("season_finished",false):
+				reward_text += "\nSeason %d complete   •   %d pts" % [int(lres.season)-1,lres.points]
 			else:
 				reward_text += "\nLeague S%d — PTS: %d (Match %d/5)" % [
 					int(lres.get("season", 1)),

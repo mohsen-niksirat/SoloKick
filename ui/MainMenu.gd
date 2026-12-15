@@ -171,6 +171,9 @@ func _close_top_modal() -> void:
 	if not is_node_ready() or now - _last_back_ms < 180:
 		return
 	_last_back_ms = now
+	if has_node("SeasonHub"):
+		get_node("SeasonHub").queue_free()
+		return
 	if has_node("TeamSheet"):
 		get_node("TeamSheet").close()
 		return
@@ -1008,7 +1011,8 @@ func _setup_league_and_difficulty_ui() -> void:
 		root_vbox.add_child(_league_label)
 		root_vbox.move_child(_league_label, 1)
 
-func _on_practice_pressed() -> void:
+func _on_practice_pressed(mode: int = 0) -> void:
+	GameManager.drill = mode
 	if NetworkManager != null and NetworkManager.has_method("disconnect_match") and NetworkManager.is_online():
 		NetworkManager.disconnect_match()
 	if GameManager != null:

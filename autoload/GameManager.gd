@@ -13,6 +13,7 @@ var is_match_active: bool = false
 var selected_camera_mode: int = 0
 var ai_difficulty: int = 1 # 0=EASY, 1=NORMAL, 2=PRO
 var team_mentality: int = 1 # 0=DEFEND, 1=BALANCED, 2=ATTACK
+var drill := 0
 var is_practice_mode: bool = false
 var is_boss_duel: bool = false
 var boss_duel_index: int = 0
@@ -131,8 +132,11 @@ func register_goal(scoring_team: int) -> void:
 		EventBus.match_ended.emit(score_blue, score_red)
 		return
 
+	# MainMatch owns practice resets, including drill scoring.
+	if is_practice_mode:
+		return
 	_goal_cooldown = true
-	_kickoff_timer = 1.0 if is_practice_mode else KICKOFF_DELAY
+	_kickoff_timer = KICKOFF_DELAY
 
 
 func extend_goal_pause(duration: float) -> void:

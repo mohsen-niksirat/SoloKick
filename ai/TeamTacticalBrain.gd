@@ -220,6 +220,7 @@ const LANES := {
 }
 var cover: Node3D
 var support: Node3D
+var rival_style := 0
 var runner: Node3D
 var attacking := false
 var mentality := 0
@@ -238,6 +239,8 @@ func _assign_unit(ball_pos: Vector3) -> void:
 	# Online backfills must not inherit a host's offline career strategy.
 	var online := NetworkManager.is_online()
 	mentality = GameManager.team_mentality - 1 if not online and team == MatchRules.TEAM_BLUE else 0
+	if not online and team == MatchRules.TEAM_RED:
+		mentality = rival_style
 	if not online and team == MatchRules.TEAM_RED and GameManager.current_half == 2 and GameManager.match_time_left < 60:
 		mentality = signi(GameManager.score_blue - GameManager.score_red)
 	var old_support := support
