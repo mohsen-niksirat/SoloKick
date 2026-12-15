@@ -311,6 +311,14 @@ func _setup_minimap_stamina_pause() -> void:
 	resume_btn.pressed.connect(_toggle_pause)
 	pvbox.add_child(resume_btn)
 
+	if not NetworkManager.is_online() and not GameManager.is_practice_mode and not GameManager.is_boss_duel:
+		var tactics := Button.new()
+		tactics.text = "TACTICS  /  SUBS"
+		tactics.custom_minimum_size.y = 38
+		tactics.focus_mode = Control.FOCUS_NONE
+		tactics.pressed.connect(func(): preload("res://ui/TeamSheet.gd").new().open(self,get_parent()))
+		pvbox.add_child(tactics)
+
 	var restart_btn: Button = Button.new()
 	restart_btn.text = "RESTART"
 	restart_btn.custom_minimum_size = Vector2(0, 38)
@@ -476,6 +484,9 @@ func _handle_back() -> void:
 	if now - _last_back_ms < 180:
 		return
 	_last_back_ms = now
+	if has_node("TeamSheet"):
+		get_node("TeamSheet").close()
+		return
 	if match_over_panel != null and match_over_panel.visible:
 		main_menu_btn.pressed.emit()
 	elif _pause_settings_box != null and _pause_settings_box.is_visible_in_tree():

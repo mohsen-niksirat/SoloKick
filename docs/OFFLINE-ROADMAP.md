@@ -1,5 +1,29 @@
 # SoloKick · Offline roadmap
 
+## 2.7.0 · Team management
+
+Open Tactics on Match Day, tap the pitch, or use the match setup panel.
+Select an outfield position to cycle between Balanced, Hold position,
+Join attack and Stay wide. Save Plan applies the instructions to the blue
+bots in regular offline matches. Plans are shared across club profiles
+and saved separately for 5v5, 7v7 and 11v11. Back discards unsaved edits.
+
+From Pause, open Tactics / Subs. Pick a position, cycle the bench, then
+choose Sub Now. Substitutions take effect immediately and last one match.
+There are three changes. A starter can be replaced once. The controlled
+player, goalkeeper, carrier and intended receiver cannot be replaced.
+Other club profiles of the same role and three utility reserves are available.
+The incoming player inherits the position and its instructions.
+
+Corners offer a short option or a receiver at the near or far post.
+Free kicks offer a short option or a target inside the box. The designated
+receiver holds for up to three seconds. Aim manually to override the pass.
+
+For the automated check, use a fresh temporary Windows APPDATA directory
+whose name starts with `sheet-`. Run `godot --resolution 960x540 --path .
+--script res://test/team_sheet_check.gd`. The test writes and reloads a
+disposable profile. Screenshots go to the SoloKick250 folder under TEMP.
+
 ## 2.6.4 · Goalkeepers
 
 Keepers face play during lateral steps and guard the near post against wide

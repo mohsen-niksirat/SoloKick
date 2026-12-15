@@ -151,7 +151,19 @@ func _normalize_settings(raw: Variant) -> Dictionary:
 		var off_raw: Variant = tld.get("offsets", {})
 		tl["offsets"] = off_raw.duplicate(true) if typeof(off_raw) == TYPE_DICTIONARY else {}
 	base["touch_layout"] = tl
+	if d.get("team_sheets") is Dictionary:
+		base["team_sheets"] = d.team_sheets.duplicate(true)
 	return base
+
+
+func team_sheet(format: int) -> Dictionary:
+	var raw: Variant = settings.get("team_sheets",{}).get(str(format),{})
+	var result := {}
+	if raw is Dictionary:
+		for key in raw:
+			if raw[key] is float or raw[key] is int:
+				result[key] = clampi(int(raw[key]),0,2 if key=="free" else 3)
+	return result
 
 
 func _apply_settings() -> void:

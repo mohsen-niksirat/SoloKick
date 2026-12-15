@@ -25,6 +25,14 @@ func setup(menu: Control) -> void:
 	display.variation_transform = Transform2D(Vector2.RIGHT, Vector2(-0.09,1), Vector2.ZERO)
 	add_child(canvas)
 	resized.connect(_fit)
+	_button("TACTICS", Rect2(681,36,165,48), _edit)
+	var pitch_button := Button.new()
+	pitch_button.flat = true
+	pitch_button.focus_mode = Control.FOCUS_NONE
+	pitch_button.position = Vector2(682,190)
+	pitch_button.size = Vector2(466,322)
+	pitch_button.pressed.connect(_edit)
+	canvas.add_child(pitch_button)
 	_button("MY CLUB", Rect2(858,36,162,48), _open_club)
 	_button("SETTINGS", Rect2(1032,36,178,48), func(): host._settings_btn.pressed.emit())
 	_button("KICK OFF      ➜", Rect2(70,438,460,82), host._on_play_pressed, true)
@@ -35,6 +43,10 @@ func setup(menu: Control) -> void:
 	_fit()
 	refresh()
 
+func _edit() -> void:
+	if not host.has_node("TeamSheet"):
+		preload("res://ui/TeamSheet.gd").new().open(host)
+
 func _fit() -> void:
 	var ratio := minf(size.x/1280.0, size.y/720.0)
 	canvas.scale = Vector2.ONE * ratio
@@ -42,6 +54,7 @@ func _fit() -> void:
 	queue_redraw()
 
 func _open_club() -> void:
+	host._refresh_match_setup_ui()
 	hide()
 	host.get_node("Margin").show()
 

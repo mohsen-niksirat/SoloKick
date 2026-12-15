@@ -329,6 +329,16 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 			depth = minf(depth, half_l * 0.08)
 	elif not attacking and role == "CDM":
 		x *= 0.55
+	if attacking and player.has_meta("instruction"):
+		match int(player.get_meta("instruction")):
+			1:
+				depth = minf(depth, lane.y*half_l)
+			2:
+				depth = maxf(depth+3.0,pos.z*attack+3.5)
+			3:
+				x = (-attack*signf(lane.x) if lane.x!=0 else (-signf(pos.x) if pos.x!=0 else attack))*half_w*0.82
+	if player.has_meta("restart_target"):
+		return player.get_meta("restart_target")
 	if runs.has(player) and (ball_ref.owner_player == wall or ball_ref.intended_receiver == wall):
 		x = runs[player].x
 		depth = runs[player].z * attack

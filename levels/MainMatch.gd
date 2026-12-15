@@ -243,6 +243,7 @@ func _spawn_teams() -> void:
 			human_player = p
 		_apply_slot_stats(p, slot_idx, human_attrs, false)
 
+	apply_sheet()
 	if human_player == null and not blue_players.is_empty():
 		human_player = blue_players[blue_players.size() - 1]
 
@@ -252,6 +253,109 @@ func _spawn_teams() -> void:
 	for p in all_players:
 		if p != null and is_instance_valid(p):
 			p.set("all_players_ref", all_players)
+
+var used_reserves: Array = []
+var sheet: Dictionary = {}
+var restart_left := 0.0
+
+
+func apply_sheet() -> void:
+	if _is_online or _is_practice or _is_boss_duel:
+		return
+	sheet = ProfileManager.team_sheet(blue_players.size())
+	for p in blue_players:
+		if not p.is_human:
+			p.set_meta("instruction",sheet.get(p.get_meta("sub_role"),0))
+
+
+func player_in_role(role: String) -> Node3D:
+	for p in blue_players:
+		if p.get_meta("sub_role","")==role:
+			return p
+	return null
+
+
+func reserves_for(role: String) -> Array:
+	var result := []
+	var p := player_in_role(role)
+	if _is_online or _is_practice or _is_boss_duel or used_reserves.size()>=3 or p==null or p.is_human or p.role=="GK" or p.has_meta("sub_name") or ball.owner_player==p or ball.intended_receiver==p:
+		return result
+	for i in ProfileManager.slots.size():
+		var profile: Variant = ProfileManager.slots[i]
+		if profile is Dictionary and i!=ProfileManager.active_slot_id and i not in used_reserves and profile.get("role")==p.role:
+			result.append({"key":i,"name":profile.name,"stats":ProfileManager.get_effective_attributes(profile),"dna":profile.appearance,"number":profile.jersey_number})
+	for i in 3:
+		if -1-i in used_reserves:
+			continue
+		var stats := PlayerStats.new()
+		stats.speed = [85,67,64][i]
+		stats.tackling = [58,62,86][i]
+		stats.pass_stat = [66,85,67][i]
+		result.append({"key":-1-i,"name":["Ari · Pace","Sam · Passing","Rio · Tackling"][i],"stats":{"speed":stats.speed,"tackling":stats.tackling,"pass":stats.pass_stat,"dribble":70,"shot":70,"stamina":70},"dna":p._last_dna,"number":21+i})
+	return result
+
+
+func substitute(role: String,key: int) -> bool:
+	if not get_tree().paused:
+		return false
+	for entry in reserves_for(role):
+		if entry.key != key:
+			continue
+		var p := player_in_role(role)
+		var dna: Dictionary = entry.dna.duplicate(true)
+		dna.jersey_number = entry.number
+		dna.jersey_name = str(entry.name).split(" · ")[0]
+		p.reset_for_kickoff()
+		p.stats = PlayerStats.from_dict(entry.stats)
+		p.current_stamina = 100.0
+		p.is_on_fire = false
+		p.on_fire_timer = 0
+		p.set_meta("sub_name",dna.jersey_name)
+		p.apply_appearance(dna)
+		for brain in ai_brains:
+			if brain.player_ref==p:
+				brain.reset_steering()
+		used_reserves.append(key)
+		return true
+	return false
+
+
+func _clear_restart() -> void:
+	restart_left = 0
+	for p in blue_players:
+		if p.has_meta("restart_target"):
+			p.remove_meta("restart_target")
+
+
+func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
+	_clear_restart()
+	var choice := int(sheet.get("corner" if kind=="CORNER" else "free",0))
+	if choice==0 or kind not in ["CORNER","FREE_KICK"]:
+		return
+	var attack := float(GameManager.get_attack_dir_z(MatchRules.TEAM_BLUE))
+	var side := 1.0 if spot.x>=0 else -1.0
+	var width := float(GameManager.get_pitch_width())*0.5
+	var length := float(GameManager.get_pitch_length())*0.5
+	var target := Vector3(spot.x-side*4,0,spot.z-attack*2.5)
+	if choice>1:
+		target = Vector3(side*(2.0 if choice==2 else -2.0),0,attack*(length-3.2))
+	target.x = clampf(target.x,1-width,width-1)
+	target.z = clampf(target.z,1-length,length-1)
+	var receiver: Node3D
+	var best := INF
+	for mate in blue_players:
+		if mate==taker or mate.is_human or mate.role=="GK":
+			continue
+		var cost: float = mate.position.distance_to(target)+(6 if mate.role=="DEF" else 0)
+		if cost<best:
+			best = cost
+			receiver = mate
+	if receiver!=null:
+		receiver.position = target
+		receiver.velocity = Vector3.ZERO
+		receiver.set_meta("restart_target",target)
+		restart_left = 3.0
+
 
 func _build_formation_specs(t_size: int, is_blue: bool) -> Array:
 	var half_l: float = (float(GameManager.get_pitch_length()) if (GameManager != null and GameManager.has_method("get_pitch_length")) else MatchRules.PITCH_LENGTH) * 0.5
@@ -372,6 +476,10 @@ func _wire_ui_and_camera() -> void:
 			match_hud.set_match_refs(human_player, blue_players, red_players, ball)
 
 func _physics_process(delta: float) -> void:
+	if restart_left>0:
+		restart_left -= delta
+		if restart_left<=0 or ball.goal_locked or (ball.owner_player!=null and ball.owner_player!=human_player) or (ball.owner_player==null and ball.velocity.length()>1.0):
+			_clear_restart()
 	if _is_online and not NetworkManager.is_online():
 		return
 	if _is_online and not _is_server:
@@ -1003,6 +1111,23 @@ func _execute_pending_set_piece() -> void:
 		taker.global_position = Vector3(spot.x - offset_dir.x * 0.9, 0.5, spot.z - offset_dir.z * 0.9)
 		if taker is CharacterBody3D:
 			(taker as CharacterBody3D).velocity = Vector3.ZERO
+		if not _is_online and taker==human_player and team==MatchRules.TEAM_BLUE:
+			var inward := Vector3(-spot.x,0,-spot.z).normalized()
+			if piece_type=="FREE_KICK":
+				inward = Vector3(0,0,-GameManager.get_attack_dir_z(team))
+			taker.position = Vector3(spot.x,0,spot.z)+inward*0.38
+			taker.rotation.y = atan2(inward.x,inward.z)
+			taker._facing_dir = -inward
+			ball.steal_immunity = 0
+			ball.force_claim(taker)
+			_stage_restart(piece_type,spot,taker)
+			if touch_controls != null:
+				touch_controls._last_aim_dir = -inward if piece_type=="FREE_KICK" else inward
+				for mate in blue_players:
+					if mate.has_meta("restart_target"):
+						touch_controls._last_aim_dir = ball.global_position.direction_to(mate.global_position)
+						touch_controls._last_aim_dir.y = 0
+						touch_controls._last_aim_dir = touch_controls._last_aim_dir.normalized()
 
 	if GameManager != null:
 		GameManager.is_match_active = true

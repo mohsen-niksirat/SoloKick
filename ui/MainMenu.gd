@@ -140,6 +140,8 @@ func _ready() -> void:
 	match_day.setup(self)
 	var home := Button.new()
 	home.text = "‹ HOME"
+	home.custom_minimum_size = Vector2(98,44)
+	_style_cta_button(home,Color("203b50"),Color("30546a"))
 	home.pressed.connect(_show_home)
 	$Margin/RootVBox/Header.add_child(home)
 	$Margin/RootVBox/Header.move_child(home, 0)
@@ -169,6 +171,9 @@ func _close_top_modal() -> void:
 	if not is_node_ready() or now - _last_back_ms < 180:
 		return
 	_last_back_ms = now
+	if has_node("TeamSheet"):
+		get_node("TeamSheet").close()
+		return
 	if _exit_prompt != null and _exit_prompt.visible:
 		_exit_prompt.hide()
 		return
@@ -545,6 +550,11 @@ func _setup_match_setup_modal() -> void:
 	cancel_b.text = "CANCEL"
 	cancel_b.pressed.connect(func(): _match_setup_panel.visible = false)
 	btn_row.add_child(cancel_b)
+	var tactics := Button.new()
+	tactics.text = "TACTICS"
+	tactics.custom_minimum_size = Vector2(100,46)
+	tactics.pressed.connect(func(): preload("res://ui/TeamSheet.gd").new().open(self))
+	btn_row.add_child(tactics)
 
 	var kick_b: Button = Button.new()
 	kick_b.custom_minimum_size = Vector2(0, 46)
@@ -555,11 +565,11 @@ func _setup_match_setup_modal() -> void:
 	kick_b.add_theme_color_override("font_color",Color("10202d"))
 	kick_b.add_theme_color_override("font_hover_color",Color("10202d"))
 	kick_b.add_theme_color_override("font_pressed_color",Color("10202d"))
-	for choice in [_ms_format_btn,_ms_stadium_btn,_ms_pos_btn,_ms_diff_btn,_ms_time_btn,_ms_wx_btn,angle,cancel_b]:
+	for choice in [_ms_format_btn,_ms_stadium_btn,_ms_pos_btn,_ms_diff_btn,_ms_time_btn,_ms_wx_btn,angle,cancel_b,tactics]:
 		choice.custom_minimum_size.y = 48
 		choice.add_theme_font_size_override("font_size",16)
 		choice.add_theme_color_override("font_color",Color("edf6ff"))
-		_style_cta_button(choice,Color("1c3447"),Color("28475f"))
+		_style_cta_button(choice,Color("183345"),Color("26566a"))
 	kick_b.pressed.connect(_launch_offline_match)
 	btn_row.add_child(kick_b)
 	vbox.add_child(btn_row)
@@ -568,6 +578,8 @@ func _setup_match_setup_modal() -> void:
 	_refresh_match_setup_ui()
 
 func _refresh_match_setup_ui() -> void:
+	if play_btn != null:
+		play_btn.text = "PLAY %dv%d OFFLINE" % [GameManager.team_size,GameManager.team_size]
 	if _ms_format_btn != null and GameManager != null:
 		var ts: int = int(GameManager.get("team_size"))
 		if ts != 5 and ts != 7 and ts != 11:
@@ -854,7 +866,7 @@ func _apply_modern_theme() -> void:
 		var title_lbl: Label = get_node_or_null("Margin/RootVBox/Header/TitleLabel") as Label
 		if title_lbl != null:
 			title_lbl.add_theme_font_override("font", display_font)
-			title_lbl.add_theme_color_override("font_color", Color(0.32, 0.95, 0.62, 1.0))
+			title_lbl.add_theme_color_override("font_color", Color("c5fc50"))
 		if credits_label != null:
 			credits_label.add_theme_font_override("font", display_font)
 			credits_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.30, 1.0))
@@ -882,8 +894,8 @@ func _apply_modern_theme() -> void:
 		var p: PanelContainer = get_node_or_null(p_path) as PanelContainer
 		if p != null:
 			var sb: StyleBoxFlat = StyleBoxFlat.new()
-			sb.bg_color = Color(0.04, 0.09, 0.14, 0.94)
-			sb.border_color = Color(0.25, 0.80, 0.92, 0.38)
+			sb.bg_color = Color("102233")
+			sb.border_color = Color("2d4a5c")
 			sb.set_border_width_all(2)
 			sb.set_corner_radius_all(16)
 			sb.content_margin_left = 10
@@ -892,11 +904,11 @@ func _apply_modern_theme() -> void:
 			sb.content_margin_bottom = 8
 			p.add_theme_stylebox_override("panel", sb)
 
-	# Gold/Cyan FUT-style border on Active Roster Panel
+	# Highlight the active roster.
 	var roster_panel: PanelContainer = get_node_or_null("Margin/RootVBox/BodyHBox/RosterPanel") as PanelContainer
 	if roster_panel != null:
 		var rsb: StyleBoxFlat = roster_panel.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
-		rsb.border_color = Color(1.0, 0.84, 0.28, 0.55)
+		rsb.border_color = Color("a2cf52")
 		roster_panel.add_theme_stylebox_override("panel", rsb)
 
 	# Subtle holo shader on 3D Locker Room preview panel + DRAG 360° pill hint
@@ -919,8 +931,10 @@ func _apply_modern_theme() -> void:
 		preview_panel.add_child(drag_hint)
 
 	# Accent CTA buttons
-	_style_cta_button(play_btn, Color(0.12, 0.72, 0.42, 1.0), Color(0.18, 0.86, 0.50, 1.0))
-	_style_cta_button(play_online_btn, Color(0.10, 0.50, 0.88, 1.0), Color(0.16, 0.62, 0.98, 1.0))
+	_style_cta_button(play_btn,Color("c5fc50"),Color("dcff98"))
+	for state in ["font_color","font_hover_color","font_pressed_color"]:
+		play_btn.add_theme_color_override(state,Color("0a1927"))
+	_style_cta_button(play_online_btn,Color("203b50"),Color("30546a"))
 
 func _style_cta_button(btn: Button, bg: Color, hover_bg: Color) -> void:
 	if btn == null:
@@ -958,7 +972,7 @@ func _setup_league_and_difficulty_ui() -> void:
 		_practice_btn.focus_mode = Control.FOCUS_NONE
 		_practice_btn.add_theme_font_size_override("font_size", 16)
 		_practice_btn.text = "PRACTICE"
-		_style_cta_button(_practice_btn, Color(0.55, 0.36, 0.85, 1.0), Color(0.68, 0.46, 0.96, 1.0))
+		_style_cta_button(_practice_btn, Color("203b50"),Color("30546a"))
 		_practice_btn.pressed.connect(_on_practice_pressed)
 		footer.add_child(_practice_btn)
 
@@ -967,7 +981,7 @@ func _setup_league_and_difficulty_ui() -> void:
 		_boss_btn.focus_mode = Control.FOCUS_NONE
 		_boss_btn.add_theme_font_size_override("font_size", 15)
 		_boss_btn.text = "BOSS DUEL"
-		_style_cta_button(_boss_btn, Color(0.88, 0.52, 0.10, 1.0), Color(1.0, 0.65, 0.16, 1.0))
+		_style_cta_button(_boss_btn, Color("203b50"),Color("30546a"))
 		_boss_btn.pressed.connect(_on_boss_duel_pressed)
 		footer.add_child(_boss_btn)
 
