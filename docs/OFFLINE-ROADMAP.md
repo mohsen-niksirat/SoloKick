@@ -1,0 +1,85 @@
+# SoloKick · Offline roadmap
+
+## 2.6.0 · Match day
+
+Playable scope
+
+- Choose team size and approach on the home pitch. The highlighted position follows
+  the selected profile. My Club opens the existing editor, roster and shop.
+- 5v5 uses 1-2-1, 7v7 uses 3-2-1, 11v11 uses 4-3-3. Positions are relative to
+  the attacking end. At half-time the wide lanes swap sides.
+- Deep Block concedes the first line of pressure. Balanced provides a short outlet.
+  High Press moves lines up and sends the near fullback forward. In the final minute
+  of the second half the opposition adjusts risk according to the score.
+- One presser, goal-side cover, a supporting midfielder and a runner have distinct
+  tasks. The intended receiver has priority during the pass flight. Lane checks
+  include the predicted positions of opponents.
+- Ground control, steals, passes and shots use a boot volume. A two-bone modifier
+  targets the ankle on supported rigs. The legacy fallback uses two local volumes.
+  Keeper handling and headers have separate rules. Ground friction remains active
+  between touches. The directional volume approximates the boot, not mesh triangles.
+- Walk and run use separate changeover thresholds. Playback speed and yaw blend
+  over time. A short wind-up buffers actions until contact or expiry.
+
+### Design references
+
+- [FIFA Training Centre, Defending as a unit](https://www.fifatrainingcentre.com/en/practice/elite-sessions/out-of-possession/defending-as-a-unit.php)
+  informed the handoff between the first presser and covering player.
+- [EA SPORTS FC gameplay notes](https://www.ea.com/en/games/ea-sports-fc/fc-25/news/pitch-notes-fc-25-gameplay-deep-dive)
+  informed the separation of individual roles and team instructions.
+- [Godot SkeletonModifier3D](https://docs.godotengine.org/en/stable/classes/class_skeletonmodifier3d.html)
+  describes applying a procedural correction after animation playback.
+
+### Reproduce
+
+Use isolated Godot user data for tests. Run from the project root.
+
+```powershell
+godot --headless --path . --script res://test/solokick_check.gd
+godot --headless --fixed-fps 60 --path . --script res://test/boot_check.gd
+godot --headless --fixed-fps 60 --path . --script res://test/offline_scrimmage.gd
+godot --headless --path . --script res://test/match_day_check.gd
+```
+
+The scrimmage test defaults to 4,200 physics ticks per trial. Set SK_TICKS to
+shorten a local sweep. Two seeds per size are smoke tests. Pass counts include attempted passes. Shot counts include headers and volleys.
+Both are recorded at impact. Use full match event logging before balancing.
+
+## Next offline releases
+
+| Stage | Work | Acceptance check |
+| --- | --- | --- |
+| 2.6.1 | Record actual kicks, turnovers, shot quality, line height and heatmaps. Run paired fixtures with swapped squads, kickoff and ends. | At least 30 pairs per format. Investigate side bias with confidence intervals and replay the worst outliers. |
+| 2.6.2 | Add wall passes, third-player movement, weak-side switches and a marking handoff at the box. | Script a 2v1, a 3v2 and a cutback. Check coverage, forward runs and passing lanes after turnovers. |
+| 2.6.3 | Add preferred foot, inside and outside touches, planted support foot, shielding and turn animations. | Record each rig from both sides at 30 and 60 FPS. Check visible gaps, sliding and input latency. |
+| 2.6.4 | Add goalkeeper set steps, near-post blocks, recovery after parries and directed distribution. | Replay matched shots from both sides, high crosses and rebounds. Measure second saves and own goals. |
+| 2.7 | Extend the pitch editor to per-role instructions, bench changes and set-piece plays. Restyle the club and match setup panels. | Preserve existing saves. Verify small landscape screens, safe areas and back navigation. |
+| 2.8 | Add offline training drills with feedback, persistent rivals, local season summaries and replay bookmarks. | Complete a season with the network disabled and verify save recovery after restart. |
+
+Before shipping, repeat the sustained Android run on the final build with
+11v11 and battery temperature, frame-time percentiles and memory measurements.
+Online expansion is deferred.
+
+### Validation on 2026-12-15
+
+Godot 4.7.2 passed 153 general and tactical checks. The two rig tests passed
+near-foot trapping, rejection of a distant shot, first impact, curved carry,
+stop and running shot. Both recorded 14 contacts during 90 straight running
+ticks. The rendered menu test passed navigation, format and plan selection.
+
+Final CPU scrimmages used SK_TICKS=3600 and --fixed-fps 15 with 60 physics
+steps per simulated second. The interval includes stoppages. Counts are blue/red.
+
+| Format | Seed | Score | Pass attempts | Shots |
+| --- | --- | --- | --- | --- |
+| 5v5 | 11 | 0-0 | 28/22 | 2/1 |
+| 5v5 | 47 | 0-0 | 29/33 | 2/0 |
+| 7v7 | 11 | 0-1 | 26/22 | 0/1 |
+| 7v7 | 47 | 1-0 | 33/27 | 2/0 |
+| 11v11 | 11 | 0-0 | 24/33 | 0/1 |
+| 11v11 | 47 | 0-0 | 36/42 | 0/1 |
+
+11v11 progression in the final third remains a priority. Neither short trial
+produced a blue shot. Compare full matches before changing global goalkeeper
+difficulty. Android arm64 debug build 9 passed v2 and v3 signature verification.
+On-device gameplay and thermal tests for this version remain pending.

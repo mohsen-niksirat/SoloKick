@@ -188,7 +188,7 @@ func _spawn_teams() -> void:
 		# Offline: assign human to chosen role
 		var assigned_human: bool = false
 		for spec in blue_specs:
-			if spec["role"] == human_role and not assigned_human:
+			if spec["role"] == human_role and not assigned_human and (human_role != "FWD" or spec["sub_role"] == "ST"):
 				spec["human"] = true
 				assigned_human = true
 				break
@@ -269,7 +269,10 @@ func _build_formation_specs(t_size: int, is_blue: bool) -> Array:
 		specs.append({"role": "DEF", "sub_role": "CB", "pos": Vector3(0.0, 0.5, zs * 12.0), "human": false})
 		specs.append({"role": "MID", "sub_role": "LM", "pos": Vector3(-5.5, 0.5, zs * 6.0), "human": false})
 		specs.append({"role": "MID", "sub_role": "RM", "pos": Vector3(5.5, 0.5, zs * 6.0), "human": false})
-		specs.append({"role": "FWD", "sub_role": "ST", "pos": Vector3(0.0, 0.5, zs * (2.5 if is_blue else 3.5)), "human": false})
+		specs.append({"role": "FWD", "sub_role": "ST", "pos": Vector3(0.0, 0.5, zs * (2.5)), "human": false})
+	if not is_blue:
+		for spec in specs:
+			spec.pos.x *= -1.0
 	return specs
 
 func _apply_slot_stats(p: Node3D, slot_idx: int, offline_attrs: Dictionary, is_offline_human: bool) -> void:
@@ -311,6 +314,7 @@ func _spawn_player(p_team: int, p_role: String, p_pos: Vector3, p_is_human: bool
 	p.set("net_slot_id", slot_idx)
 	p.set("peer_owner_id", peer_id)
 	players_container.add_child(p)
+	p_pos.y = 0.0
 	p.global_position = p_pos
 	kickoff_positions[p] = p_pos
 	return p
@@ -656,11 +660,11 @@ func _reset_positions_for_kickoff() -> void:
 	for p in kickoff_positions.keys():
 		if p != null and is_instance_valid(p):
 			var base_pos: Vector3 = kickoff_positions[p]
-			var target_pos: Vector3 = Vector3(base_pos.x, base_pos.y, base_pos.z * half_sign)
+			var target_pos: Vector3 = Vector3(base_pos.x * half_sign, base_pos.y, base_pos.z * half_sign)
 			var p_team: int = int(p.get("team"))
-			if not _is_practice and p_team == _kickoff_team and not kickoff_striker_placed and str(p.get("role")) == "FWD":
+			if not _is_practice and p_team == _kickoff_team and not kickoff_striker_placed and str(p.get_meta("sub_role", p.get("role"))) in ["ST", "FWD"]:
 				var team_side: float = half_sign if p_team == MatchRules.TEAM_BLUE else -half_sign
-				target_pos = Vector3(0.0, 0.5, 0.85 * team_side)
+				target_pos = Vector3(0.0, 0.0, 0.85 * team_side)
 				kickoff_striker_placed = true
 			elif not _is_practice and p_team != _kickoff_team:
 				# Push scoring team players cleanly outside the center circle (>= 3.8m)

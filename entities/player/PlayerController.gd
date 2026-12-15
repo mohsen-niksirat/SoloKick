@@ -170,6 +170,9 @@ func stop_celebration() -> void:
 
 
 func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
+	if _contact_time > 0 and is_instance_valid(_boot):
+		_contact_time = maxf(0, _contact_time - delta)
+		_boot.weight = smoothstep(0.0, 0.085, _contact_time)
 	if _kick_anim_timer > 0.0:
 		_kick_anim_timer = maxf(0.0, _kick_anim_timer - delta)
 	if _volley_anim_timer > 0.0:
@@ -209,7 +212,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		if _kick_anim_timer > 0.0 and _anim_kick != "":
 			desired_anim = _anim_kick
 			desired_speed = 1.4
-		elif horiz_speed > 4.0 and _anim_run != "":
+		elif horiz_speed > (3.65 if _anim_player.current_animation == _anim_run else 4.35) and _anim_run != "":
 			desired_anim = _anim_run
 			desired_speed = clampf(horiz_speed / 5.5, 0.85, 1.5)
 		elif horiz_speed > 0.35 and _anim_walk != "":
@@ -223,8 +226,8 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 			desired_speed = 0.0
 
 		if desired_anim != "" and _anim_player.current_animation != desired_anim:
-			_anim_player.play(desired_anim, 0.12)
-		_anim_player.speed_scale = desired_speed
+			_anim_player.play(desired_anim, 0.055 if desired_anim == _anim_kick else 0.17)
+		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, desired_speed, 1.0 - exp(-14.0 * delta))
 		return
 
 	# Static .glb fallback (e.g. mbappe_player.glb, low_poly_soccer_player.glb): lively procedural hop/lean/kick tilt
@@ -780,6 +783,11 @@ func _setup_glb_model(model_path: String) -> bool:
 	_loaded_model_path = model_path
 	_anim_player = _find_animation_player(inst)
 	_skeleton = _find_skeleton(inst)
+	_boot = null
+	if _skeleton:
+		_boot = Boot.new()
+		_skeleton.add_child(_boot)
+		_boot.bind(_skeleton)
 	_head_attach = null
 	_spine_attach = null
 	_setup_skeleton_attachments()
@@ -1131,7 +1139,46 @@ func _generate_random_bot_dna() -> Dictionary:
 	}
 
 
+const Boot = preload("res://entities/player/BootContact.gd")
+var _boot: Boot
+var _contact_time := 0.0
+var _action := ""
+var _windup := 0.0
+var _strike_aim := Vector3.ZERO
+var _spin := 0.0
+var _shot_power := 1.0
+var pass_receiver: Node3D
+var touches := 0
+var shot_attempts := 0
+var passes_played := 0
+
+func touch_boot() -> bool:
+	var relative := to_local(ball_ref.global_position)
+	if relative.z > 0.19 or relative.z < -0.66 or absf(relative.x) > 0.43 or relative.y > 1.16:
+		return false
+	var forward := -global_basis.z.normalized()
+	if is_instance_valid(_boot) and _boot.chains.size() >= 2:
+		if not _boot.target(ball_ref.global_position, forward, ball_ref.BALL_RADIUS):
+			return false
+		_boot.weight = 1.0
+		_contact_time = 0.105
+	else:
+		# Non-skeletal legacy models use two local boot volumes.
+		var toe := Vector3(signf(relative.x)*0.13, 0.105, -0.16)
+		if relative.distance_to(toe) > ball_ref.BALL_RADIUS + 0.12:
+			return false
+	touches += 1
+	return true
+
+
 func reset_for_kickoff() -> void:
+	_action = ""
+	_facing_dir = Vector3(0,0,GameManager.get_attack_dir_z(team))
+	rotation.y = 0.0 if _facing_dir.z < 0 else PI
+	pass_receiver = null
+	_contact_time = 0.0
+	if is_instance_valid(_boot):
+		_boot.weight = 0.0
 	stop_celebration()
 	velocity = Vector3.ZERO
 	_shoot_buffer_timer = 0.0
@@ -1244,6 +1291,11 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 
 		if move_len > 0.05:
 			_facing_dir = move_vec.normalized()
+		elif not is_human and not owns_ball and ball_ref != null:
+			var look := ball_ref.global_position - global_position
+			look.y = 0.0
+			if look.length_squared() > 0.025:
+				_facing_dir = look.normalized()
 
 	_apply_player_separation(delta)
 	move_and_slide()
@@ -1275,41 +1327,51 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 					ball_ref.steal_immunity = 2.2
 					if ball_speed > 10.0:
 						EventBus.match_event.emit("GREAT SAVE!", Color(0.2, 0.9, 1.0))
-		elif horiz_dist < 1.15 and ball_ref.global_position.y < 1.1:
+		elif horiz_dist < 0.75 and ball_ref.global_position.y < 0.4 and touch_boot():
 			if ball_ref.claim(self):
 				owns_ball = true
 
-	# 0.25s Shot Input Buffer (executes if owning OR within 1.55m of a loose ball)
-	if _shoot_buffer_timer > 0.0 and ball_ref != null and not ball_ref.goal_locked:
-		if owns_ball:
+	# Buffer the requested action through the backswing. Recheck possession
+	# and the boot collision at impact, even for first-time attempts.
+	if ball_ref == null or ball_ref.goal_locked:
+		_action = ""
+		return
+	if _action != "" and ball_ref.owner_player != null and not owns_ball:
+		_action = ""
+		pass_receiver = null
+	var height := ball_ref.global_position.y
+	var distance := global_position.distance_to(ball_ref.global_position)
+	if not owns_ball and ball_ref.owner_player == null and height >= 1.2 and height <= 2.25 and distance < 2.4 and Vector2(ball_ref.position.x-position.x, ball_ref.position.z-position.z).length() < 0.52 and (_shoot_buffer_timer > 0 or cmd.kick_pass):
+		_shoot_buffer_timer = 0
+		_action = ""
+		_perform_header(cmd.aim_dir)
+		return
+	if _action == "" and (owns_ball or (ball_ref.owner_player == null and distance < 1.25)):
+		if _shoot_buffer_timer > 0 or cmd.kick_cross or cmd.kick_pass:
+			_action = "shot" if _shoot_buffer_timer > 0 else ("cross" if cmd.kick_cross else "pass")
+			_shoot_buffer_timer = 0
+			_windup = 0.085 if _action == "shot" else 0.055
+			_kick_anim_timer = 0.27
+			_strike_aim = cmd.aim_dir
+			_spin = cmd.curve_input
+			_shot_power = _buffered_shoot_power
+	if _action != "":
+		_windup -= delta
+		if _windup <= 0 and (is_gk_holding or touch_boot()):
 			_shoot_buffer_timer = 0.0
-			_perform_shoot(cmd.aim_dir, _buffered_shoot_power, cmd.curve_input)
-			owns_ball = false
-		elif ball_ref.owner_player == null:
-			var to_b := ball_ref.global_position - global_position
-			var h_dist := Vector2(to_b.x, to_b.z).length()
-			if ball_ref.global_position.y >= 1.2 and ball_ref.global_position.y <= 2.45 and h_dist < 1.75:
-				_shoot_buffer_timer = 0.0
-				_perform_header(cmd.aim_dir)
-			elif ball_ref.global_position.y > 0.55 and ball_ref.global_position.y < 2.2 and h_dist < 1.75:
-				_shoot_buffer_timer = 0.0
-				_perform_shoot(cmd.aim_dir, _buffered_shoot_power, cmd.curve_input, true)
-			elif h_dist <= 1.55 and ball_ref.global_position.y < 1.35:
-				_shoot_buffer_timer = 0.0
-				_perform_shoot(cmd.aim_dir, _buffered_shoot_power, cmd.curve_input, false)
-
-	# Ball actions
-	if owns_ball:
-		if cmd.kick_cross:
-			_perform_cross(cmd.aim_dir, cmd.curve_input)
-		elif cmd.kick_pass:
-			_perform_pass(cmd.aim_dir)
-	else:
-		if cmd.kick_pass and ball_ref != null and not ball_ref.goal_locked and ball_ref.owner_player == null:
-			var to_b_pass := ball_ref.global_position - global_position
-			var h_dist_pass := Vector2(to_b_pass.x, to_b_pass.z).length()
-			if ball_ref.global_position.y >= 1.2 and ball_ref.global_position.y <= 2.45 and h_dist_pass < 1.75:
-				_perform_header(cmd.aim_dir)
+			var action := _action
+			if action != "pass":
+				pass_receiver = null
+			_action = ""
+			match action:
+				"shot": _perform_shoot(_strike_aim, _shot_power, _spin, height > 0.5 and not is_gk_holding)
+				"cross": _perform_cross(_strike_aim, _spin)
+				"pass": _perform_pass(_strike_aim)
+			return
+		if _windup < -0.20:
+			pass_receiver = null
+			_action = ""
+	if not owns_ball:
 		if cmd.tackle and _tackle_cooldown <= 0.0 and _tackle_timer <= 0.0:
 			_start_tackle(cmd.aim_dir)
 		if cmd.call_pass and _call_pass_cooldown <= 0.0:
@@ -1388,7 +1450,7 @@ func _update_facing(delta: float) -> void:
 	if _facing_dir.length_squared() < 0.001:
 		return
 	var target_yaw: float = atan2(-_facing_dir.x, -_facing_dir.z)
-	rotation.y = lerp_angle(rotation.y, target_yaw, clampf(delta * 14.0, 0.0, 1.0))
+	rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-16.0 * delta))
 
 
 func trigger_gk_dive(target_x: float) -> void:
@@ -1445,6 +1507,7 @@ func _perform_header(aim_dir: Vector3) -> void:
 	var height_scale: float = clampf(float(_last_dna.get("height_scale", 1.0)), 0.85, 1.15)
 	var horiz_speed: float = 24.0 * height_scale
 	var impulse := Vector3(head_dir.x * horiz_speed, 1.2, head_dir.z * horiz_speed)
+	shot_attempts += 1
 	ball_ref.kick(impulse, self, true, 0.0)
 	_header_timer = 0.35
 	if AudioManager:
@@ -1466,7 +1529,7 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 
 	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
 	if flat_aim.length_squared() > 0.05:
-		shoot_dir = shoot_dir.lerp(flat_aim.normalized(), 0.45).normalized()
+		shoot_dir = shoot_dir.lerp(flat_aim.normalized(), 0.45 if is_human else 0.88).normalized()
 
 	var power_mult: float = clampf(shoot_power, 0.85, 2.0)
 	var charge_t: float = clampf((power_mult - 0.95) / 1.0, 0.0, 1.0)
@@ -1479,6 +1542,7 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 	var vert_loft: float = lerpf(3.5, 6.8, charge_t) + (1.2 if was_gk_holding else 0.0)
 	var impulse := Vector3(shoot_dir.x * horiz_speed, vert_loft, shoot_dir.z * horiz_speed)
 	var is_power_shot: bool = power_mult >= 1.35 or is_volley
+	shot_attempts += 1
 	ball_ref.kick(impulse, self, is_power_shot, curve_spin)
 	_kick_anim_timer = 0.24
 	if is_volley:
@@ -1504,13 +1568,16 @@ func _perform_pass(aim_dir: Vector3) -> void:
 	var flat_aim := Vector3(aim_dir.x, 0.0, aim_dir.z)
 	var pass_dir := flat_aim.normalized() if flat_aim.length_squared() > 0.05 else _facing_dir
 
-	var best_teammate: PlayerController = _find_best_teammate(pass_dir)
+	var best_teammate: PlayerController = pass_receiver as PlayerController
+	pass_receiver = null
+	if is_human:
+		best_teammate = _find_best_teammate(pass_dir)
 	var power: float = stats.get_pass_power()
 
 	if best_teammate != null:
 		# Smart leading through-ball: aim ahead of teammate's run
 		var lead_pos := best_teammate.global_position + best_teammate.velocity * 0.35
-		var to_mate := lead_pos - global_position
+		var to_mate := lead_pos - ball_ref.global_position
 		to_mate.y = 0.0
 		var dist := to_mate.length()
 		if dist > 0.1:
@@ -1519,7 +1586,11 @@ func _perform_pass(aim_dir: Vector3) -> void:
 
 	var lift: float = 0.22 if was_gk_holding else 0.08
 	var impulse := (pass_dir + Vector3(0.0, lift, 0.0)).normalized() * power
+	passes_played += 1
 	ball_ref.kick(impulse, self)
+	if best_teammate != null:
+		ball_ref.intended_receiver = best_teammate
+		ball_ref.pass_window = clampf(global_position.distance_to(best_teammate.global_position) / power + 0.26, 0.45, 1.55)
 	_kick_anim_timer = 0.2
 	if AudioManager:
 		AudioManager.play_kick(0.85)
@@ -1584,7 +1655,7 @@ func _try_steal_ball() -> void:
 		ball_ref.global_position.z - global_position.z
 	).length()
 	var effective_reach: float = stats.get_tackle_reach() if is_human else 1.35
-	if dist <= effective_reach:
+	if dist <= effective_reach and touch_boot():
 		if ball_ref.owner_player is PlayerController:
 			var victim: PlayerController = ball_ref.owner_player as PlayerController
 			var my_fwd := -global_transform.basis.z

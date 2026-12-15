@@ -11,6 +11,9 @@ const GOAL_NET_DEPTH: float = 2.0
 
 var velocity: Vector3 = Vector3.ZERO
 var owner_player: Node3D = null
+var intended_receiver: Node3D
+var pass_window := 0.0
+var strike_id := 0
 var last_kicker: Node3D = null
 var last_touch_player: Node3D = null
 var all_players_ref: Array = []
@@ -22,9 +25,6 @@ var is_remote_client: bool = false
 var last_goal_speed_kmh: int = 0
 var last_scorer_name: String = ""
 
-var _dribble_phase: float = 0.0
-var _stall_timer: float = 0.0
-var _stall_anchor: Vector3 = Vector3.ZERO
 var _net_target_pos: Vector3 = Vector3(0.0, BALL_RADIUS, 0.0)
 var _power_flash_timer: float = 0.0
 var _drop_ring: MeshInstance3D = null
@@ -177,6 +177,10 @@ func _physics_process(delta: float) -> void:
 		_update_visuals(delta)
 		return
 
+	if pass_window > 0:
+		pass_window = maxf(0.0, pass_window - delta)
+		if pass_window <= 0:
+			intended_receiver = null
 	if pickup_cooldown > 0.0:
 		pickup_cooldown = maxf(0.0, pickup_cooldown - delta)
 	if steal_immunity > 0.0:
@@ -186,11 +190,13 @@ func _physics_process(delta: float) -> void:
 		if not is_instance_valid(owner_player):
 			owner_player = null
 		else:
+			if owner_player.is_gk_holding:
+				var held := owner_player.global_position - owner_player.global_basis.z * 0.52
+				held.y = 1.15
+				global_position = global_position.lerp(held, 1.0 - exp(-20.0 * delta))
+				_update_visuals(delta)
+				return
 			_update_dribble(delta)
-			_check_goal_scored()
-			_check_deadlock_failsafe(delta)
-			_update_visuals(delta)
-			return
 
 	# Hybrid Kinematic-Ballistic physics
 	# Resolve resting contact before gravity so rolling friction works at every tick rate.
@@ -234,7 +240,6 @@ func _physics_process(delta: float) -> void:
 
 	_check_goal_scored()
 	_apply_cage_wall_bounce()
-	_check_deadlock_failsafe(delta)
 	_update_visuals(delta)
 
 
@@ -279,92 +284,40 @@ func _record_goal_telemetry() -> void:
 		last_scorer_name = ""
 
 
-func _check_deadlock_failsafe(delta: float) -> void:
-	if goal_locked or not GameManager.is_match_active:
-		_stall_timer = 0.0
-		_stall_anchor = global_position
-		return
-	if owner_player != null and owner_player is PlayerController and (owner_player as PlayerController).is_gk_holding:
-		_stall_timer = 0.0
-		_stall_anchor = global_position
-		return
-
-	var moved := Vector2(global_position.x - _stall_anchor.x, global_position.z - _stall_anchor.z).length()
-	if moved >= 0.4:
-		_stall_anchor = global_position
-		_stall_timer = 0.0
-		return
-
-	_stall_timer += delta
-	if _stall_timer < 1.0:
-		return
-
-	var has_blue: bool = false
-	var has_red: bool = false
-	var owner_team: int = -1
-	if owner_player != null and owner_player is PlayerController:
-		owner_team = (owner_player as PlayerController).team
-
-	var opponent_nearby: bool = false
-	for node in all_players_ref:
-		if not is_instance_valid(node) or not (node is PlayerController):
-			continue
-		var p: PlayerController = node as PlayerController
-		var d := Vector2(p.global_position.x - global_position.x, p.global_position.z - global_position.z).length()
-		if d <= 1.6:
-			if p.team == MatchRules.TEAM_BLUE:
-				has_blue = true
-			else:
-				has_red = true
-			if owner_team != -1 and p.team != owner_team:
-				opponent_nearby = true
-
-	if opponent_nearby or (has_blue and has_red):
-		var to_center := Vector3(-global_position.x, 0.0, -global_position.z)
-		if to_center.length_squared() < 0.01:
-			to_center = Vector3(1.0, 0.0, 0.0)
-		release()
-		kick(to_center.normalized() * 6.0 + Vector3(0.0, 1.0, 0.0), null)
-		pickup_cooldown = 0.25
-		_stall_timer = 0.0
-		_stall_anchor = global_position
-
+# Possession is a short priority window. Between contacts the normal
+# rolling, wall and drag integrator is the only thing moving the ball.
+var _next_touch := 0.0
+var _since_touch := 0.0
 
 func _update_dribble(delta: float) -> void:
-	var forward: Vector3 = -owner_player.global_transform.basis.z
-	forward.y = 0.0
-	if forward.length_squared() < 0.001:
-		forward = Vector3.FORWARD
+	var player := owner_player as PlayerController
+	if player == null:
+		release()
+		return
+	_next_touch -= delta
+	_since_touch += delta
+	var offset := global_position - player.global_position
+	offset.y = 0
+	if offset.length() > 0.98 or (_since_touch > 0.32 and player.velocity.length() > 0.4):
+		release()
+		return
+	# A short first stride needs a second tap before the runner overtakes it.
+	var catching_up := offset.length() < 0.32 and player.velocity.length() - velocity.length() > 1.2
+	var braking := velocity.length() > 1.0 and player.velocity.dot(velocity.normalized()) < velocity.length() - 1.8
+	if (_next_touch > 0 and not catching_up and not braking) or (player.velocity.length() < 0.15 and velocity.length() < 0.05):
+		return
+	if not player.touch_boot():
+		return
+	_since_touch = 0.0
+	var speed := player.velocity.length()
+	_next_touch = clampf(0.165 - speed * 0.009, 0.085, 0.16)
+	var lead := player.velocity.normalized() * (0.38 + speed * 0.006)
+	var adjust := ((lead - offset) * 5.0).limit_length(1.7)
+	if braking and speed < velocity.length() * 0.82:
+		velocity = player.velocity * 0.35 if speed > 1.0 else Vector3.ZERO
 	else:
-		forward = forward.normalized()
-
-	var owner_speed: float = 0.0
-	if owner_player is CharacterBody3D:
-		var body_vel: Vector3 = (owner_player as CharacterBody3D).velocity
-		owner_speed = Vector2(body_vel.x, body_vel.z).length()
-
-	var is_held_by_gk: bool = owner_player is PlayerController and (owner_player as PlayerController).is_gk_holding
-	var target_pos: Vector3
-	if is_held_by_gk:
-		target_pos = owner_player.global_position + forward * 0.52
-		target_pos.y = 1.15
-	else:
-		_dribble_phase += delta * (4.0 + owner_speed * 2.2)
-		var bob_offset: float = absf(sin(_dribble_phase)) * 0.045 * clampf(owner_speed / 5.0, 0.0, 1.0)
-		target_pos = owner_player.global_position + forward * 0.56
-		var max_dribble_x: float = _get_pitch_width() * 0.5 - 0.8
-		var max_dribble_z: float = _get_pitch_length() * 0.5 - 0.8
-		target_pos.x = clampf(target_pos.x, -max_dribble_x, max_dribble_x)
-		if absf(target_pos.x) >= MatchRules.GOAL_WIDTH * 0.5:
-			target_pos.z = clampf(target_pos.z, -max_dribble_z, max_dribble_z)
-		else:
-			target_pos.z = clampf(target_pos.z, -(_get_pitch_length() * 0.5 + 0.5), _get_pitch_length() * 0.5 + 0.5)
-		target_pos.y = BALL_RADIUS + bob_offset
-
-	var prev_pos: Vector3 = global_position
-	global_position = global_position.lerp(target_pos, clampf(delta * 20.0, 0.0, 1.0))
-	if delta > 0.0001:
-		velocity = (global_position - prev_pos) / delta
+		velocity = player.velocity * 1.06 + adjust if speed > 0.15 else Vector3.ZERO
+	velocity.y = 0.0
 
 
 func _apply_cage_wall_bounce() -> void:
@@ -375,7 +328,7 @@ func _apply_cage_wall_bounce() -> void:
 	var in_goal_mouth: bool = absf(global_position.x) < half_goal_w and global_position.y < MatchRules.GOAL_HEIGHT
 
 	var bounced_wall: bool = false
-	# Side walls (X) — ONLY clamp to goal net width if ball is actually inside the goal mouth!
+	# Side walls (X) - ONLY clamp to goal net width if ball is actually inside the goal mouth!
 	if absf(global_position.z) > half_l and in_goal_mouth:
 		var net_half_w: float = half_goal_w - BALL_RADIUS
 		if global_position.x > net_half_w:
@@ -447,6 +400,8 @@ func _update_visuals(delta: float) -> void:
 
 
 func kick(impulse: Vector3, kicker: Node3D = null, is_power_shot: bool = false, spin: float = 0.0) -> void:
+	strike_id += 1
+	intended_receiver = null
 	owner_player = null
 	last_kicker = kicker
 	if kicker != null:
@@ -486,19 +441,19 @@ func claim(player: Node3D) -> bool:
 	if owner_player != null and owner_player != player:
 		return false
 	var incoming_speed: float = velocity.length()
+	intended_receiver = null
 	owner_player = player
 	last_touch_player = player
 	steal_immunity = 0.65
 	curve_spin = 0.0
-	if incoming_speed > 10.0 and player is PlayerController and not (player.role == "GK" and player._is_in_own_penalty_box()):
-		var p: PlayerController = player as PlayerController
-		var drib_norm: float = clampf(float(p.stats.dribble - 1) / 98.0, 0.0, 1.0) if p.stats != null else 0.5
-		var cushion_dist: float = lerpf(0.62, 0.24, drib_norm)
-		var fwd := -p.global_transform.basis.z
-		fwd.y = 0.0
-		if fwd.length_squared() > 0.01:
-			global_position += fwd.normalized() * cushion_dist
+	_next_touch = 0.0
+	_since_touch = 0.0
 	velocity = Vector3.ZERO
+	if player is PlayerController and not (player.role == "GK" and player._is_in_own_penalty_box()):
+		velocity = player.velocity * 0.92
+		_next_touch = 0.05
+		if incoming_speed > 10.0:
+			velocity += -player.global_basis.z * lerpf(1.6, 0.25, player.stats.dribble / 100.0)
 	return true
 
 
@@ -507,7 +462,10 @@ func force_claim(player: Node3D) -> bool:
 		return false
 	if owner_player != null and owner_player != player and owner_player.get("is_gk_holding") == true:
 		return false
+	intended_receiver = null
 	owner_player = player
+	_next_touch = 0.0
+	_since_touch = 0.0
 	last_kicker = player
 	last_touch_player = player
 	pickup_cooldown = 0.25
@@ -522,6 +480,7 @@ func release() -> void:
 
 
 func reset_to_center() -> void:
+	intended_receiver = null
 	owner_player = null
 	last_kicker = null
 	last_touch_player = null
@@ -529,10 +488,8 @@ func reset_to_center() -> void:
 	steal_immunity = 0.0
 	curve_spin = 0.0
 	goal_locked = false
-	_stall_timer = 0.0
 	velocity = Vector3.ZERO
 	global_position = Vector3(0.0, BALL_RADIUS, 0.0)
-	_stall_anchor = global_position
 	_net_target_pos = global_position
 
 

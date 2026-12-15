@@ -33,6 +33,7 @@ func run() -> void:
 	change_scene_to_file("res://ui/MainMenu.tscn")
 	await scene_changed
 	var menu: Variant = current_scene
+	menu.match_day._open_club()
 	menu._active_right_tab = 4
 	menu._refresh_ui()
 	await capture("market-login")

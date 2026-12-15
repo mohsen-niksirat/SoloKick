@@ -42,6 +42,7 @@
 
 ### Key Features
 
+- **Match Day (2.6.0)** — Choose team size and tactics on the offline home screen. Open My Club to manage your player. See [offline controls, validation and next stages](docs/OFFLINE-ROADMAP.md).
 - **Online market (2.5.0)** — [Start the market API](server/economy_api/README.md#online-market-in-250) and connect from Market. Upgrade and transfer players or sell kit licenses. A designer earns 70% per license. The club balance is separate from career credits.
 - **Goal celebrations (2.5.0)** — Preview and equip Siu Jump, Knee Slide, Heart Hands and Backflip in Shop. League titles also unlock celebrations. [Android builds and QA](docs/v2-aaa-roadmap/2.5.0-validation.md)
 - **Local face scan (2.4.0 preview)** — Start [the CPU service](server/economy_api/README.md#local-face-processor-240-preview), then use Look → AI Face Scan with a front and a three-quarter photo. Only the default rig supports this local face overlay.

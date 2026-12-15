@@ -1,0 +1,75 @@
+extends SkeletonModifier3D
+## Physics uses the same reachable ankle and toe sphere as the pose solver.
+const BOOT := 0.085
+var chains: Array = []
+var leg := 0
+var ankle := Vector3.ZERO
+var weight := 0.0
+var reach_error := INF
+var forward := Vector3.FORWARD
+
+func bind(rig: Skeleton3D) -> void:
+	for name in ["Foot_L_10", "Foot_R_13", "foot_l", "foot_r", "mixamorig_LeftFoot", "mixamorig_RightFoot"]:
+		var foot := rig.find_bone(name)
+		if foot < 0:
+			continue
+		var knee := rig.get_bone_parent(foot)
+		if knee < 0:
+			continue
+		var hip := rig.get_bone_parent(knee)
+		if hip >= 0:
+			chains.append([hip, knee, foot])
+
+func target(ball: Vector3, direction: Vector3, radius: float) -> bool:
+	var rig := get_skeleton()
+	if chains.size() < 2:
+		return false
+	forward = direction.normalized()
+	var goal := ball - forward * (radius + BOOT + 0.105)
+	goal.y = maxf(0.09, ball.y - 0.025)
+	var best := INF
+	for i in chains.size():
+		var chain: Array = chains[i]
+		var hip := rig.to_global(rig.get_bone_global_pose(chain[0]).origin)
+		var length := (rig.get_bone_rest(chain[1]).origin.length() + rig.get_bone_rest(chain[2]).origin.length()) * rig.global_basis.x.length()
+		var candidate := hip + (goal - hip).limit_length(length * 0.999)
+		var error := candidate.distance_to(goal)
+		var cost := error * 10.0 + hip.distance_to(goal)
+		if cost < best:
+			leg = i
+			best = cost
+			ankle = candidate
+			reach_error = error
+	var toe := ankle + forward * 0.105
+	return toe.distance_to(ball) <= radius + BOOT + 0.018
+
+func _aim(rig: Skeleton3D, bone: int, child: int, point: Vector3) -> void:
+	var pose := rig.get_bone_global_pose(bone)
+	var axis := rig.get_bone_global_pose(child).origin - pose.origin
+	if axis.length_squared() < 0.000001 or pose.origin.is_equal_approx(point):
+		return
+	var turn := Quaternion(axis.normalized(), (point - pose.origin).normalized())
+	pose.basis = Basis(Quaternion.IDENTITY.slerp(turn, weight)) * pose.basis
+	rig.set_bone_global_pose(bone, pose)
+
+func _process_modification() -> void:
+	if weight <= 0 or chains.is_empty():
+		return
+	var rig := get_skeleton()
+	var c: Array = chains[leg]
+	var hip := rig.get_bone_global_pose(c[0]).origin
+	var end := rig.to_local(ankle)
+	var axis := (end - hip).normalized()
+	var pole := rig.global_basis.inverse() * forward
+	var bend := (pole - axis * pole.dot(axis)).normalized()
+	var a := rig.get_bone_rest(c[1]).origin.length()
+	var b := rig.get_bone_rest(c[2]).origin.length()
+	var d := clampf(hip.distance_to(end), 0.0001, a + b)
+	var along := (a*a - b*b + d*d) / (2.0*d)
+	var knee := hip + axis * along + bend * sqrt(maxf(0, a*a - along*along))
+	var foot_basis := rig.get_bone_global_rest(c[2]).basis
+	_aim(rig, c[0], c[1], knee)
+	_aim(rig, c[1], c[2], end)
+	var pose := rig.get_bone_global_pose(c[2])
+	pose.basis = pose.basis.slerp(foot_basis, weight)
+	rig.set_bone_global_pose(c[2], pose)

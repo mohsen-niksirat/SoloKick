@@ -170,6 +170,8 @@ func _process(delta: float) -> bool:
 					moving += 1
 			expect(inside and keepers == 2, "%dv%d pitch and keeper bounds" % [state, state])
 			expect(moving >= 2, "%dv%d live AI" % [state, state])
+			if state == 11:
+				_check_team_shape(scene)
 			if state == 7:
 				_load_format(11)
 				return false
@@ -690,8 +692,21 @@ func _check_patch(scene: Variant, ball: Variant) -> void:
 	touch._input(finger)
 	var cross_cmd: Variant = touch.build_player_command(null)
 	expect(cross_cmd.kick_cross and not cross_cmd.tackle, "cross button emits cross only")
-	ball.claim(scene.human_player)
-	scene.human_player.apply_command(cross_cmd, 1.0 / 60)
+	var kicker: Variant = scene.human_player
+	kicker.global_position = Vector3(0, 0, 2)
+	kicker.rotation.y = 0
+	kicker._facing_dir = Vector3.FORWARD
+	ball.reset_to_center()
+	ball.global_position.z = 1.08
+	var before: Vector3 = ball.global_position
+	kicker.apply_command(cross_cmd, 1.0 / 60)
+	expect(ball.owner_player == null and ball.global_position == before and ball.velocity == Vector3.ZERO, "no proximity pickup or remote impulse")
+	kicker.reset_for_kickoff()
+	ball.global_position.z = 1.60
+	kicker.apply_command(cross_cmd, 1.0 / 60)
+	expect(ball.owner_player == kicker and ball.velocity.y == 0, "boot traps before cross backswing")
+	for step in 5:
+		kicker.apply_command(PlayerCommand.new(), 1.0 / 60)
 	expect(ball.owner_player == null and ball.velocity.y > 3, "lofted cross releases ball")
 	ball.reset_to_center()
 	finger.pressed = false
@@ -712,6 +727,10 @@ func _check_patch(scene: Variant, ball: Variant) -> void:
 			ball.global_position = p.global_position
 			p.apply_command(brain.compute_command(0.016), 0.016)
 			expect(ball.velocity.z == -20, "keeper cannot parry own clearance")
+			ball.kick(Vector3(3.0,0,signf(goal)*23.0), scene.human_player)
+			brain._decision_timer = 0.0
+			brain.compute_command(1.0/60)
+			expect(brain._decision_timer >= root.get_node("GameManager").get_gk_reaction_delay()-0.001, "keeper reaction starts at strike team %d" % p.team)
 			ball.reset_to_center()
 		else:
 			p.global_position = Vector3(0, 0.5, 7)
@@ -733,3 +752,32 @@ func _finish() -> void:
 	else:
 		print("[solokick] FAIL %d/%d checks failed: %s" % [failures.size(), checks, ", ".join(failures)])
 	quit(0 if failures.is_empty() else 1)
+
+
+func _check_team_shape(game: Variant) -> void:
+	var team: Variant = game.red_tactics
+	var other: Variant = game.blue_tactics
+	var match_ball: Variant = game.ball
+	match_ball.position = Vector3(0,0.13,0)
+	match_ball.velocity = Vector3.ZERO
+	match_ball.owner_player = game.red_players[2]
+	team._update_presser()
+	other._update_presser()
+	expect(team.support != null and team.support.role == "MID" and team.runner != null and team.runner.role == "FWD", "distinct short outlet and forward run")
+	expect(other.cover != null and other.cover != other.presser_player and other.cover.role != "GK", "second defender covers press")
+	var left: Vector3 = team.get_formation_anchor(game.red_players[1])
+	var right: Vector3 = team.get_formation_anchor(game.red_players[4])
+	expect(left.x * right.x < 0 and left.x * team.get_attack_dir_z() > 0, "fullbacks hold opposite team-relative lanes")
+	var centre: Vector3 = team.get_formation_anchor(game.red_players[3])
+	var striker: Vector3 = team.get_formation_anchor(game.red_players[10])
+	expect((striker.z-centre.z)*team.get_attack_dir_z() > 8, "striker stays above defensive line")
+	var gm: Variant = root.get_node("GameManager")
+	gm.team_mentality = 0
+	match_ball.position.z = 14.0 * other.get_attack_dir_z()
+	other._update_presser()
+	expect(other.presser_player == null, "low block waits behind pressing line")
+	gm.team_mentality = 2
+	other._update_presser()
+	expect(other.presser_player != null, "high press closes down carrier")
+	gm.team_mentality = 1
+	match_ball.release()

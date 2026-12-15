@@ -117,6 +117,8 @@ var _ms_diff_btn: Button = null
 var _ms_time_btn: Button = null
 var _ms_wx_btn: Button = null
 
+var match_day := preload("res://ui/MatchDay.gd").new()
+
 func _ready() -> void:
 	EconomyGateway.market.changed.connect(_refresh_ui)
 	if create_modal != null:
@@ -157,6 +159,21 @@ func _ready() -> void:
 	_setup_face_scan_modal()
 	_refresh_ui()
 	call_deferred("_setup_locker_room_preview")
+	add_child(match_day)
+	move_child(match_day, $Margin.get_index()+1)
+	match_day.setup(self)
+	var home := Button.new()
+	home.text = "‹ HOME"
+	home.pressed.connect(_show_home)
+	$Margin/RootVBox/Header.add_child(home)
+	$Margin/RootVBox/Header.move_child(home, 0)
+	_match_setup_panel.visibility_changed.connect(match_day.refresh)
+	_show_home()
+
+func _show_home() -> void:
+	$Margin.hide()
+	match_day.show()
+	match_day.refresh()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -176,6 +193,8 @@ func _close_top_modal() -> void:
 		_settings_panel.visible = false
 	elif create_modal != null and create_modal.visible:
 		create_modal.visible = false
+	elif not match_day.visible:
+		_show_home()
 
 var _face_scan_panel: PanelContainer = null
 var _fs_front_path: String = ""

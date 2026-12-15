@@ -11,7 +11,7 @@ var pass_request_target: Node3D = null
 var pass_request_timer: float = 0.0
 
 var _tactic_timer: float = 0.0
-var _roam_time: float = 0.0
+
 const TACTIC_UPDATE_INTERVAL: float = 0.1
 
 func _ready() -> void:
@@ -37,9 +37,14 @@ func _on_kickoff_reset() -> void:
 	presser_player = null
 	pass_request_target = null
 	pass_request_timer = 0.0
+	attacking = false
+	_transition = 0.0
+	cover = null
+	support = null
+	runner = null
 
 func _physics_process(delta: float) -> void:
-	_roam_time += delta
+
 	if pass_request_timer > 0.0:
 		pass_request_timer -= delta
 		if pass_request_timer <= 0.0:
@@ -66,12 +71,28 @@ func _update_presser() -> void:
 			continue
 		if p.get("role") == "GK":
 			continue
-		var d_sq: float = p.global_position.distance_squared_to(ball_pos)
+		var intercept: Vector3 = ball_pos
+		if ball_ref.owner_player == null:
+			intercept += ball_ref.velocity.limit_length(14.0) * 0.28
+		var d_sq: float = p.global_position.distance_squared_to(intercept)
+		if ball_ref.intended_receiver == p:
+			d_sq *= 0.20
+		elif ball_ref.last_kicker == p and ball_ref.pickup_cooldown > 0:
+			d_sq += 30.0
+		if p == presser_player:
+			d_sq *= 0.68
+		if p.role == "DEF" and ball_pos.z * get_attack_dir_z() > 0:
+			d_sq *= 1.65
 		if d_sq < best_dist_sq:
 			best_dist_sq = d_sq
 			best_player = p
 
 	presser_player = best_player
+	_assign_unit(ball_pos)
+	# In a low block, wait for the carrier to cross the pressing line.
+	if mentality < 0 and ball_ref.owner_player != null and not attacking and ball_pos.z * get_attack_dir_z() > _get_pitch_len() * 0.12:
+		presser_player = null
+		cover = null
 
 func is_presser(player: Node3D) -> bool:
 	return presser_player == player
@@ -99,113 +120,129 @@ func get_opp_goal_z() -> float:
 	var half_len: float = _get_pitch_len() * 0.5
 	return get_attack_dir_z() * half_len
 
-func get_formation_anchor(player: Node3D, slot_index: int = 0) -> Vector3:
-	var attack_z: float = get_attack_dir_z()
-	var ball_z: float = ball_ref.global_position.z if (ball_ref != null and is_instance_valid(ball_ref)) else 0.0
-	var ball_x: float = ball_ref.global_position.x if (ball_ref != null and is_instance_valid(ball_ref)) else 0.0
-	var half_len: float = _get_pitch_len() * 0.5
-	var half_w: float = _get_pitch_wid() * 0.5
+# Coordinates are normalized to our attacking direction. Each lane has a home
+# depth and width, even when the ball is in the opposite penalty area.
+const LANES := {
+	"LB": Vector2(-0.72,-0.44), "RB": Vector2(0.72,-0.44),
+	"LCB": Vector2(-0.25,-0.50), "RCB": Vector2(0.25,-0.50),
+	"CB": Vector2(0,-0.50), "CDM": Vector2(0,-0.23),
+	"LM": Vector2(-0.62,0), "RM": Vector2(0.62,0),
+	"LCM": Vector2(-0.34,0.03), "RCM": Vector2(0.34,0.03),
+	"LW": Vector2(-0.74,0.31), "RW": Vector2(0.74,0.31),
+	"ST": Vector2(0,0.43)
+}
+var cover: Node3D
+var support: Node3D
+var runner: Node3D
+var attacking := false
+var mentality := 0
+var _transition := 0.0
 
-	var role: String = str(player.get("role"))
-	var target_x: float = 0.0
-	var target_z: float = 0.0
 
-	# Lively dynamic roaming offset so off-ball players never freeze statically
-	var phase: float = _roam_time * 1.15 + float(slot_index) * 1.7 + float(team) * 2.3
-	var roam_x: float = sin(phase) * 2.2
-	var roam_z: float = cos(phase * 0.85) * 2.0
+func _assign_unit(ball_pos: Vector3) -> void:
+	var carrier: Node3D = ball_ref.owner_player
+	if carrier != null:
+		attacking = carrier.team == team
+		_transition = 0.75
+	else:
+		_transition -= TACTIC_UPDATE_INTERVAL
+		if _transition <= 0:
+			attacking = false
+	mentality = GameManager.team_mentality - 1 if team == MatchRules.TEAM_BLUE else 0
+	if team == MatchRules.TEAM_RED and GameManager.current_half == 2 and GameManager.match_time_left < 60:
+		mentality = signi(GameManager.score_blue - GameManager.score_red)
+	var old_support := support
+	var old_cover := cover
+	cover = null
+	support = null
+	runner = null
+	var best := INF
+	var best_run := -INF
+	var attack := get_attack_dir_z()
+	for mate in teammates:
+		if mate.is_human or mate.role == "GK" or mate == carrier:
+			continue
+		var offset: Vector3 = mate.global_position - ball_pos
+		var progress := offset.z * attack
+		var cost := offset.length()
+		if attacking:
+			if mate.role == "FWD":
+				var run_score := progress - absf(offset.x) * 0.23
+				if run_score > best_run:
+					runner = mate
+					best_run = run_score
+			elif mate.role == "MID":
+				cost -= 2.0 if mate == old_support else 0.0
+				if cost < best:
+					best = cost
+					support = mate
+		elif mate != presser_player and mate.role != "FWD":
+			cost += maxf(progress, 0.0) + (0.0 if mate == old_cover else 1.8)
+			if cost < best:
+				best = cost
+				cover = mate
 
-	# Push up slightly when our team has possession + apply live team mentality for Blue
-	var ball_owner: Variant = ball_ref.get("owner_player") if (ball_ref != null and is_instance_valid(ball_ref)) else null
-	var team_attacking: bool = (ball_owner != null and is_instance_valid(ball_owner) and ball_owner.get("team") == team)
-	var mentality_shift: float = 0.0
-	if team == MatchRules.TEAM_BLUE and GameManager != null and GameManager.has_method("get_mentality_z_shift"):
-		mentality_shift = float(GameManager.get_mentality_z_shift()) * attack_z
-	var attack_shift: float = attack_z * (3.0 if team_attacking else -1.5) + mentality_shift
 
-	var sub_role: String = str(player.get_meta("sub_role", role)) if player.has_meta("sub_role") else role
-	match sub_role:
-		"GK":
-			target_x = clampf(ball_x * 0.22, -2.0, 2.0)
-			target_z = get_own_goal_z() + attack_z * 1.35
-		"LB":
-			target_x = clampf(-half_w * 0.72 + ball_x * 0.15 + roam_x * 0.5, -half_w + 1.8, half_w - 1.8)
-			target_z = clampf(ball_z - attack_z * (half_len * 0.36) + attack_shift + roam_z * 0.5, -half_len + 3.5, half_len - 3.5)
-		"RB":
-			target_x = clampf(half_w * 0.72 + ball_x * 0.15 + roam_x * 0.5, -half_w + 1.8, half_w - 1.8)
-			target_z = clampf(ball_z - attack_z * (half_len * 0.36) + attack_shift + roam_z * 0.5, -half_len + 3.5, half_len - 3.5)
-		"LCB":
-			target_x = clampf(-half_w * 0.28 + ball_x * 0.2 + roam_x * 0.4, -half_w + 2.2, half_w - 2.2)
-			target_z = clampf(ball_z - attack_z * (half_len * 0.44) + attack_shift + roam_z * 0.4, -half_len + 3.5, half_len - 3.5)
-		"RCB":
-			target_x = clampf(half_w * 0.28 + ball_x * 0.2 + roam_x * 0.4, -half_w + 2.2, half_w - 2.2)
-			target_z = clampf(ball_z - attack_z * (half_len * 0.44) + attack_shift + roam_z * 0.4, -half_len + 3.5, half_len - 3.5)
-		"CB", "DEF":
-			target_x = clampf(ball_x * 0.28 + roam_x * 0.5, -half_w + 2.2, half_w - 2.2)
-			target_z = clampf(ball_z - attack_z * (half_len * 0.42) + attack_shift + roam_z * 0.5, -half_len + 3.5, half_len - 3.5)
-		"CDM":
-			target_x = clampf(ball_x * 0.25 + roam_x * 0.6, -half_w + 2.2, half_w - 2.2)
-			target_z = clampf(ball_z - attack_z * (half_len * 0.18) + attack_shift + roam_z * 0.6, -half_len + 3.5, half_len - 3.5)
-		"LM", "LCM":
-			var wx_l: float = -half_w * (0.64 if sub_role == "LM" else 0.32)
-			target_x = clampf(wx_l + ball_x * 0.18 + roam_x * 0.7, -half_w + 2.0, half_w - 2.0)
-			target_z = clampf(ball_z + attack_z * (half_len * 0.08) + attack_shift + roam_z * 0.7, -half_len + 3.5, half_len - 3.5)
-		"RM", "RCM":
-			var wx_r: float = half_w * (0.64 if sub_role == "RM" else 0.32)
-			target_x = clampf(wx_r + ball_x * 0.18 + roam_x * 0.7, -half_w + 2.0, half_w - 2.0)
-			target_z = clampf(ball_z + attack_z * (half_len * 0.08) + attack_shift + roam_z * 0.7, -half_len + 3.5, half_len - 3.5)
-		"LW":
-			target_x = clampf(-half_w * 0.72 + roam_x * 0.6, -half_w + 2.0, half_w - 2.0)
-			target_z = clampf(ball_z + attack_z * (half_len * 0.34) + attack_shift + roam_z * 0.7, -half_len + 3.0, half_len - 3.0)
-		"RW":
-			target_x = clampf(half_w * 0.72 + roam_x * 0.6, -half_w + 2.0, half_w - 2.0)
-			target_z = clampf(ball_z + attack_z * (half_len * 0.34) + attack_shift + roam_z * 0.7, -half_len + 3.0, half_len - 3.0)
-		"ST", "FWD":
-			target_x = clampf(ball_x * 0.15 + roam_x * 0.8, -half_w + 2.5, half_w - 2.5)
-			target_z = clampf(ball_z + attack_z * (half_len * 0.40) + attack_shift + roam_z * 0.7, -half_len + 3.0, half_len - 3.0)
-		_:
-			target_x = clampf(ball_x * 0.3 + roam_x, -half_w + 2.2, half_w - 2.2)
-			target_z = clampf(ball_z + roam_z, -half_len + 4.0, half_len - 4.0)
+func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
+	var attack := get_attack_dir_z()
+	var pos := ball_ref.global_position
+	var half_l := _get_pitch_len() * 0.5
+	var half_w := _get_pitch_wid() * 0.5
+	if player.role == "GK":
+		return Vector3(clampf(pos.x * 0.22, -2, 2), 0, get_own_goal_z() + attack * 1.35)
+	var role := str(player.get_meta("sub_role", player.role))
+	var lane: Vector2 = LANES.get(role, Vector2.ZERO)
+	var x := -attack * lane.x * half_w * (1.0 if attacking else 0.74) + pos.x * 0.22
+	var depth := lane.y * half_l + pos.z * attack * 0.54
+	depth += (0.14 if attacking else -0.09) * half_l + mentality * half_l * 0.10
+	if not attacking and player == cover:
+		x = lerpf(pos.x, 0, 0.36)
+		depth = pos.z * attack - clampf(half_l * 0.19, 3.5, 6.0)
+	elif attacking and player == support:
+		var side := signf(x - pos.x)
+		if absf(pos.x) > half_w * 0.65:
+			side = -signf(pos.x)
+		x = pos.x + (side if side else 1.0) * half_w * 0.36
+		depth = pos.z * attack - 3.3
+	elif attacking and player == runner:
+		depth = maxf(depth, pos.z * attack + half_l * 0.34)
+		x *= 0.72
+	elif player.role == "DEF":
+		if attacking and role in ["LB","RB"] and x * pos.x > 0 and mentality >= 0:
+			depth += half_l * 0.24
+		else:
+			depth = minf(depth, half_l * 0.08)
+	elif not attacking and role == "CDM":
+		x *= 0.55
+	return Vector3(clampf(x, 1.2-half_w, half_w-1.2), 0, attack * clampf(depth, 2.6-half_l, half_l-2.6))
 
-	return Vector3(target_x, 0.0, target_z)
 
 func get_best_pass_target(carrier: Node3D) -> Node3D:
-	if pass_request_target != null and is_instance_valid(pass_request_target) and pass_request_target != carrier:
-		return pass_request_target
-
-	var attack_z: float = get_attack_dir_z()
-	var best_mate: Node3D = null
-	var best_score: float = -INF
-
+	var best_mate: Node3D
+	var best_score := -INF
 	for mate in teammates:
-		if mate == null or not is_instance_valid(mate) or mate == carrier:
+		if mate == carrier or mate.role == "GK":
 			continue
-		if mate.get("role") == "GK":
+		var start := carrier.global_position
+		var end: Vector3 = mate.global_position + mate.velocity * 0.25
+		var dist := start.distance_to(end)
+		if dist < 2.3 or dist > 26.0:
 			continue
-
-		var dist: float = carrier.global_position.distance_to(mate.global_position)
-		if dist < 2.5 or dist > 26.0:
-			continue
-
-		# Prefer forward teammates
-		var forward_progress: float = (mate.global_position.z - carrier.global_position.z) * attack_z
-		var score: float = forward_progress * 1.5 - absf(dist - 10.0) * 0.3
-
-		# Bonus for human player to make gameplay fun
-		if mate.get("is_human") == true:
-			score += 3.0
-
-		# Penalize heavily marked teammates
-		var min_opp_dist: float = 99.0
+		var space := 6.0
+		var lane := 3.0
 		for opp in opponents:
-			if opp != null and is_instance_valid(opp):
-				var od: float = mate.global_position.distance_to(opp.global_position)
-				if od < min_opp_dist:
-					min_opp_dist = od
-		score += minf(min_opp_dist, 6.0) * 1.2
-
+			var q: Vector3 = opp.global_position + opp.velocity * 0.14
+			space = minf(space, q.distance_to(end))
+			lane = minf(lane, q.distance_to(Geometry3D.get_closest_point_to_segment(q, start, end)))
+		if lane < 0.74 or space < 1.2:
+			continue
+		var progress := (end.z - start.z) * get_attack_dir_z()
+		var score := progress * (0.65 + mentality * 0.18) + space + lane * 2.4 - absf(dist-9.0)*0.48
+		if mate == pass_request_target:
+			score += 20
+		elif mate == runner or mate == support:
+			score += 2
 		if score > best_score:
 			best_score = score
 			best_mate = mate
-
 	return best_mate
