@@ -39,6 +39,8 @@ var _penalty_resolve_timer: float = 0.0
 var _penalty_kicker_scored: bool = false
 var _last_kickoff_frame: int = -1
 var _goal_celebration_active: bool = false
+var _opening_team := MatchRules.TEAM_BLUE
+var _kickoff_half := 0
 var _kickoff_team: int = MatchRules.TEAM_BLUE
 
 var _replay_buffer: Array = []
@@ -775,6 +777,9 @@ func _reset_positions_for_kickoff() -> void:
 	if cur_frame == _last_kickoff_frame:
 		return
 	_last_kickoff_frame = cur_frame
+	if _kickoff_half != GameManager.current_half:
+		_kickoff_half = GameManager.current_half
+		_kickoff_team = 1-_opening_team if _kickoff_half==2 else _opening_team
 	_stop_goal_replay()
 	for brain in ai_brains:
 		brain.reset_steering()
@@ -1182,6 +1187,7 @@ func _on_match_ended(_score_blue: int, _score_red: int) -> void:
 		AudioManager.play_whistle(true)
 
 func _on_play_again() -> void:
+	_kickoff_half = 0
 	if drill:
 		_practice_reset_timer = 0
 		drill.reset()

@@ -10,6 +10,7 @@ var forward := Vector3.FORWARD
 
 var arms: Array = []
 var phase := 0.0
+var brace := 0.0
 var stride := 0.0
 var strike := 0.0
 var lunge := 0.0
@@ -76,9 +77,9 @@ func _balance(rig: Skeleton3D) -> void:
 		var side := -1.0 if i == 0 else 1.0
 		var swing := sin(phase)*stride*side
 		var shoulder := rig.get_bone_global_pose(arm[0]).origin
-		var spread := 0.14 + strike*0.95 + lunge*0.65
+		var spread := 0.14 + maxf(0,brace*side)*0.78 + strike*0.95 + lunge*0.65
 		var elbow := shoulder - up + right*spread*side + front*(swing*0.78-side*strike*0.6-lunge*0.5)
-		var blend := clampf(stride+strike+lunge,0,1)
+		var blend := clampf(stride+strike+lunge+absf(brace),0,1)
 		_aim(rig,arm[0],arm[1],elbow,blend)
 		var forearm := front*(0.55+stride*0.65+swing*0.35) + up*(swing*0.8-0.3) + right*side*spread
 		_aim(rig,arm[1],arm[2],rig.get_bone_global_pose(arm[1]).origin+forearm,blend)
@@ -102,7 +103,7 @@ func _process_modification() -> void:
 			var elbow := glove + glove_right*side*0.22 - Vector3.UP*0.29
 			_aim(rig_keeper,arm[0],arm[1],rig_keeper.to_local(elbow),0.9)
 			_aim(rig_keeper,arm[1],arm[2],rig_keeper.to_local(glove),0.98)
-	elif enabled_pose and stride+strike+lunge > 0.01:
+	elif enabled_pose and stride+strike+lunge+absf(brace) > 0.01:
 		_balance(get_skeleton())
 	if weight <= 0 or chains.is_empty():
 		return

@@ -128,6 +128,44 @@ func run() -> void:
 	player.all_players_ref = [player,mate,defender]
 	await process_frame
 	await process_frame
+	mate.position = Vector3(5,0,4)
+	for side in [-1.0,1.0]:
+		player.position = Vector3.ZERO
+		player.reset_for_kickoff()
+		player.current_stamina = 100
+		defender.position = Vector3(side*1.05,0,0)
+		ball.reset_to_center()
+		ball.position = Vector3(0,ball.BALL_RADIUS,-0.35)
+		ball.claim(player)
+		var carry := PlayerCommand.new()
+		for tick in 30:
+			await physics_frame
+			player.apply_command(carry,1.0/60)
+			player._physics_process(1.0/60)
+			ball._physics_process(1.0/60)
+		check(ball.owner_player==player and ball.position.x*side < -0.06,"move ball to protected foot")
+		check(player._boot.brace*side>0.5,"balance against shoulder pressure")
+		if DisplayServer.get_name()!="headless":
+			camera.position = Vector3(1.3,1.3,-3.0)
+			camera.look_at(Vector3(0,0.87,0))
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png(OS.get_environment("TEMP")+"/SoloKick250/shield"+str(int(side))+".png")
+		check(player.blocks_tackle_from(Vector3(0,0,0.5)),"carrier blocks rear tackle")
+		check(not player.blocks_tackle_from(Vector3(0,0,-0.5)),"ball exposed from front")
+		carry.move_dir = Vector2.UP
+		carry.skill_dash = true
+		for tick in 18:
+			await physics_frame
+			player.apply_command(carry,1.0/60)
+			carry.skill_dash = false
+			ball._physics_process(1.0/60)
+		check(player.position.x*side < -0.2 and ball.owner_player==player,"skill cuts away in possession")
+		check(ball.steal_immunity<=0,"skill grants no immunity")
+	player.position = Vector3.ZERO
+	defender.position = Vector3(0.5,0,0)
+	player.velocity = Vector3(5,0,-3)
+	player._apply_player_separation(1.0/60)
+	check(player.velocity.x<0 and is_equal_approx(player.velocity.z,-3.0),"contact stops penetration and preserves slide")
 	for blocked in [false,true]:
 		player.reset_for_kickoff()
 		ball.reset_to_center()

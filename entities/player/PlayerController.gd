@@ -3,7 +3,10 @@ extends CharacterBody3D
 
 const DEFAULT_MODEL_PATH: String = "res://assets/models/king_football_player.glb"
 static var _shared_shadow_tex: ImageTexture = null
-static var _last_foul_time_msec: int = 0
+var _foul_cooldown := 0.0
+var pressure_side := 0.0
+var _cut := Vector3.ZERO
+var _bank := 0.0
 
 @export var team: int = 0
 @export var role: String = "MID"
@@ -182,6 +185,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		_boot.enabled_pose = _celebrate_timer <= 0 and _gk_dive_timer <= 0 and not is_gk_holding
 		_boot.facing = -global_basis.z
 		_boot.phase += delta * clampf(horiz_speed*2.0,5.0,15.0)
+		_boot.brace = pressure_side
 		_boot.stride = lerpf(_boot.stride,clampf(horiz_speed/4.0,0,1),1-exp(-14*delta))
 		_boot.lunge = clampf(_tackle_timer*6 + _skill_dash_timer*3,0,1)
 		_boot.strike = _strike_strength*sin(PI*clampf(_kick_anim_timer/_strike_duration,0,1))
@@ -218,7 +222,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		_keeper_pose(delta)
 	if _anim_player != null:
 		if role != "GK":
-			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 			var lean: float = -0.10 if horiz_speed > 6.5 else 0.0
 			_visuals.rotation.x = lerpf(_visuals.rotation.x, lean, clampf(delta * 14.0, 0.0, 1.0))
@@ -282,7 +286,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 			_right_arm.rotation.x = lerpf(_right_arm.rotation.x, -1.1, clampf(delta * 16.0, 0.0, 1.0))
 		return
 
-	var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+	var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else _bank
 	_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 
 	var target_lean: float = 0.0
@@ -1215,6 +1219,10 @@ func reset_for_kickoff() -> void:
 	_header_timer = 0
 	keeper_recovery = 0
 	_skill_dash_timer = 0.0
+	_skill_dash_cooldown = 0.0
+	pressure_side = 0
+	_bank = 0
+	_cut = Vector3.ZERO
 	gk_hold_timer = 0.0
 	is_gk_holding = false
 	_prev_pos = global_position
@@ -1254,12 +1262,23 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		_buffered_aim = cmd.aim_dir
 
 	var owns_ball: bool = ball_ref != null and ball_ref.owner_player == self
-	if cmd.skill_dash and owns_ball and current_stamina >= 18.0 and _skill_dash_cooldown <= 0.0:
+	_foul_cooldown = maxf(0,_foul_cooldown-delta)
+	var pressing := _nearest_pressure() if owns_ball and not is_gk_holding else Vector3.ZERO
+	var side := global_basis.x.dot(pressing)
+	var shielding := clampf(side*2.0,-1,1)*(1.0-smoothstep(0.85,2.15,pressing.length()))
+	pressure_side = lerpf(pressure_side,shielding,1.0-exp(-14*delta))
+	if not owns_ball or is_gk_holding:
+		_skill_dash_timer = 0
+	if cmd.skill_dash and owns_ball and not is_gk_holding and current_stamina >= 18.0 and _skill_dash_cooldown <= 0.0:
 		current_stamina = maxf(0.0, current_stamina - 18.0)
 		_skill_dash_cooldown = 1.6
 		_skill_dash_timer = 0.35
-		if ball_ref != null:
-			ball_ref.steal_immunity = maxf(ball_ref.steal_immunity, 0.45)
+		_cut = Vector3.ZERO
+		if not pressing.is_zero_approx():
+			var away := -signf(side) if absf(side)>0.10 else 1.0
+			_cut = global_basis.x*away
+			if absf(global_position.x+_cut.x*2)>_get_pitch_width()*0.5-0.6:
+				_cut = -_cut
 		if is_human:
 			EventBus.match_event.emit("SKILL DASH!", Color(0.2, 0.95, 1.0))
 		if AudioManager:
@@ -1288,13 +1307,17 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		velocity = Vector3(_tackle_dir.x * lunge_speed, 0.0, _tackle_dir.z * lunge_speed)
 		_try_steal_ball()
 		if _visuals != null:
-			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 	else:
 		if _visuals != null:
-			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else 0.0
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 		var move_vec := Vector3(cmd.move_dir.x, 0.0, cmd.move_dir.y)
+		if _skill_dash_timer>0 and not _cut.is_zero_approx():
+			var drive := move_vec.normalized() if move_vec.length()>0.1 else -global_basis.z
+			var burst := sin(PI*clampf((0.35-_skill_dash_timer)/0.27,0,1))
+			move_vec = (drive+_cut*burst*0.82).normalized()
 		var move_len := move_vec.length()
 		if move_len > 1.0:
 			move_vec /= move_len
@@ -1314,7 +1337,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		if owns_ball:
 			target_speed *= 0.88
 		if _skill_dash_timer > 0.0:
-			target_speed *= 1.45
+			target_speed *= 1.20 if not _cut.is_zero_approx() else 1.34
 		if is_on_fire:
 			target_speed *= 1.12
 
@@ -1341,6 +1364,8 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			if look.length_squared() > 0.025:
 				_facing_dir = look.normalized()
 
+	var lean := -global_basis.x.dot(velocity.limit_length(8))*0.035-pressure_side*0.115
+	_bank = lerpf(_bank,lean,1-exp(-12*delta))
 	_apply_player_separation(delta)
 	move_and_slide()
 	_clamp_to_pitch()
@@ -1437,6 +1462,31 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			EventBus.pass_requested.emit(self)
 
 
+func _nearest_pressure() -> Vector3:
+	var best := 2.15*2.15
+	var nearest := Vector3.ZERO
+	for opponent in all_players_ref:
+		if not is_instance_valid(opponent) or opponent.team==team:
+			continue
+		var gap: Vector3 = opponent.global_position-global_position
+		gap.y = 0
+		if gap.length_squared()<best:
+			best = gap.length_squared()
+			nearest = gap
+	return nearest
+
+
+func blocks_tackle_from(challenger: Vector3) -> bool:
+	# A boot cannot travel straight through the carrier to reach the ball.
+	var end := ball_ref.global_position
+	end.y = global_position.y
+	challenger.y = global_position.y
+	if (end-global_position).dot(challenger-global_position)>=0:
+		return false
+	var closest := Geometry3D.get_closest_point_to_segment(global_position,challenger,end)
+	return closest.distance_squared_to(global_position)<0.22*0.22
+
+
 func _apply_player_separation(delta: float) -> void:
 	var sep := Vector3.ZERO
 	for node in all_players_ref:
@@ -1446,12 +1496,15 @@ func _apply_player_separation(delta: float) -> void:
 		var diff := global_position - other.global_position
 		diff.y = 0.0
 		var dist_sq := diff.length_squared()
-		if dist_sq < 0.72 and dist_sq > 0.0001:
-			var dist := sqrt(dist_sq)
-			sep += (diff / dist) * (0.85 - dist)
-	if sep.length_squared() > 0.0001:
-		velocity.x += sep.x * 6.0
-		velocity.z += sep.z * 6.0
+		if dist_sq >= 0.85*0.85:
+			continue
+		var dist := sqrt(dist_sq)
+		var normal := diff/dist if dist>0.001 else Vector3.RIGHT*(1 if net_slot_id>other.net_slot_id else -1)
+		var approach := minf(0.0,velocity.dot(normal))
+		var compression := 1.0-smoothstep(0.47,0.85,dist)
+		# Absorb inward motion, preserving the tangential part of a shoulder run.
+		sep += normal*((0.85-dist)*7.0-approach*compression)
+	velocity += sep.limit_length(10.0)*minf(1.0,delta*60)
 
 
 func _get_pitch_length() -> float:
@@ -1766,7 +1819,7 @@ func _try_steal_ball() -> void:
 		return
 	if ball_ref.owner_player is PlayerController:
 		var carrier: PlayerController = ball_ref.owner_player as PlayerController
-		if carrier.team == team or carrier.is_gk_holding:
+		if carrier.team == team or carrier.is_gk_holding or carrier.blocks_tackle_from(global_position):
 			return
 	var dist := Vector2(
 		ball_ref.global_position.x - global_position.x,
@@ -1781,9 +1834,8 @@ func _try_steal_ball() -> void:
 			var vic_fwd := -victim.global_transform.basis.z
 			vic_fwd.y = 0.0
 			if my_fwd.length_squared() > 0.01 and vic_fwd.length_squared() > 0.01:
-				var now_ms: int = Time.get_ticks_msec()
-				if my_fwd.normalized().dot(vic_fwd.normalized()) > 0.78 and not victim._is_in_own_penalty_box() and (now_ms - _last_foul_time_msec) > 10000 and randf() < 0.15:
-					_last_foul_time_msec = now_ms
+				if my_fwd.normalized().dot(vic_fwd.normalized()) > 0.78 and not victim._is_in_own_penalty_box() and _foul_cooldown <= 0 and randf() < 0.15:
+					_foul_cooldown = 10.0
 					_tackle_timer = 0.0
 					EventBus.foul_committed.emit(self, victim.team, victim.global_position, randf() < 0.45)
 					return

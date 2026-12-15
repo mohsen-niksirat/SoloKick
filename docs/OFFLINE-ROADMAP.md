@@ -1,5 +1,36 @@
 # SoloKick · Offline roadmap
 
+## 2.9.0 · Shielding and shoulder contact
+
+Carry with a nearby opponent to shift the ball to the protected foot.
+Tap Skill to cut away from pressure or accelerate in open space. Contact
+slows inward movement and preserves tangential movement. A defender cannot
+reach through the carrier's body. The second half starts with the other team.
+
+### Regulation trials
+
+Two 5v5 AI games per build, alternating opening team. Each played two
+120-second halves with matching PlayerStats and neutral starting tactics.
+Scores, shots, passes and controlled physics ticks are blue / red.
+
+| Build | Opens | Goals | Shots | Passes | Control ticks |
+|---|---|---|---|---|---|
+| 2.8.0 | Blue | 6 / 3 | 24 / 15 | 142 / 99 | 2682 / 2338 |
+| 2.8.0 | Red | 8 / 5 | 31 / 15 | 141 / 98 | 2844 / 2270 |
+| 2.9.0 | Blue | 8 / 4 | 32 / 18 | 130 / 89 | 2996 / 2024 |
+| 2.9.0 | Red | 5 / 3 | 30 / 15 | 126 / 78 | 3089 / 1816 |
+
+The aggregate goal margin stayed at six. Blue controlled about 55% of
+owned-ball ticks before and 62% after. Two matches per build do not
+establish parity. Next isolate rig reach and slot order across more seeds
+and team sizes. The baseline predates the half-time kickoff assertion.
+
+For a fresh trial use a disposable Windows APPDATA under a directory named
+sk29- followed by an identifier. Run Godot with
+`--headless --fixed-fps 12 --path . --script res://test/regulation_check.gd`.
+The test stops at regulation time. SK_SIZE selects the team size.
+Use `test/boot_check.gd` at 60 Hz for the mirrored shield and cut checks.
+
 ## 2.8.0 · Training and season history
 
 Open Training on Match Day for free play, a timed five-gate carry or five

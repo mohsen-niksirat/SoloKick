@@ -241,8 +241,11 @@ func _assign_unit(ball_pos: Vector3) -> void:
 	mentality = GameManager.team_mentality - 1 if not online and team == MatchRules.TEAM_BLUE else 0
 	if not online and team == MatchRules.TEAM_RED:
 		mentality = rival_style
-	if not online and team == MatchRules.TEAM_RED and GameManager.current_half == 2 and GameManager.match_time_left < 60:
-		mentality = signi(GameManager.score_blue - GameManager.score_red)
+	if not online and GameManager.current_half == 2 and GameManager.match_time_left < 60 and GameManager.score_blue != GameManager.score_red:
+		# Both AI squads adapt late. Keep the human coach's chosen approach.
+		if team == MatchRules.TEAM_RED or not teammates.any(func(p): return p.is_human):
+			var deficit := GameManager.score_blue - GameManager.score_red
+			mentality = signi(deficit if team==MatchRules.TEAM_RED else -deficit)
 	var old_support := support
 	var old_cover := cover
 	cover = null
