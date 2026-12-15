@@ -3,6 +3,8 @@ extends SceneTree
 func _initialize() -> void:
 	run.call_deferred()
 
+var ended := false
+
 func run() -> void:
 	# Full-time results update the active profile. Require a disposable data path.
 	if not "sk29-" in OS.get_user_data_dir():
@@ -12,7 +14,9 @@ func run() -> void:
 	var gm: Variant = root.get_node("GameManager")
 	root.get_node("AudioManager").set_sfx_enabled(false)
 	gm.team_size = int(OS.get_environment("SK_SIZE")) if OS.has_environment("SK_SIZE") else 5
+	root.get_node("EventBus").match_ended.connect(func(_a,_b): ended=true)
 	for side in 2:
+		ended = false
 		seed(290)
 		change_scene_to_file("res://levels/MainMatch.tscn")
 		await scene_changed
@@ -20,6 +24,8 @@ func run() -> void:
 		var human: Variant = game.human_player
 		human.is_human = false
 		game.ai_brains.append(game.slot_to_brain[human.net_slot_id])
+		game.ai_brains.sort_custom(func(a,b): return a.slot_index<b.slot_index)
+		human.apply_appearance({"height_scale":1.0,"build_scale":1.0})
 		game.human_player = null
 		game.red_tactics.rival_style = 0
 		for p in game.all_players:
@@ -31,11 +37,11 @@ func run() -> void:
 		var control := [0,0]
 		var previous := 1
 		var half_seen := false
-		for tick in 36000:
+		for tick in 48000:
 			await physics_frame
-			if gm.current_half>2 or (gm.current_half==2 and gm.match_time_left<=0):
+			if ended:
 				break
-			if previous!=gm.current_half:
+			if previous!=gm.current_half and gm.current_half==2:
 				previous = gm.current_half
 				half_seen = true
 				if game._kickoff_team != 1-side:
@@ -50,8 +56,9 @@ func run() -> void:
 		for p in game.all_players:
 			shots[p.team]+=p.shot_attempts
 			passes[p.team]+=p.passes_played
-		print("REGULATION ",gm.team_size," start ",side," goals ",gm.score_blue,"-",gm.score_red," shots ",shots," passes ",passes," control ",control)
-		if not half_seen or (gm.current_half==2 and gm.match_time_left>0) or control.min()<=0:
+		print("MATCH ",gm.team_size," start ",side," goals ",gm.score_blue,"-",gm.score_red," shots ",shots," passes ",passes," control ",control)
+		print("FINAL half ",gm.current_half," penalties ",gm.penalties_blue,"-",gm.penalties_red," ended ",ended)
+		if not ended or not half_seen or control.min()<=0 or shots.min()==0:
 			quit(1)
 			return
 	quit(0)

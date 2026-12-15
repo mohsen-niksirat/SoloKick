@@ -166,11 +166,19 @@ func _compute_ball_aabb(node: Node) -> AABB:
 	return result
 
 
+func _flash_ball(material: Material) -> void:
+	if _mesh.mesh!=null:
+		_mesh.material_overlay = material
+	else:
+		for part in _mesh.find_children("*","MeshInstance3D",true,false):
+			part.material_overlay = material
+
+
 func _physics_process(delta: float) -> void:
 	if _power_flash_timer > 0.0:
 		_power_flash_timer = maxf(0.0, _power_flash_timer - delta)
 		if _power_flash_timer <= 0.0:
-			_apply_ball_cosmetic()
+			_flash_ball(null)
 
 	if is_remote_client:
 		global_position = global_position.lerp(_net_target_pos, clampf(18.0 * delta, 0.0, 1.0))
@@ -424,7 +432,7 @@ func kick(impulse: Vector3, kicker: Node3D = null, is_power_shot: bool = false, 
 			glow_mat.emission = Color(1.0, 0.45, 0.05)
 			glow_mat.emission_energy_multiplier = 2.2
 			glow_mat.roughness = 0.2
-			_mesh.set_surface_override_material(0, glow_mat)
+			_flash_ball(glow_mat)
 		if _kick_particles != null:
 			_kick_particles.initial_velocity_min = 4.5
 			_kick_particles.initial_velocity_max = 9.0

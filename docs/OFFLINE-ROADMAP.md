@@ -1,5 +1,9 @@
 # SoloKick · Offline roadmap
 
+## 2.9.1 · Bot decisions and match balance
+
+Bots evaluate projected interceptions, shooting lanes and space to carry the ball. Standard bot dimensions keep physical reach consistent. Shootouts now support AI on both sides across all field sizes. See [full match results and remaining balance questions](2.9.1-validation.md).
+
 ## 2.9.0 · Shielding and shoulder contact
 
 Carry with a nearby opponent to shift the ball to the protected foot.

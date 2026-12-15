@@ -835,6 +835,10 @@ func _start_kickoff_countdown() -> void:
 	if match_hud != null:
 		match_hud.show_countdown("3", 0.0)
 
+var _penalty_aim := Vector3.ZERO
+var _penalty_power := 1.0
+var _keeper_guess := 0.0
+
 func _setup_penalty_round() -> void:
 	_countdown_active = false
 	_penalty_shot_taken = false
@@ -845,29 +849,34 @@ func _setup_penalty_round() -> void:
 
 	var kicker_team: int = int(GameManager.get("penalty_kicker_team")) if GameManager != null else MatchRules.TEAM_BLUE
 	var is_blue_turn: bool = (kicker_team == MatchRules.TEAM_BLUE)
-	var spot_z: float = -12.3 if is_blue_turn else 12.3
-
-	if ball != null:
-		ball.set("goal_locked", false)
-		ball.set("owner_player", null)
-		ball.set("velocity", Vector3.ZERO)
-		ball.global_position = Vector3(0.0, BallController.BALL_RADIUS, spot_z)
-
-	var red_kicker: Node3D = red_players[red_players.size() - 1] if not red_players.is_empty() else null
+	var direction := float(GameManager.get_attack_dir_z(kicker_team))
+	var half_length := float(GameManager.get_pitch_length())*0.5
+	var spot_z := direction*(half_length-minf(11,half_length*0.385))
+	ball.reset_to_center()
+	ball.position.z = spot_z
+	if touch_controls!=null:
+		touch_controls.reset_input()
+		touch_controls._last_aim_dir = Vector3(0,0,direction)
+	for brain in ai_brains:
+		brain.reset_steering()
+	var squad := blue_players if is_blue_turn else red_players
+	var kicker: Node3D = human_player if is_blue_turn and human_player!=null else squad.back()
+	# Choose once per attempt, with identical placement and power ranges for both sides.
+	# The keeper commits independently, before the strike direction is available.
+	_keeper_guess = 0.0 if randf()<0.32 else (-1.65 if randf()<0.5 else 1.65)
+	var corner := -1.0 if randf()<0.5 else 1.0
+	var placement := randf_range(1.05,2.95)
+	_penalty_power = randf_range(1.12,1.58)
+	_penalty_aim = ball.position.direction_to(Vector3(corner*placement,ball.position.y,direction*half_length))
 	var idx: int = 0
 	for p in all_players:
 		if p == null or not is_instance_valid(p):
 			continue
-		if p is CharacterBody3D:
-			(p as CharacterBody3D).velocity = Vector3.ZERO
-		if is_blue_turn and p == human_player:
-			p.global_position = Vector3(0.0, 0.5, -11.5)
-		elif is_blue_turn and p in red_players and str(p.get("role")) == "GK":
-			p.global_position = Vector3(0.0, 0.5, -19.2)
-		elif (not is_blue_turn) and p == red_kicker:
-			p.global_position = Vector3(0.0, 0.5, 11.5)
-		elif (not is_blue_turn) and p in blue_players and str(p.get("role")) == "GK":
-			p.global_position = Vector3(0.0, 0.5, 19.2)
+		p.reset_for_kickoff()
+		if p==kicker:
+			p.position = Vector3(0,0,spot_z-direction*0.38)
+		elif p.team!=kicker_team and p.role=="GK":
+			p.position = Vector3(0,0,direction*(half_length-0.8))
 		else:
 			var angle: float = float(idx) * (TAU / maxf(1.0, float(all_players.size() - 2)))
 			p.global_position = Vector3(cos(angle) * 3.5, 0.5, sin(angle) * 2.0)
@@ -879,36 +888,32 @@ func _setup_penalty_round() -> void:
 func _process_penalty_shootout(delta: float) -> void:
 	var kicker_team: int = int(GameManager.get("penalty_kicker_team")) if GameManager != null else MatchRules.TEAM_BLUE
 	var is_blue_turn: bool = (kicker_team == MatchRules.TEAM_BLUE)
-	var spot_pos: Vector3 = Vector3(0.0, BallController.BALL_RADIUS, -12.3 if is_blue_turn else 12.3)
-
-	if is_blue_turn:
-		if human_player != null and is_instance_valid(human_player) and touch_controls != null:
-			var human_cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
-			_apply_human_context(human_cmd, human_player)
-			if human_cmd.kick_shoot or human_cmd.kick_pass:
-				if not _penalty_shot_taken:
-					_penalty_shot_taken = true
-					_penalty_resolve_timer = 2.2
-			if human_player.has_method("apply_command"):
-				human_player.apply_command(human_cmd, delta)
-		for brain in ai_brains:
-			if brain != null and brain.player_ref != null and is_instance_valid(brain.player_ref):
-				if brain.player_ref in red_players and str(brain.player_ref.get("role")) == "GK":
-					brain.player_ref.apply_command(brain.compute_command(delta), delta)
-	else:
-		var red_kicker: Node3D = red_players[red_players.size() - 1] if not red_players.is_empty() else null
-		for brain in ai_brains:
-			if brain != null and brain.player_ref != null and is_instance_valid(brain.player_ref):
-				var is_red_kicker: bool = (brain.player_ref == red_kicker)
-				var is_blue_gk: bool = (brain.player_ref in blue_players and str(brain.player_ref.get("role")) == "GK")
-				if is_red_kicker or is_blue_gk:
-					brain.player_ref.apply_command(brain.compute_command(delta), delta)
-
-	if not _penalty_shot_taken and ball != null and ball.global_position.distance_to(spot_pos) > 1.2:
-		_penalty_shot_taken = true
-		_penalty_resolve_timer = 2.2
-
+	var squad := blue_players if is_blue_turn else red_players
+	var kicker: Node3D = human_player if is_blue_turn and human_player!=null else squad.back()
+	var defense := red_players if is_blue_turn else blue_players
+	var keeper: Node3D = defense.front()
+	var before: int = ball.strike_id
+	if not _penalty_shot_taken:
+		var cmd := PlayerCommand.new()
+		if kicker==human_player:
+			cmd = touch_controls.build_player_command(camera_rig)
+			cmd.kick_shoot = cmd.kick_shoot or cmd.kick_pass
+			cmd.kick_pass = false
+			cmd.kick_cross = false
+			cmd.move_dir = Vector2.ZERO
+		else:
+			cmd.aim_dir = _penalty_aim
+			cmd.kick_shoot = true
+			cmd.shoot_power = _penalty_power
+		kicker.apply_command(cmd,delta)
+		if ball.strike_id!=before:
+			if _keeper_guess!=0:
+				keeper.trigger_gk_dive(_keeper_guess,1.05)
+			_penalty_shot_taken = true
+			_penalty_resolve_timer = 2.2
 	if _penalty_shot_taken:
+		if not ball.goal_locked and ball.owner_player!=keeper:
+			keeper.apply_command(slot_to_brain[keeper.net_slot_id].compute_command(delta),delta)
 		_penalty_resolve_timer -= delta
 		if _penalty_resolve_timer <= 0.0:
 			_penalty_shot_taken = false
@@ -1086,6 +1091,9 @@ func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yel
 	_set_piece_timer = 0.85
 
 func _on_set_piece_triggered(piece_type: String, team: int, spot: Vector3) -> void:
+	if GameManager.is_penalty_shootout:
+		_penalty_resolve_timer = 0.1
+		return
 	if drill:
 		drill.finish_attempt(false)
 	if not _is_server:

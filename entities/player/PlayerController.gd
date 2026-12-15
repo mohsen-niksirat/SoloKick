@@ -1147,8 +1147,9 @@ func _generate_random_bot_dna() -> Dictionary:
 	var beards := ["none", "none", "stubble", "full_beard"]
 	var boots := ["#FF3B30", "#00E5FF", "#FFD60A", "#34C759", "#AF52DE", "#FFFFFF"]
 	return {
-		"height_scale": randf_range(0.90, 1.10),
-		"build_scale": randf_range(0.92, 1.08),
+		# Match opposing roles physically. Cosmetic RNG must not change reach.
+		"height_scale": 1.0,
+		"build_scale": 1.0,
 		"skin_tone": skins[randi() % skins.size()],
 		"hair_style": styles[randi() % styles.size()],
 		"hair_color": hairs[randi() % hairs.size()],

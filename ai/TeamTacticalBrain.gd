@@ -382,20 +382,23 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 		if mate == carrier or mate.role == "GK":
 			continue
 		var start := carrier.global_position
-		var end: Vector3 = mate.global_position + mate.velocity * 0.25
+		# Evaluate exactly the same lead used by PlayerController.pass_route.
+		var travel := clampf(start.distance_to(mate.global_position)/15.0,0.22,1.05)
+		var end: Vector3 = mate.global_position + (mate.velocity*travel*0.65).limit_length(3.0)
 		var dist := start.distance_to(end)
 		if dist < 2.3 or dist > 26.0:
 			continue
 		var space := 6.0
 		var lane := 3.0
 		for opp in opponents:
-			var q: Vector3 = opp.global_position + opp.velocity * 0.14
+			var along := clampf((opp.global_position-start).dot(end-start)/(dist*dist),0,1)
+			var q: Vector3 = opp.global_position + opp.velocity * minf(0.45,along*travel)
 			space = minf(space, q.distance_to(end))
 			lane = minf(lane, q.distance_to(Geometry3D.get_closest_point_to_segment(q, start, end)))
-		if lane < 0.78 or space < 1.2:
+		if lane < 0.78+clampf((dist-8)*0.035,0,0.48) or space < 1.2:
 			continue
 		var progress := (end.z - start.z) * get_attack_dir_z()
-		var score := progress * (0.65 + mentality * 0.18) + space + lane * 2.4 - absf(dist-9.0)*0.48
+		var score := minf(progress,14.0) * (0.65 + mentality * 0.18) + space + lane * 2.4 - absf(dist-9.0)*0.48
 		if teammates.size() == 5:
 			var near_box := end.z * get_attack_dir_z() > _get_pitch_len()*0.5 - 9.0
 			score += maxf(0.0,progress)*0.55

@@ -370,6 +370,25 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
 		_want_sprint = false
 
+func _finish_target(origin: Vector3,goal: Vector3) -> Vector3:
+	var best := Vector3.ZERO
+	var best_value := -INF
+	for side in [-1.0,1.0]:
+		var target: Vector3 = goal + Vector3.RIGHT*side*tactical_brain.get_attack_dir_z()*MatchRules.GOAL_WIDTH*0.39
+		var value := 0.0
+		for opp in tactical_brain.opponents:
+			var point: Vector3 = opp.global_position+opp.velocity*0.1
+			var clearance := point.distance_to(Geometry3D.get_closest_point_to_segment(point,origin,target))
+			if opp.role=="GK":
+				value += minf(clearance,3.5)
+			elif clearance<0.95:
+				value -= (0.95-clearance)*5.0
+		if value>best_value:
+			best_value = value
+			best = target
+	return best
+
+
 func _decide_with_ball(my_pos: Vector3) -> void:
 	var opp_goal_pos: Vector3 = Vector3(0.0, 0.0, tactical_brain.get_opp_goal_z())
 	var dist_to_goal: float = my_pos.distance_to(opp_goal_pos)
@@ -385,7 +404,7 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	var mate := tactical_brain.get_best_pass_target(player_ref)
 	var requested := mate != null and mate == tactical_brain.pass_request_target
 	# Carry into free space before recycling. Leave quick returns and finishes available.
-	var carry_window := 0.64 if small and player_ref.role!="DEF" else 0.38
+	var carry_window := 0.58 if player_ref.role!="DEF" else 0.32
 	if _control_time < carry_window and not requested and not shooting_lane and not _is_opponent_close(2.6) and goal_depth > 8.0 and tactical_brain.wall != player_ref:
 		_move_mode = "DRIBBLE"
 		_carry_lane = 0.0
@@ -399,7 +418,7 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		var square := small and goal_depth < 8.0 and absf(my_pos.x) > 4.0 and absf(mate.global_position.x) < 4.0 and gain > -3.0
 		var should_pass: bool = forward_lane or recycle or (player_ref.role == "DEF" and gain > 0)
 		if small:
-			var breakaway := gain > 4.0 and gain < 15.5
+			var breakaway: bool = gain > 4.0 and gain < 15.5 and (gain>7.0 or recycle or mate.role=="FWD")
 			should_pass = breakaway or (recycle and gain > 0.7) or (player_ref.role == "DEF" and gain > 0)
 			if player_ref.role == "FWD" and gain < 2.0 and goal_depth < 14.0:
 				should_pass = false
@@ -417,14 +436,7 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	# Keep the ball moving from acute angles. Aim across the keeper.
 	var in_attacking_half: bool = (my_pos.z * tactical_brain.get_attack_dir_z()) > 1.5
 	if in_attacking_half and shooting_lane:
-		var keeper_x := 0.0
-		for opp in tactical_brain.opponents:
-			if opp.role == "GK":
-				keeper_x = opp.global_position.x
-				break
-		var finish_width := MatchRules.GOAL_WIDTH * 0.40
-		var corner_offset := -finish_width if keeper_x > 0.0 else finish_width
-		var shot_target: Vector3 = Vector3(corner_offset, 0.0, opp_goal_pos.z)
+		var shot_target := _finish_target(ball_ref.global_position,opp_goal_pos)
 		var to_shot: Vector3 = shot_target - ball_ref.global_position
 		to_shot.y = 0.0
 		_aim_dir = to_shot.normalized()
@@ -468,11 +480,11 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	if closest_opp != null and closest_opp_dist < 6.0:
 		var gap: Vector3 = closest_opp.global_position - my_pos
 		if gap.z * tactical_brain.get_attack_dir_z() > 0 and absf(gap.x) < 2.3:
-			var side := -signf(gap.x) if absf(gap.x) > 0.15 else -signf(my_pos.x)
+			var side := -signf(gap.x) if absf(gap.x)>0.15 else (-signf(my_pos.x) if absf(my_pos.x)>0.2 else tactical_brain.get_attack_dir_z())
 			_carry_lane = clampf(my_pos.x + side * 3.5, 1.0-half_w, half_w-1.0) - my_pos.x
 	_move_mode = "DRIBBLE"
 	_desired_target = opp_goal_pos
-	_want_sprint = small and closest_opp_dist > 3.5 and player_ref.current_stamina > 35
+	_want_sprint = closest_opp_dist > 3.5 and player_ref.current_stamina > 35 and (small or goal_depth<24.0)
 	var to_goal: Vector3 = opp_goal_pos - my_pos
 	to_goal.y = 0.0
 	if to_goal.length_squared() > 0.01:
