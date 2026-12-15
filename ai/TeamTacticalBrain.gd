@@ -76,7 +76,7 @@ func _update_presser() -> void:
 			intercept += ball_ref.velocity.limit_length(14.0) * 0.28
 		var d_sq: float = p.global_position.distance_squared_to(intercept)
 		if ball_ref.intended_receiver == p:
-			d_sq *= 0.20
+			d_sq *= 0.08
 		elif ball_ref.last_kicker == p and ball_ref.pickup_cooldown > 0:
 			d_sq += 30.0
 		if p == presser_player:
@@ -148,8 +148,10 @@ func _assign_unit(ball_pos: Vector3) -> void:
 		_transition -= TACTIC_UPDATE_INTERVAL
 		if _transition <= 0:
 			attacking = false
-	mentality = GameManager.team_mentality - 1 if team == MatchRules.TEAM_BLUE else 0
-	if team == MatchRules.TEAM_RED and GameManager.current_half == 2 and GameManager.match_time_left < 60:
+	# Online backfills must not inherit a host's offline career strategy.
+	var online := NetworkManager.is_online()
+	mentality = GameManager.team_mentality - 1 if not online and team == MatchRules.TEAM_BLUE else 0
+	if not online and team == MatchRules.TEAM_RED and GameManager.current_half == 2 and GameManager.match_time_left < 60:
 		mentality = signi(GameManager.score_blue - GameManager.score_red)
 	var old_support := support
 	var old_cover := cover
@@ -195,7 +197,33 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 	var x := -attack * lane.x * half_w * (1.0 if attacking else 0.74) + pos.x * 0.22
 	var depth := lane.y * half_l + pos.z * attack * 0.54
 	depth += (0.14 if attacking else -0.09) * half_l + mentality * half_l * 0.10
-	if not attacking and player == cover:
+	if attacking and teammates.size() == 5:
+		# 1-2-1: one outlet behind the ball, far midfielder goes beyond it.
+		var up := pos.z * attack
+		var flank := -attack * signf(lane.x)
+		if player.role == "DEF":
+			x = pos.x * 0.35
+			depth = clampf(up - 7.0,-half_l+3.0,1.5)
+		elif role == "ST":
+			var blind_side := -signf(pos.x) if absf(pos.x)>1.0 else attack
+			# Keep the existing lane when already ahead of the ball.
+			if absf(player.position.x) > 1.8 and player.position.z * attack > up+2:
+				blind_side = signf(player.position.x)
+			x = blind_side * (2.7 if up > 5.0 else 3.6)
+			depth = clampf(up + 10.5, 6.5, half_l-2.8)
+		elif player == support:
+			x = clampf(pos.x + flank*5.5,-half_w*0.8,half_w*0.8)
+			if absf(x-pos.x) < 3.2:
+				x = pos.x * 0.35
+			depth = up + (3.8 if up < -3.0 else -2.0)
+		else:
+			x = flank*half_w*(0.33 if up > 4 else 0.62)
+			depth = up + 8.0 + mentality
+	elif teammates.size() == 5 and not attacking and role == "ST":
+		# Screen the pivot while staying available beyond the first line on a regain.
+		depth = clampf(half_l * 0.44 + pos.z * attack * 0.27, 1.0, half_l - 4.0)
+		x = clampf(-pos.x * 0.55,-half_w*0.45,half_w*0.45)
+	elif not attacking and player == cover:
 		x = lerpf(pos.x, 0, 0.36)
 		depth = pos.z * attack - clampf(half_l * 0.19, 3.5, 6.0)
 	elif attacking and player == support:
@@ -234,10 +262,17 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 			var q: Vector3 = opp.global_position + opp.velocity * 0.14
 			space = minf(space, q.distance_to(end))
 			lane = minf(lane, q.distance_to(Geometry3D.get_closest_point_to_segment(q, start, end)))
-		if lane < 0.74 or space < 1.2:
+		if lane < 0.78 or space < 1.2:
 			continue
 		var progress := (end.z - start.z) * get_attack_dir_z()
 		var score := progress * (0.65 + mentality * 0.18) + space + lane * 2.4 - absf(dist-9.0)*0.48
+		if teammates.size() == 5:
+			var near_box := end.z * get_attack_dir_z() > _get_pitch_len()*0.5 - 9.0
+			score += maxf(0.0,progress)*0.55
+			score += 5.0 if near_box and absf(end.x) < 5.5 else 0.0
+			score -= maxf(0.0,dist-11.0)*1.45
+			if progress < -2.0 and carrier.role == "FWD":
+				score -= 2.5
 		if mate == pass_request_target:
 			score += 20
 		elif mate == runner or mate == support:

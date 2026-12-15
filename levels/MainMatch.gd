@@ -77,6 +77,21 @@ func _prepare_kits() -> void:
 		team_materials.append(KitBaker.materials(self, data))
 
 
+var _bot_commands: Array[PlayerCommand] = []
+var _backfills: Array[PlayerAIBrain] = []
+var _reverse_order := false
+var _previous_format := 0
+var _previous_difficulty := 1
+
+func _enter_tree() -> void:
+	# Pitch children read format in _ready, before the match root is ready.
+	if NetworkManager.is_online():
+		_previous_format = GameManager.team_size
+		_previous_difficulty = GameManager.ai_difficulty
+		GameManager.ai_difficulty = 1
+		GameManager.team_size = 5
+
+
 func _ready() -> void:
 	_player_scene = load("res://entities/player/Player.tscn") as PackedScene
 	_is_online = (NetworkManager != null and NetworkManager.has_method("is_online") and NetworkManager.is_online())
@@ -456,13 +471,10 @@ func _physics_process(delta: float) -> void:
 			if human_player.has_method("apply_command"):
 				human_player.apply_command(human_cmd, delta)
 
-		for brain in ai_brains:
-			if brain != null and brain.player_ref != null and is_instance_valid(brain.player_ref):
-				var bot_cmd: PlayerCommand = brain.compute_command(delta)
-				if brain.player_ref.has_method("apply_command"):
-					brain.player_ref.apply_command(bot_cmd, delta)
+		_step_bots(ai_brains,delta)
 	else:
 		# Online authoritative server/host
+		_backfills.clear()
 		for slot_idx in range(all_players.size()):
 			var p: Node3D = all_players[slot_idx]
 			if p == null or not is_instance_valid(p) or not p.has_method("apply_command"):
@@ -479,9 +491,21 @@ func _physics_process(delta: float) -> void:
 			else:
 				var brain: PlayerAIBrain = slot_to_brain.get(slot_idx, null)
 				if brain != null:
-					p.apply_command(brain.compute_command(delta), delta)
-
+					_backfills.append(brain)
+		_step_bots(_backfills,delta)
 		_tick_server_snapshot(delta)
+
+# Compute every intent before moving a bot. Alternate the order of contested
+# touches so the first slot does not consistently win same-tick challenges.
+func _step_bots(brains: Array, delta: float) -> void:
+	_bot_commands.resize(brains.size())
+	for i in brains.size():
+		_bot_commands[i] = brains[i].compute_command(delta)
+	for i in brains.size():
+		var index := brains.size()-1-i if _reverse_order else i
+		brains[index].player_ref.apply_command(_bot_commands[index],delta)
+	_reverse_order = not _reverse_order
+
 
 func _process_online_client(delta: float) -> void:
 	_input_send_timer -= delta
@@ -787,6 +811,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				match_hud._toggle_pause()
 
 func _exit_tree() -> void:
+	if _previous_format != 0:
+		GameManager.team_size = _previous_format
+		GameManager.ai_difficulty = _previous_difficulty
 	Engine.time_scale = 1.0
 
 func _play_network_celebration(slot: int, style: String) -> void:

@@ -78,39 +78,15 @@ var _league_label: Label = null
 var _match_setup_panel: PanelContainer = null
 var _ms_preview_card: PanelContainer = null
 var _ms_preview_label: Label = null
-var _ms_env: Environment = null
-var _ms_sun: DirectionalLight3D = null
-var _ms_lamp_mat: StandardMaterial3D = null
-var _ms_cage_group: Node3D = null
-var _ms_court_group: Node3D = null
-var _ms_grand_group: Node3D = null
-var _ms_weather_2d: Control = null
-var _ms_format_btn: Button = null
+var _ms_view: SubViewport
+var _ms_pitch: Node3D
+var _ms_camera: Camera3D
+var _ms_key := ""
+var _ms_format_btn: Button
+var _ms_angle := 0
+var _ms_caption: Label
+var _ms_shade: ColorRect
 
-class WeatherOverlay2D extends Control:
-	var weather_mode: int = 0 # 0=CLEAR, 1=RAIN, 2=SNOW
-	var _t: float = 0.0
-	func _process(delta: float) -> void:
-		if visible and weather_mode > 0:
-			_t += delta
-			queue_redraw()
-	func _draw() -> void:
-		if weather_mode == 1:
-			# Crisp 2D diagonal rain streaks (zero GPU overhead)
-			var col: Color = Color(0.75, 0.90, 1.0, 0.55)
-			for i in range(32):
-				var fi: float = float(i)
-				var x: float = fmod(fi * 37.3 + _t * 95.0, size.x + 20.0) - 10.0
-				var y: float = fmod(fi * 23.7 + _t * 280.0, size.y + 20.0) - 10.0
-				draw_line(Vector2(x, y), Vector2(x - 4.0, y + 14.0), col, 1.3)
-		elif weather_mode == 2:
-			# Gentle 2D drifting snowflakes
-			var col: Color = Color(0.95, 0.98, 1.0, 0.80)
-			for i in range(36):
-				var fi: float = float(i)
-				var x: float = fmod(fi * 41.1 + sin(_t * 1.8 + fi) * 14.0 + size.x, size.x)
-				var y: float = fmod(fi * 19.3 + _t * 42.0, size.y)
-				draw_circle(Vector2(x, y), 2.0 + fmod(fi, 1.5), col)
 var _ms_stadium_btn: Button = null
 var _ms_pos_btn: Button = null
 var _ms_diff_btn: Button = null
@@ -385,10 +361,16 @@ func _setup_match_setup_modal() -> void:
 	_match_setup_panel.name = "MatchSetupPanel"
 	_match_setup_panel.visible = false
 	_match_setup_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_match_setup_panel.offset_left = -245.0
-	_match_setup_panel.offset_top = -255.0
-	_match_setup_panel.offset_right = 245.0
-	_match_setup_panel.offset_bottom = 255.0
+	_match_setup_panel.offset_left = -552
+	_match_setup_panel.offset_top = -251
+	_match_setup_panel.offset_right = 552
+	_match_setup_panel.offset_bottom = 251
+	_ms_shade = ColorRect.new()
+	_ms_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ms_shade.color = Color(0.01,0.03,0.05,0.91)
+	_ms_shade.hide()
+	add_child(_ms_shade)
+	_match_setup_panel.visibility_changed.connect(_on_setup_visibility)
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = Color(0.04, 0.09, 0.14, 0.97)
 	sb.border_color = Color(0.22, 0.94, 0.68, 0.85)
@@ -400,10 +382,35 @@ func _setup_match_setup_modal() -> void:
 	sb.content_margin_bottom = 16
 	_match_setup_panel.add_theme_stylebox_override("panel", sb)
 
-	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	var layout := HBoxContainer.new()
+	layout.add_theme_constant_override("separation", 24)
+	_match_setup_panel.add_child(layout)
+	var visual := VBoxContainer.new()
+	visual.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	visual.add_theme_constant_override("separation",10)
+	layout.add_child(visual)
+	var vbox := VBoxContainer.new()
+	vbox.custom_minimum_size.x = 368
+	vbox.add_theme_constant_override("separation", 12)
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	_match_setup_panel.add_child(vbox)
+	layout.add_child(vbox)
+	var top := HBoxContainer.new()
+	visual.add_child(top)
+	_ms_caption = Label.new()
+	_ms_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ms_caption.add_theme_font_size_override("font_size",22)
+	_ms_caption.add_theme_color_override("font_color", Color("c5fc50"))
+	top.add_child(_ms_caption)
+	var angle := Button.new()
+	angle.name = "ViewAngle"
+	angle.text = "VIEW   /   WIDE"
+	angle.custom_minimum_size = Vector2(166,42)
+	angle.pressed.connect(func():
+		_ms_angle = (_ms_angle+1)%3
+		angle.text = ["VIEW   /   WIDE","VIEW   /   GOAL","VIEW   /   TOP"][_ms_angle]
+		_frame_pitch()
+	)
+	top.add_child(angle)
 
 	var title: Label = Label.new()
 	title.text = "MATCH SETUP"
@@ -412,46 +419,29 @@ func _setup_match_setup_modal() -> void:
 	title.add_theme_color_override("font_color", Color(0.32, 0.95, 0.62, 1.0))
 	vbox.add_child(title)
 
-	# Live 3/4 Angled 3D Miniature Stadium & Weather Preview
 	_ms_preview_card = PanelContainer.new()
-	_ms_preview_card.custom_minimum_size = Vector2(420, 148)
-	var card_sb: StyleBoxFlat = StyleBoxFlat.new()
-	card_sb.bg_color = Color(0.03, 0.06, 0.10, 1.0)
-	card_sb.border_color = Color(0.28, 0.92, 0.68, 0.7)
-	card_sb.set_border_width_all(2)
-	card_sb.set_corner_radius_all(10)
-	_ms_preview_card.add_theme_stylebox_override("panel", card_sb)
-
-	var vpc: SubViewportContainer = SubViewportContainer.new()
+	_ms_preview_card.custom_minimum_size = Vector2(620,352)
+	_ms_preview_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	visual.add_child(_ms_preview_card)
+	var vpc := SubViewportContainer.new()
 	vpc.stretch = true
-	vpc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vpc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var vp: SubViewport = SubViewport.new()
-	vp.own_world_3d = true
-	vp.size = Vector2i(420, 148)
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	vpc.add_child(vp)
+	_ms_view = SubViewport.new()
+	_ms_view.own_world_3d = true
+	if not bool(ProfileManager.settings.get("performance_mode",false)):
+		_ms_view.msaa_3d = Viewport.MSAA_2X
+	_ms_view.size = Vector2i(650,370)
+	vpc.add_child(_ms_view)
 	_ms_preview_card.add_child(vpc)
-	_build_mini_stadium_3d(vp)
-
-	var wx2d: WeatherOverlay2D = WeatherOverlay2D.new()
-	wx2d.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ms_preview_card.add_child(wx2d)
-	_ms_weather_2d = wx2d
-
+	_ms_camera = Camera3D.new()
+	_ms_view.add_child(_ms_camera)
+	_ms_camera.current = true
 	_ms_preview_label = Label.new()
-	_ms_preview_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_ms_preview_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_ms_preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ms_preview_label.add_theme_font_size_override("font_size", 12)
-	_ms_preview_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.95))
-	_ms_preview_label.add_theme_constant_override("outline_size", 4)
-	_ms_preview_label.add_theme_color_override("font_outline_color", Color(0.02, 0.05, 0.10, 0.92))
-	_ms_preview_card.add_child(_ms_preview_label)
-	vbox.add_child(_ms_preview_card)
+	_ms_preview_label.add_theme_font_size_override("font_size",16)
+	_ms_preview_label.add_theme_color_override("font_color", Color("bdcede"))
+	visual.add_child(_ms_preview_label)
 
 	_ms_format_btn = Button.new()
-	_ms_format_btn.custom_minimum_size = Vector2(0, 38)
+	_ms_format_btn.custom_minimum_size = Vector2(0, 48)
 	_ms_format_btn.focus_mode = Control.FOCUS_NONE
 	_ms_format_btn.pressed.connect(func():
 		if GameManager != null:
@@ -463,7 +453,7 @@ func _setup_match_setup_modal() -> void:
 	vbox.add_child(_ms_format_btn)
 
 	_ms_stadium_btn = Button.new()
-	_ms_stadium_btn.custom_minimum_size = Vector2(0, 38)
+	_ms_stadium_btn.custom_minimum_size = Vector2(0, 48)
 	_ms_stadium_btn.focus_mode = Control.FOCUS_NONE
 	_ms_stadium_btn.pressed.connect(func():
 		if GameManager != null:
@@ -537,7 +527,15 @@ func _setup_match_setup_modal() -> void:
 	kick_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	kick_b.focus_mode = Control.FOCUS_NONE
 	kick_b.text = "KICK OFF!"
-	_style_cta_button(kick_b, Color(0.12, 0.74, 0.42, 1.0), Color(0.18, 0.88, 0.52, 1.0))
+	_style_cta_button(kick_b, Color("c5fc50"), Color("dafd95"))
+	kick_b.add_theme_color_override("font_color",Color("10202d"))
+	kick_b.add_theme_color_override("font_hover_color",Color("10202d"))
+	kick_b.add_theme_color_override("font_pressed_color",Color("10202d"))
+	for choice in [_ms_format_btn,_ms_stadium_btn,_ms_pos_btn,_ms_diff_btn,_ms_time_btn,_ms_wx_btn,angle,cancel_b]:
+		choice.custom_minimum_size.y = 48
+		choice.add_theme_font_size_override("font_size",16)
+		choice.add_theme_color_override("font_color",Color("edf6ff"))
+		_style_cta_button(choice,Color("1c3447"),Color("28475f"))
 	kick_b.pressed.connect(_launch_offline_match)
 	btn_row.add_child(kick_b)
 	vbox.add_child(btn_row)
@@ -550,10 +548,10 @@ func _refresh_match_setup_ui() -> void:
 		var ts: int = int(GameManager.get("team_size"))
 		if ts != 5 and ts != 7 and ts != 11:
 			ts = 5
-		_ms_format_btn.text = "FORMAT: %dv%d" % [ts, ts]
+		_ms_format_btn.text = "FORMAT    /    %dv%d    ›" % [ts, ts]
 	if _ms_stadium_btn != null and GameManager != null:
 		var st_name: String = GameManager.get_stadium_name() if GameManager.has_method("get_stadium_name") else "STREET CAGE"
-		_ms_stadium_btn.text = "STADIUM: %s" % st_name
+		_ms_stadium_btn.text = "STADIUM    /    %s    ›" % st_name
 	if _ms_pos_btn != null and ProfileManager != null:
 		var prof: Dictionary = ProfileManager.get_active_profile()
 		_ms_pos_btn.text = "YOUR POSITION: %s" % str(prof.get("role", "FWD"))
@@ -565,178 +563,68 @@ func _refresh_match_setup_ui() -> void:
 		_ms_wx_btn.text = "WX: %s" % GameManager.get_weather_name()
 
 	if _ms_preview_card != null and _ms_preview_label != null and GameManager != null:
-		var st_idx: int = int(GameManager.get("selected_stadium"))
-		var t_idx: int = int(GameManager.get("stadium_time_mode"))
-		var w_idx: int = int(GameManager.get("weather_mode"))
-		var st_name: String = GameManager.get_stadium_name() if GameManager.has_method("get_stadium_name") else "STREET CAGE"
-		var t_name: String = GameManager.get_stadium_time_name() if GameManager.has_method("get_stadium_time_name") else "DAY"
-		var w_name: String = GameManager.get_weather_name() if GameManager.has_method("get_weather_name") else "CLEAR"
-		_ms_preview_label.text = "  %s  •  %s  •  %s" % [st_name, t_name, w_name]
+		_ms_caption.text = GameManager.get_stadium_name()
+		_ms_preview_label.text = "%d × %d m    /    %s    /    %s    /    %s" % [
+			GameManager.get_pitch_width(), GameManager.get_pitch_length(),
+			GameManager.get_stadium_time_name(), GameManager.get_weather_name(),
+			GameManager.get_team_mentality_name()]
+		if _match_setup_panel.visible:
+			_refresh_pitch()
 
-		# Toggle stadium 3D style
-		if _ms_cage_group != null:
-			_ms_cage_group.visible = (st_idx == 0)
-		if _ms_court_group != null:
-			_ms_court_group.visible = (st_idx == 1)
-		if _ms_grand_group != null:
-			_ms_grand_group.visible = (st_idx == 2)
 
-		# Update live lighting & sky for DAY / SUNSET / NIGHT
-		if _ms_env != null and _ms_sun != null:
-			if t_idx == 0: # DAY
-				_ms_env.background_color = Color(0.32, 0.68, 0.95, 1.0)
-				_ms_env.ambient_light_color = Color(0.85, 0.92, 1.0, 1.0)
-				_ms_env.ambient_light_energy = 0.85
-				_ms_sun.light_color = Color(1.0, 0.98, 0.92, 1.0)
-				_ms_sun.light_energy = 1.2
-			elif t_idx == 1: # SUNSET
-				_ms_env.background_color = Color(0.82, 0.42, 0.28, 1.0)
-				_ms_env.ambient_light_color = Color(1.0, 0.72, 0.55, 1.0)
-				_ms_env.ambient_light_energy = 0.72
-				_ms_sun.light_color = Color(1.0, 0.68, 0.35, 1.0)
-				_ms_sun.light_energy = 1.1
-			else: # NIGHT
-				_ms_env.background_color = Color(0.03, 0.05, 0.14, 1.0)
-				_ms_env.ambient_light_color = Color(0.35, 0.45, 0.68, 1.0)
-				_ms_env.ambient_light_energy = 0.55
-				_ms_sun.light_color = Color(0.82, 0.90, 1.0, 1.0)
-				_ms_sun.light_energy = 0.85
-		if _ms_lamp_mat != null:
-			_ms_lamp_mat.emission_energy_multiplier = 5.5 if t_idx == 2 else (2.5 if t_idx == 1 else 0.6)
-		if _ms_weather_2d != null:
-			_ms_weather_2d.set("weather_mode", w_idx)
-			_ms_weather_2d.queue_redraw()
+func _on_setup_visibility() -> void:
+	if _match_setup_panel.visible:
+		_ms_shade.show()
+		_refresh_pitch()
+	else:
+		_ms_shade.hide()
+		_ms_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_clear_preview()
 
-func _build_mini_stadium_3d(vp: SubViewport) -> void:
-	var stage: Node3D = Node3D.new()
-	vp.add_child(stage)
 
-	var we: WorldEnvironment = WorldEnvironment.new()
-	_ms_env = Environment.new()
-	_ms_env.background_mode = Environment.BG_COLOR
-	_ms_env.background_color = Color(0.32, 0.68, 0.95, 1.0)
-	_ms_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_ms_env.ambient_light_energy = 0.85
-	we.environment = _ms_env
-	stage.add_child(we)
+func _clear_preview() -> void:
+	if is_instance_valid(_ms_pitch):
+		_ms_view.remove_child(_ms_pitch)
+		_ms_pitch.queue_free()
+	_ms_pitch = null
+	_ms_key = ""
 
-	_ms_sun = DirectionalLight3D.new()
-	_ms_sun.rotation_degrees = Vector3(-42.0, 32.0, 0.0)
-	_ms_sun.shadow_enabled = false
-	stage.add_child(_ms_sun)
 
-	# 3/4 angled aerial camera ("سه رخ")
-	var cam: Camera3D = Camera3D.new()
-	cam.fov = 38.0
-	cam.current = true
-	stage.add_child(cam)
-	cam.look_at_from_position(Vector3(9.5, 6.8, 10.2), Vector3(0.0, 0.3, 0.0), Vector3.UP)
+func _refresh_pitch() -> void:
+	var key := str([GameManager.selected_stadium,GameManager.team_size,GameManager.stadium_time_mode,GameManager.weather_mode])
+	if key == _ms_key and is_instance_valid(_ms_pitch):
+		return
+	_clear_preview()
+	_ms_key = key
+	_ms_pitch = preload("res://levels/Pitch5v5.tscn").instantiate()
+	_ms_pitch.set("preview",true)
+	_ms_view.add_child(_ms_pitch)
+	_ms_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	_frame_pitch()
 
-	# Miniature green striped pitch (7.5m wide x 12m long)
-	var pitch_mat_a: StandardMaterial3D = StandardMaterial3D.new()
-	pitch_mat_a.albedo_color = Color(0.14, 0.56, 0.26, 1.0)
-	var pitch_mat_b: StandardMaterial3D = StandardMaterial3D.new()
-	pitch_mat_b.albedo_color = Color(0.11, 0.48, 0.22, 1.0)
-	for i in range(6):
-		var stripe: MeshInstance3D = MeshInstance3D.new()
-		var bm: BoxMesh = BoxMesh.new()
-		bm.size = Vector3(7.5, 0.1, 2.0)
-		stripe.mesh = bm
-		stripe.position = Vector3(0.0, -0.05, -5.0 + float(i) * 2.0)
-		stripe.material_override = pitch_mat_a if (i % 2 == 0) else pitch_mat_b
-		stage.add_child(stripe)
 
-	# Crisp white pitch lines + 2 goals
-	var white_mat: StandardMaterial3D = StandardMaterial3D.new()
-	white_mat.albedo_color = Color(0.96, 0.98, 1.0, 1.0)
-	var mid_line: MeshInstance3D = MeshInstance3D.new()
-	var mlm: BoxMesh = BoxMesh.new()
-	mlm.size = Vector3(7.4, 0.02, 0.08)
-	mid_line.mesh = mlm
-	mid_line.position = Vector3(0.0, 0.01, 0.0)
-	mid_line.material_override = white_mat
-	stage.add_child(mid_line)
+func _frame_pitch() -> void:
+	var l: float = GameManager.get_pitch_length()
+	var w: float = GameManager.get_pitch_width()
+	_ms_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	var eye := Vector3(1,0.87,0.29)
+	_ms_camera.size = (w+14)*0.70 + (l+10)*0.20 + 7.0
+	if GameManager.selected_stadium == 1:
+		_ms_camera.size += 5.0
+	if _ms_angle == 1:
+		_ms_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		_ms_camera.fov = 54
+		eye = Vector3(0,5.6,l*0.5+1.8)
+		_ms_camera.look_at_from_position(eye,Vector3(0,0,-l*0.12),Vector3.UP)
+		return
+	if _ms_angle == 2:
+		eye = Vector3(0.01,1.0,0)
+		_ms_camera.size = maxf(w+7,(l+9)/1.60)
+	var focus := Vector3(0,1,0)
+	if GameManager.selected_stadium == 1 and _ms_angle == 0:
+		focus.x -= w*0.13
+	_ms_camera.look_at_from_position(focus + eye.normalized()*115.0,focus,Vector3.UP)
 
-	for gz in [-5.9, 5.9]:
-		var goal: MeshInstance3D = MeshInstance3D.new()
-		var gm: BoxMesh = BoxMesh.new()
-		gm.size = Vector3(2.2, 0.85, 0.5)
-		goal.mesh = gm
-		goal.position = Vector3(0.0, 0.42, gz)
-		goal.material_override = white_mat
-		stage.add_child(goal)
-
-	# 4 Corner Floodlights
-	var pole_mat: StandardMaterial3D = StandardMaterial3D.new()
-	pole_mat.albedo_color = Color(0.25, 0.28, 0.34, 1.0)
-	_ms_lamp_mat = StandardMaterial3D.new()
-	_ms_lamp_mat.albedo_color = Color(1.0, 0.98, 0.85, 1.0)
-	_ms_lamp_mat.emission_enabled = true
-	_ms_lamp_mat.emission = Color(1.0, 0.95, 0.80, 1.0)
-	for cx in [-4.2, 4.2]:
-		for cz in [-6.4, 6.4]:
-			var pole: MeshInstance3D = MeshInstance3D.new()
-			var pm: CylinderMesh = CylinderMesh.new()
-			pm.top_radius = 0.06
-			pm.bottom_radius = 0.08
-			pm.height = 3.2
-			pole.mesh = pm
-			pole.position = Vector3(cx, 1.6, cz)
-			pole.material_override = pole_mat
-			stage.add_child(pole)
-
-			var lamp: MeshInstance3D = MeshInstance3D.new()
-			var lm: BoxMesh = BoxMesh.new()
-			lm.size = Vector3(0.5, 0.22, 0.22)
-			lamp.mesh = lm
-			lamp.position = Vector3(cx, 3.25, cz)
-			lamp.material_override = _ms_lamp_mat
-			stage.add_child(lamp)
-
-	# Style 0: STREET CAGE (low translucent side boards + compact stands)
-	_ms_cage_group = Node3D.new()
-	stage.add_child(_ms_cage_group)
-	var board_mat: StandardMaterial3D = StandardMaterial3D.new()
-	board_mat.albedo_color = Color(0.10, 0.24, 0.44, 1.0)
-	for sx in [-3.85, 3.85]:
-		var b: MeshInstance3D = MeshInstance3D.new()
-		var bmesh: BoxMesh = BoxMesh.new()
-		bmesh.size = Vector3(0.15, 0.55, 12.0)
-		b.mesh = bmesh
-		b.position = Vector3(sx, 0.28, 0.0)
-		b.material_override = board_mat
-		_ms_cage_group.add_child(b)
-
-	# Style 1: FOOTBALL COURT (warm urban court surround)
-	_ms_court_group = Node3D.new()
-	_ms_court_group.visible = false
-	stage.add_child(_ms_court_group)
-	var court_mat: StandardMaterial3D = StandardMaterial3D.new()
-	court_mat.albedo_color = Color(0.68, 0.34, 0.18, 1.0)
-	for sx in [-4.1, 4.1]:
-		var wall: MeshInstance3D = MeshInstance3D.new()
-		var wm: BoxMesh = BoxMesh.new()
-		wm.size = Vector3(0.3, 1.1, 12.4)
-		wall.mesh = wm
-		wall.position = Vector3(sx, 0.55, 0.0)
-		wall.material_override = court_mat
-		_ms_court_group.add_child(wall)
-
-	# Style 2: GRAND STADIUM (multi-tier stands)
-	_ms_grand_group = Node3D.new()
-	_ms_grand_group.visible = false
-	stage.add_child(_ms_grand_group)
-	var stand_mat: StandardMaterial3D = StandardMaterial3D.new()
-	stand_mat.albedo_color = Color(0.18, 0.22, 0.30, 1.0)
-	for sx in [-4.8, 4.8]:
-		for tier in range(2):
-			var st: MeshInstance3D = MeshInstance3D.new()
-			var stm: BoxMesh = BoxMesh.new()
-			stm.size = Vector3(1.1, 0.7 + float(tier) * 0.7, 12.8)
-			st.mesh = stm
-			st.position = Vector3(sx + signf(sx) * float(tier) * 0.9, 0.35 + float(tier) * 0.6, 0.0)
-			st.material_override = stand_mat
-			_ms_grand_group.add_child(st)
 
 func _setup_settings_modal() -> void:
 	var header: HBoxContainer = get_node_or_null("Margin/RootVBox/Header") as HBoxContainer

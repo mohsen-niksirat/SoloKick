@@ -1,5 +1,10 @@
 # SoloKick · Offline roadmap
 
+## 2.6.1 · Attacks and stadiums
+
+[Results from 30 paired starts per format and preview checks](2.6.1-validation.md).
+Full-match side swaps and the 7v7 final-third imbalance remain open.
+
 ## 2.6.0 · Match day
 
 Playable scope

@@ -26,7 +26,11 @@ var _pitch_l: float = MatchRules.PITCH_LENGTH
 var _pitch_w: float = MatchRules.PITCH_WIDTH
 
 
+var preview := false
+var _crowd_rng := RandomNumberGenerator.new()
+
 func _ready() -> void:
+	_crowd_rng.seed = 261
 	_pitch_l = GameManager.get_pitch_length() if GameManager != null else MatchRules.PITCH_LENGTH
 	_pitch_w = GameManager.get_pitch_width() if GameManager != null else MatchRules.PITCH_WIDTH
 	var sel_stadium: int = GameManager.selected_stadium if GameManager != null else 0
@@ -44,10 +48,15 @@ func _ready() -> void:
 	# Blue's goal at Z = +_pitch_l/2 (Red scores here)
 	_build_goal(_pitch_l * 0.5, 1.0, MatchRules.TEAM_RED, "GoalBlue")
 	_build_corner_flags()
-	_build_goal_fireworks()
+	var trim := preload("res://levels/VenueTrim.gd").new()
+	trim.name = "VenueTrim"
+	add_child(trim)
+	trim.build(sel_stadium,_pitch_w,_pitch_l,_stand_tiers())
+	if not preview:
+		_build_goal_fireworks()
 	_build_weather()
 	_disable_shadows_recursive(self)
-	if EventBus != null and not EventBus.goal_scored.is_connected(_on_goal_fireworks):
+	if not preview and EventBus != null and not EventBus.goal_scored.is_connected(_on_goal_fireworks):
 		EventBus.goal_scored.connect(_on_goal_fireworks)
 
 
@@ -82,7 +91,7 @@ func _build_football_court_stadium() -> void:
 				c3d.rotation.y = PI * 0.5
 				var scale_z: float = (_pitch_l / 40.0) * 1.42
 				var scale_x: float = (_pitch_w / 24.0) * 1.28
-				c3d.scale = Vector3(scale_x, 1.0, scale_z)
+				c3d.scale = Vector3(scale_z, 1.0, scale_x)
 				c3d.position = Vector3(0.0, -0.10, 0.0)
 			_optimize_court_materials(court_inst)
 			add_child(court_inst)
@@ -92,7 +101,9 @@ func _optimize_court_materials(node: Node) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		var lname: String = mi.name.to_lower()
-		if "goal" in lname or "net" in lname:
+		# The source shell has its own goals and fencing inside the playable pitch.
+		# Keep the covered stand and build the perimeter from the actual dimensions.
+		if not ("tribune" in lname or "proof" in lname):
 			mi.visible = false
 			return
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -118,7 +129,7 @@ func _build_weather() -> void:
 		var snow := CPUParticles3D.new()
 		snow.name = "SnowParticles"
 		snow.position = Vector3(0.0, 13.0, 0.0)
-		snow.amount = 80
+		snow.amount = 125 if preview else 95
 		snow.lifetime = 3.2
 		snow.preprocess = 3.2
 		snow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -130,7 +141,7 @@ func _build_weather() -> void:
 		snow.gravity = Vector3(0.0, -0.4, 0.0)
 
 		var flake := BoxMesh.new()
-		flake.size = Vector3(0.12, 0.12, 0.12)
+		flake.size = Vector3.ONE * (0.20 if preview else 0.12)
 		var smat := StandardMaterial3D.new()
 		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -144,7 +155,7 @@ func _build_weather() -> void:
 	var rain := CPUParticles3D.new()
 	rain.name = "RainParticles"
 	rain.position = Vector3(0.0, 14.0, 0.0)
-	rain.amount = 90
+	rain.amount = 145 if preview else 105
 	rain.lifetime = 0.85
 	rain.preprocess = 0.85
 	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -156,7 +167,7 @@ func _build_weather() -> void:
 	rain.gravity = Vector3(0.0, -4.0, 0.0)
 
 	var streak := BoxMesh.new()
-	streak.size = Vector3(0.025, 0.65, 0.025)
+	streak.size = Vector3(0.085, 0.88, 0.085) if preview else Vector3(0.035, 0.75, 0.035)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -277,13 +288,17 @@ func _on_goal_fireworks(scoring_team: int) -> void:
 	emitter.emitting = true
 
 
+func _stand_tiers() -> int:
+	var level := clampi(int(EconomyGateway.get_stadium_state().get("stands_level",1)),1,5)
+	return (5 if GameManager.selected_stadium == 2 else 2) + level
+
+
 func _build_stadium_atmosphere() -> void:
 	var stadium := Node3D.new()
 	stadium.name = "StadiumAtmosphere"
 	add_child(stadium)
 
 	var st: Dictionary = EconomyGateway.get_stadium_state() if EconomyGateway != null else {}
-	var stands_lvl: int = clampi(int(st.get("stands_level", 1)), 1, 5)
 	var lights_lvl: int = clampi(int(st.get("lights_level", 1)), 1, 5)
 
 	var mat_pole := StandardMaterial3D.new()
@@ -365,8 +380,8 @@ func _build_stadium_atmosphere() -> void:
 
 	# Perimeter sponsor/color boards along left & right touchlines
 	var board_count: int = 8
-	var board_len: float = (MatchRules.PITCH_LENGTH - 2.0) / float(board_count)
-	var start_z: float = -(MatchRules.PITCH_LENGTH - 2.0) * 0.5 + board_len * 0.5
+	var board_len: float = (_pitch_l - 2.0) / float(board_count)
+	var start_z: float = -(_pitch_l - 2.0) * 0.5 + board_len * 0.5
 	for side in [-1.0, 1.0]:
 		var bx: float = side * (half_w + 0.55)
 		for i in range(board_count):
@@ -381,7 +396,7 @@ func _build_stadium_atmosphere() -> void:
 	# Simple tiered spectator stands outside left & right sides (scales with stands_level & Grand Stadium)
 	var stand_len: float = _pitch_l - 4.0
 	var is_grand: bool = GameManager != null and GameManager.selected_stadium == 2
-	var tier_count: int = (5 if is_grand else (2 + stands_lvl))
+	var tier_count := _stand_tiers()
 	var specs_per_row: int = 30 if is_grand else 22
 	_crowd_base_transforms.clear()
 	var crowd_colors: Array[Color] = []
@@ -419,8 +434,8 @@ func _build_stadium_atmosphere() -> void:
 			var z_span: float = stand_len - 1.6
 			for s_idx in range(specs_in_row):
 				var frac: float = float(s_idx) / float(specs_in_row - 1)
-				var sz: float = -z_span * 0.5 + frac * z_span + randf_range(-0.22, 0.22)
-				var sx: float = tier_x - side * 0.2 + randf_range(-0.12, 0.12)
+				var sz: float = -z_span * 0.5 + frac * z_span + _crowd_rng.randf_range(-0.22, 0.22)
+				var sx: float = tier_x - side * 0.2 + _crowd_rng.randf_range(-0.12, 0.12)
 				var sy: float = tier_h + 0.62
 				var tr := Transform3D(Basis.IDENTITY, Vector3(sx, sy, sz))
 				_crowd_base_transforms.append(tr)
@@ -465,7 +480,8 @@ func _build_lighting() -> void:
 	sun.directional_shadow_max_distance = 55.0
 	sun.shadow_blur = 1.5
 	sun.shadow_enabled = (not perf_mode) and (not is_11v11)
-	sun.add_to_group("perf_lights")
+	if not preview:
+		sun.add_to_group("perf_lights")
 
 	var sky_mat := ProceduralSkyMaterial.new()
 	var env := Environment.new()
@@ -480,15 +496,15 @@ func _build_lighting() -> void:
 	if time_mode == 1:
 		# SUNSET
 		sun.light_color = Color(1.0, 0.78, 0.55)
-		sun.light_energy = 0.75
+		sun.light_energy = 1.12
 		sun.rotation_degrees = Vector3(-24.0, -48.0, 0.0)
 		sky_mat.sky_top_color = Color(0.28, 0.16, 0.42)
 		sky_mat.sky_horizon_color = Color(0.98, 0.52, 0.24)
 		sky_mat.ground_bottom_color = Color(0.14, 0.22, 0.16)
 		sky_mat.ground_horizon_color = Color(0.65, 0.42, 0.30)
-		env.ambient_light_sky_contribution = 0.65
-		env.ambient_light_color = Color(1.0, 0.78, 0.62)
-		env.ambient_light_energy = 0.35
+		env.ambient_light_sky_contribution = 0.24
+		env.ambient_light_color = Color(1.0, 0.89, 0.84)
+		env.ambient_light_energy = 0.68
 	elif time_mode == 2:
 		# NIGHT
 		sun.light_color = Color(0.85, 0.92, 1.0)
@@ -523,7 +539,8 @@ func _build_lighting() -> void:
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
 	world_env.environment = env
-	world_env.add_to_group("perf_envs")
+	if not preview:
+		world_env.add_to_group("perf_envs")
 	add_child(world_env)
 
 
@@ -539,6 +556,9 @@ func _create_materials() -> void:
 		smat.shader = turf_shader
 		smat.set_shader_parameter("richness", richness)
 		smat.set_shader_parameter("pitch_length", _pitch_l)
+		smat.set_shader_parameter("stripe_count",roundf(_pitch_l/5.0))
+		smat.set_shader_parameter("surface",GameManager.selected_stadium)
+		smat.set_shader_parameter("weather",GameManager.weather_mode)
 		_mat_turf_light = smat
 	else:
 		var fallback := StandardMaterial3D.new()
@@ -551,7 +571,7 @@ func _create_materials() -> void:
 	_mat_turf_dark.roughness = 0.84
 
 	_mat_apron = StandardMaterial3D.new()
-	_mat_apron.albedo_color = Color(0.13, 0.44, 0.19)
+	_mat_apron.albedo_color = Color("193b40") if GameManager.selected_stadium != 2 else Color("17573c")
 	_mat_apron.roughness = 0.92
 
 	_mat_line = StandardMaterial3D.new()
@@ -656,6 +676,7 @@ func _build_markings() -> void:
 		var box_mid_z: float = (goal_z + box_edge_z) * 0.5
 		var half_bw: float = PENALTY_BOX_WIDTH * 0.5
 
+		markings.add_child(_make_line(Vector3(0,LINE_Y,goal_z-dir*4.5),Vector2(0.26,0.26)))
 		# Front edge of penalty box
 		markings.add_child(_make_line(Vector3(0.0, LINE_Y, box_edge_z), Vector2(PENALTY_BOX_WIDTH, LINE_WIDTH)))
 		# Side edges
@@ -703,6 +724,8 @@ func _build_goal(goal_z: float, outward_dir: float, scoring_team: int, goal_name
 	_add_box_part(frame_body, Vector3(half_gw, gh * 0.5, mid_z), Vector3(0.12, gh, gd), _mat_net)
 	_add_box_part(frame_body, Vector3(0.0, gh, mid_z), Vector3(MatchRules.GOAL_WIDTH, 0.12, gd), _mat_net)
 
+	if preview:
+		return
 	# Goal Area3D trigger
 	var trigger := Area3D.new()
 	trigger.name = "GoalTrigger"

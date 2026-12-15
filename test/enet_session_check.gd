@@ -70,9 +70,16 @@ func run() -> void:
 	if failures:
 		quit(1)
 		return
+	var gm: Variant = root.get_node("GameManager")
+	gm.team_size = 11
+	gm.team_mentality = 2
+	gm.ai_difficulty = 2
 	change_scene_to_file("res://levels/MainMatch.tscn")
 	await scene_changed
 	var match_scene: Variant = current_scene
+	check(gm.team_size == 5 and match_scene.get_node("Pitch5v5")._pitch_l == 40.0, "online pitch independent of offline size")
+	match_scene.blue_tactics._update_presser()
+	check(gm.ai_difficulty == 1 and match_scene.blue_tactics.mentality == 0, "neutral host bot settings")
 	host.receive_celebration.rpc(3, "HeartHands")
 	var disconnected: Array[int] = []
 	var owners: Array[int] = []
@@ -98,6 +105,8 @@ func run() -> void:
 	for client in clients:
 		client.disconnect_match()
 	host.disconnect_match()
+	unload_current_scene()
+	check(gm.team_size == 11 and gm.ai_difficulty == 2, "offline settings restored")
 	for branch in api_roots:
 		set_multiplayer(null, branch.get_path())
 		branch.queue_free()

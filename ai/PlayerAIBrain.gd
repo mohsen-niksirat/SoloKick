@@ -22,6 +22,7 @@ var _want_shoot: bool = false
 var _want_tackle: bool = false
 var _aim_dir: Vector3 = Vector3.FORWARD
 var _carry_lane := 0.0
+var _control_time := 0.0
 var _seen_strike := -1
 
 var _cmd: PlayerCommand = null
@@ -32,7 +33,7 @@ func setup(p_player: Node3D, p_ball: Node3D, p_brain: TeamTacticalBrain, p_slot:
 	tactical_brain = p_brain
 	slot_index = p_slot
 	# Stagger 10 Hz AI updates across bots so they don't all spike on the same frame
-	_decision_timer = fmod(float(p_slot) * 0.019, DECISION_INTERVAL)
+	_decision_timer = fmod(float(p_slot % maxi(1,p_brain.teammates.size())) * 0.019, DECISION_INTERVAL)
 	_cmd = PlayerCommand.new()
 
 func reset_steering() -> void:
@@ -40,7 +41,7 @@ func reset_steering() -> void:
 	_move_mode = "FORMATION"
 	_commit_timer = 0.0
 	_had_ball_last_tick = false
-	_decision_timer = fmod(float(slot_index) * 0.019, DECISION_INTERVAL)
+	_decision_timer = fmod(float(slot_index % maxi(1,tactical_brain.teammates.size())) * 0.019, DECISION_INTERVAL)
 	_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
 
 
@@ -66,6 +67,7 @@ func compute_command(delta: float) -> PlayerCommand:
 	_decision_timer -= delta
 	var carrier: Node3D = ball_ref.get("owner_player")
 	var has_ball_now: bool = carrier == player_ref
+	_control_time = _control_time + delta if has_ball_now else 0.0
 	# A scheduled keeper update just after contact must not bypass reaction time.
 	if player_ref.role == "GK" and _seen_strike != ball_ref.strike_id:
 		_seen_strike = ball_ref.strike_id
@@ -89,7 +91,7 @@ func compute_command(delta: float) -> PlayerCommand:
 		var press_changed: bool = (_move_mode == "PRESS") != should_press
 		if is_gk or press_changed or _commit_timer <= 0.0 or state_changed or pass_req_active or urgent_pressure:
 			_make_decision()
-			_commit_timer = 0.0 if is_gk else COMMIT_DURATION
+			_commit_timer = 0.0 if is_gk else (0.15 if has_ball_now else COMMIT_DURATION)
 		elif _move_mode == "FORMATION":
 			# Refresh formation at tactical frequency, steer every physics frame.
 			_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
@@ -97,7 +99,9 @@ func compute_command(delta: float) -> PlayerCommand:
 	# 60 Hz live target tracking so bots never stutter when chasing a moving human player
 	match _move_mode:
 		"PRESS":
-			_desired_target = ball_ref.global_position + ball_ref.velocity.limit_length(12.0) * clampf(player_ref.global_position.distance_to(ball_ref.global_position) * 0.04, 0.0, 0.32)
+			var gap := player_ref.global_position.distance_to(ball_ref.global_position)
+			var lead := clampf((gap-0.65)*0.055,0.0,0.37)
+			_desired_target = ball_ref.global_position + ball_ref.velocity.limit_length(12.0)*lead
 		"GK_INTERCEPT":
 			var own_gz: float = tactical_brain.get_own_goal_z()
 			var att_z: float = tactical_brain.get_attack_dir_z()
@@ -128,6 +132,15 @@ func compute_command(delta: float) -> PlayerCommand:
 	# Scale the target once, not the previous frame's accumulated steering.
 	if _move_mode == "GK_HOLD":
 		target_move_dir *= 0.78
+	elif _move_mode == "PRESS" and carrier == null and dist_sq < 2.25:
+		target_move_dir *= 0.64
+	elif _move_mode == "DRIBBLE" and has_ball_now:
+		if _want_pass or _want_shoot or player_ref.is_winding_up():
+			# Keep the planted foot stable while redirecting a pass on first touch.
+			target_move_dir = Vector2.ZERO
+			_smoothed_move_dir = Vector2.ZERO
+		elif _control_time < 0.10:
+			target_move_dir *= 0.62
 	_smoothed_move_dir = _smoothed_move_dir.lerp(target_move_dir, 1.0 - exp(-10.0 * delta))
 	if target_move_dir == Vector2.ZERO and _smoothed_move_dir.length_squared() < 0.005:
 		_smoothed_move_dir = Vector2.ZERO
@@ -136,7 +149,7 @@ func compute_command(delta: float) -> PlayerCommand:
 	_cmd.sprint = _want_sprint
 	_cmd.kick_pass = _want_pass
 	_cmd.kick_shoot = _want_shoot
-	_cmd.shoot_power = 1.18 if _want_shoot else 1.0
+	_cmd.shoot_power = 1.26 if _want_shoot else 1.0
 	_cmd.tackle = _want_tackle
 	_cmd.aim_dir = _aim_dir
 
@@ -200,20 +213,9 @@ func _make_decision() -> void:
 		var chasing_loose: bool = (ball_owner == null and dist_to_ball > 5.0)
 		_want_sprint = has_stamina and (chasing_carrier or chasing_loose)
 
-		# Anti-deadlock: if ball is loose near a wall/corner OR an opponent is contesting it right next to us,
-		# immediately kick/tackle to break any stalemate!
-		var half_w: float = GameManager.get_pitch_width() * 0.5
-		var half_len: float = GameManager.get_pitch_length() * 0.5
-		var ball_near_wall: bool = (absf(ball_pos.x) > half_w - 2.2) or (absf(ball_pos.z) > half_len - 2.2)
-		var opp_contesting: bool = _is_opponent_close(1.5)
-		if ball_owner == null and dist_to_ball < 0.68 and (ball_near_wall or opp_contesting):
-			var clear_target: Vector3 = Vector3(0.0, 0.0, tactical_brain.get_opp_goal_z() * 0.5)
-			var to_clear: Vector3 = clear_target - my_pos
-			to_clear.y = 0.0
-			_aim_dir = to_clear.normalized() if to_clear.length_squared() > 0.01 else Vector3(0.0, 0.0, tactical_brain.get_attack_dir_z())
-			_want_pass = true
-			_want_tackle = true
-		elif ball_owner != null and is_instance_valid(ball_owner) and dist_to_ball < 1.8:
+		# Approach loose balls under control. A blind kick here used to override
+		# the pass or shot selected on the first frame of possession.
+		if ball_owner != null and is_instance_valid(ball_owner) and dist_to_ball < 1.8:
 			_want_tackle = true
 			var to_ball: Vector3 = ball_pos - my_pos
 			to_ball.y = 0.0
@@ -223,7 +225,8 @@ func _make_decision() -> void:
 		# Hold dynamic formation anchor relative to ball Z (calm jog, no sprinting)
 		_move_mode = "FORMATION"
 		_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
-		_want_sprint = false
+		var advancing := (_desired_target.z-my_pos.z)*tactical_brain.get_attack_dir_z()
+		_want_sprint = tactical_brain.attacking and player_ref.role != "DEF" and advancing > 4.0 and player_ref.current_stamina > 40.0
 
 func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 	var is_holding: bool = (player_ref.get("is_gk_holding") == true)
@@ -313,7 +316,11 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	var dist_to_goal: float = my_pos.distance_to(opp_goal_pos)
 
 	var goal_depth := absf(opp_goal_pos.z - my_pos.z)
-	var shooting_range := clampf(GameManager.get_pitch_length() * 0.25, 10.5, 16.0)
+	var small := tactical_brain.teammates.size() == 5
+	var shooting_range := clampf(GameManager.get_pitch_length() * 0.27, 11.0, 16.0)
+	if small:
+		# Take the early finish under pressure, otherwise carry into the box.
+		shooting_range = 12.6 if _is_opponent_close(2.5) else 8.8
 	var shooting_lane := dist_to_goal < shooting_range and absf(my_pos.x) < goal_depth * 1.15 + 1.0
 	_carry_lane = 0.0
 	var mate := tactical_brain.get_best_pass_target(player_ref)
@@ -324,7 +331,15 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		var gain := to_mate.z * tactical_brain.get_attack_dir_z()
 		var forward_lane: bool = gain > 4.5 and (player_ref.role != "FWD" or gain > 8.0)
 		var recycle := _is_opponent_close(2.7) and gain > -5.0
-		if requested or (not shooting_lane and (forward_lane or recycle or (player_ref.role == "DEF" and gain > 0))):
+		var square := small and goal_depth < 8.0 and absf(my_pos.x) > 4.0 and absf(mate.global_position.x) < 4.0 and gain > -3.0
+		var should_pass: bool = forward_lane or recycle or (player_ref.role == "DEF" and gain > 0)
+		if small:
+			var breakaway := gain > 4.0 and gain < 15.5
+			should_pass = breakaway or (recycle and gain > 0.7) or (player_ref.role == "DEF" and gain > 0)
+			if player_ref.role == "FWD" and gain < 2.0 and goal_depth < 14.0:
+				should_pass = false
+		var open_break := small and goal_depth < 13.0 and absf(my_pos.x)<5.5 and not _is_opponent_close(2.5)
+		if requested or square or (not shooting_lane and not open_break and should_pass):
 			player_ref.pass_receiver = mate
 			_aim_dir = to_mate.normalized()
 			_want_pass = true
@@ -366,7 +381,8 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	var half_len: float = GameManager.get_pitch_length() * 0.5
 	var near_wall: bool = (absf(my_pos.x) > half_w - 2.0) or (absf(my_pos.z) > half_len - 2.0)
 
-	if closest_opp_dist < 2.2 or near_wall:
+	var deep := my_pos.z * tactical_brain.get_attack_dir_z() < -half_len * 0.53
+	if near_wall or (closest_opp_dist < 1.9 and (deep or not small)) or (small and closest_opp_dist < 2.1 and _control_time > 0.22 and mate != null):
 		# Clear/kick at an angle AWAY from the nearest opponent and inward from the sideline
 		var away_dir: Vector3 = Vector3(-signf(my_pos.x) * 0.5, 0.0, tactical_brain.get_attack_dir_z())
 		if closest_opp != null:
@@ -390,7 +406,7 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 			_carry_lane = clampf(my_pos.x + side * 3.5, 1.0-half_w, half_w-1.0) - my_pos.x
 	_move_mode = "DRIBBLE"
 	_desired_target = opp_goal_pos
-	_want_sprint = false
+	_want_sprint = small and closest_opp_dist > 3.5 and player_ref.current_stamina > 35
 	var to_goal: Vector3 = opp_goal_pos - my_pos
 	to_goal.y = 0.0
 	if to_goal.length_squared() > 0.01:

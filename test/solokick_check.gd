@@ -72,6 +72,7 @@ func _process(delta: float) -> bool:
 			expect(humans == 1, "single-player lock: 9 AI bots + 1 human")
 			expect(gks == 2, "one goalkeeper per team")
 			expect(ball != null, "ball exists")
+			_check_small_sided(scene)
 			_check_patch(scene, ball)
 			_check_kit(scene)
 			_check_scale_and_rig(scene, ball)
@@ -781,3 +782,30 @@ func _check_team_shape(game: Variant) -> void:
 	expect(other.presser_player != null, "high press closes down carrier")
 	gm.team_mentality = 1
 	match_ball.release()
+
+
+func _check_small_sided(game: Variant) -> void:
+	var side: Variant = game.red_tactics
+	var ball: Variant = game.ball
+	var original: Vector3 = ball.position
+	var previous: Variant = ball.owner_player
+	ball.position = Vector3(3,0.13,0)
+	ball.owner_player = game.red_players[1]
+	side._update_presser()
+	var first: Vector3 = side.get_formation_anchor(game.red_players[2])
+	var second: Vector3 = side.get_formation_anchor(game.red_players[3])
+	var striker: Vector3 = side.get_formation_anchor(game.red_players[4])
+	expect(first.z * second.z < 0, "one midfielder supports and the other runs ahead")
+	expect(striker.z > 7.0 and absf(striker.x)<5.5, "five-a-side runner targets inside channel")
+	ball.owner_player = game.blue_players[2]
+	side._update_presser()
+	expect(side.presser_player != side.cover and side.cover != null, "five-a-side cover stays separate")
+	ball.owner_player = null
+	ball.intended_receiver = game.red_players[2]
+	ball.position = game.red_players[2].position
+	side._update_presser()
+	expect(side.presser_player == game.red_players[2], "intended receiver meets a loose pass")
+	ball.intended_receiver = null
+	ball.position = original
+	ball.owner_player = previous
+	side._on_kickoff_reset()

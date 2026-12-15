@@ -1152,6 +1152,10 @@ var touches := 0
 var shot_attempts := 0
 var passes_played := 0
 
+func is_winding_up() -> bool:
+	return not _action.is_empty()
+
+
 func touch_boot() -> bool:
 	var relative := to_local(ball_ref.global_position)
 	if relative.z > 0.19 or relative.z < -0.66 or absf(relative.x) > 0.43 or relative.y > 1.16:
@@ -1576,7 +1580,8 @@ func _perform_pass(aim_dir: Vector3) -> void:
 
 	if best_teammate != null:
 		# Smart leading through-ball: aim ahead of teammate's run
-		var lead_pos := best_teammate.global_position + best_teammate.velocity * 0.35
+		var travel := clampf(ball_ref.global_position.distance_to(best_teammate.global_position)/power,0.15,0.65)
+		var lead_pos := best_teammate.global_position + best_teammate.velocity * travel * 0.72
 		var to_mate := lead_pos - ball_ref.global_position
 		to_mate.y = 0.0
 		var dist := to_mate.length()
@@ -1584,7 +1589,7 @@ func _perform_pass(aim_dir: Vector3) -> void:
 			pass_dir = to_mate / dist
 			power = clampf(dist * 1.25, 10.5, stats.get_pass_power() * 1.15)
 
-	var lift: float = 0.22 if was_gk_holding else 0.08
+	var lift: float = 0.22 if was_gk_holding else 0.045
 	var impulse := (pass_dir + Vector3(0.0, lift, 0.0)).normalized() * power
 	passes_played += 1
 	ball_ref.kick(impulse, self)
