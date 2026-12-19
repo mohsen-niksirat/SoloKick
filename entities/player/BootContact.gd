@@ -124,5 +124,5 @@ func _process_modification() -> void:
 	_aim(rig, c[0], c[1], knee)
 	_aim(rig, c[1], c[2], end)
 	var pose := rig.get_bone_global_pose(c[2])
-	pose.basis = pose.basis.slerp(foot_basis, weight)
+	pose.basis = pose.basis.orthonormalized().slerp(foot_basis.orthonormalized(), weight)
 	rig.set_bone_global_pose(c[2], pose)

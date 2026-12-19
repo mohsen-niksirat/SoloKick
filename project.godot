@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="SoloKick"
-config/version="2.9.3"
+config/version="2.9.4"
 run/main_scene="res://ui/MainMenu.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://assets/icon.png"

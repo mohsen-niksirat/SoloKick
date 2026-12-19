@@ -645,7 +645,10 @@ func _check_shared_materials(scene: Variant) -> void:
 	for p in scene.all_players:
 		var mats: Dictionary = scene.team_materials[p.team]
 		for mesh in p.find_children("*", "MeshInstance3D", true, false):
-			if mesh.mesh != null and mesh.mesh.get_surface_count() > 0 and mesh.get_active_material(0) == (mats.gk_base if p.role == "GK" else mats.jersey):
+			var shirt: Material = mats.gk_base if p.role == "GK" else mats.jersey
+			if p.role != "GK" and p._is_striker():
+				shirt = mats.get("atlas_jersey")
+			if shirt != null and mesh.mesh != null and mesh.mesh.get_surface_count() > 0 and mesh.get_active_material(0) == shirt:
 				matched += 1
 				break
 	expect(matched == scene.all_players.size(), "shared kit applied to %d/%d players" % [matched, scene.all_players.size()])

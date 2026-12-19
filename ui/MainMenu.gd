@@ -1554,7 +1554,7 @@ func _rebuild_shop_ui(profile: Dictionary) -> void:
 			var s_cost: int = int(skin.get("cost", 0))
 			var s_path: String = str(skin.get("model_path", ""))
 			var is_owned: bool = (s_id in owned_skins) or (s_cost == 0)
-			var is_equipped: bool = (active_model_path == s_path)
+			var is_equipped: bool = active_model_path == s_path or (s_id == "striker_001" and active_model_path.ends_with("/striker_001.glb"))
 
 			var row: HBoxContainer = HBoxContainer.new()
 			row.add_theme_constant_override("separation", 8)

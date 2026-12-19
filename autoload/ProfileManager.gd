@@ -291,8 +291,8 @@ func _default_inventory() -> Dictionary:
 		"equipped_ball": "classic",
 		"owned_kits": ["blue_classic"],
 		"equipped_kit": "blue_classic",
-		"owned_skins": ["human_pro"],
-		"equipped_skin": "human_pro",
+		"owned_skins": ["human_pro", "striker_001"],
+		"equipped_skin": "striker_001",
 	}
 
 
@@ -343,6 +343,8 @@ func _normalize_inventory(raw: Variant) -> Dictionary:
 				skins.append(s)
 	if "human_pro" not in skins:
 		skins.insert(0, "human_pro")
+	if "striker_001" not in skins:
+		skins.append("striker_001")
 	base["owned_skins"] = skins
 	var eq_skin: String = str(d.get("equipped_skin", "human_pro"))
 	base["equipped_skin"] = eq_skin if eq_skin in skins else "human_pro"
