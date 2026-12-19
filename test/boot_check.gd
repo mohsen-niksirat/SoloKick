@@ -29,12 +29,18 @@ func run() -> void:
 	player.ball_ref = ball
 	world.add_child(player)
 	player.set_physics_process(false)
-	for skin in ["king_football_player","skins/atlas_fc"]:
+	for skin in ["king_football_player","skins/atlas_fc","skins/striker_001"]:
 		player.apply_appearance({"custom_model_id":"res://assets/models/"+skin+".glb"})
 		player.reset_for_kickoff()
 		ball.reset_to_center()
 		await process_frame
 		await process_frame
+		if skin.ends_with("striker_001"):
+			var rig: Skeleton3D = player._skeleton
+			check(player._anim_run == "Sprint" and player._anim_walk == "Jog", "striker locomotion")
+			for key in ["Foot_L","Foot_R"]:
+				var foot: Vector3 = rig.global_transform * rig.get_bone_global_pose(rig.find_bone(key)).origin
+				check(absf(foot.y) < 0.2, "striker ankle near ground")
 		check(player._boot != null and player._boot.chains.size() == 2,skin + " both legs found")
 		ball.position.z = -0.93
 		var cmd := PlayerCommand.new()

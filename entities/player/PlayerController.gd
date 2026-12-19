@@ -232,6 +232,9 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		if _kick_anim_timer > 0.0 and _anim_kick != "" and _throw_time <= 0 and not is_gk_holding:
 			desired_anim = _anim_kick
 			desired_speed = 1.4
+			if _is_striker() and _strike_strength > 0:
+				desired_anim = _strike_clip
+				desired_speed = _anim_player.get_animation(desired_anim).length / _strike_duration
 		elif horiz_speed > (3.65 if _anim_player.current_animation == _anim_run else 4.35) and _anim_run != "":
 			desired_anim = _anim_run
 			desired_speed = clampf(horiz_speed / 5.5, 0.85, 1.5)
@@ -543,7 +546,7 @@ func apply_appearance(dna: Dictionary) -> void:
 		_apply_team_color_to_model()
 		_apply_scanned_face(str(dna.get("face_id", "")))
 		var hair_col_glb := Color.html(str(dna.get("hair_color", "#1E1E1E")))
-		if _head_attach != null and not _loaded_model_path.ends_with("atlas_fc.glb"):
+		if _head_attach != null and not _loaded_model_path.ends_with("atlas_fc.glb") and not _is_striker():
 			_build_hair_on(_head_attach.get_node_or_null("HairRoot"), str(dna.get("hair_style", "short_fade")), hair_col_glb, true)
 			_build_beard_on(_head_attach.get_node_or_null("BeardRoot"), str(dna.get("beard_style", "none")), hair_col_glb, true)
 		if _spine_attach != null:
@@ -825,6 +828,15 @@ func _setup_glb_model(model_path: String) -> bool:
 			if first_anim == "":
 				first_anim = anim_name
 			var anim: Animation = _anim_player.get_animation(anim_name)
+			if _is_striker():
+				match anim_name:
+					"Idle": _anim_idle = anim_name
+					"Jog": _anim_walk = anim_name
+					"Sprint": _anim_run = anim_name
+					"Shoot_Right": _anim_kick = anim_name
+					_: continue
+				anim.loop_mode = Animation.LOOP_NONE if anim_name == "Shoot_Right" else Animation.LOOP_LINEAR
+				continue
 			if low.contains("idle"):
 				_anim_idle = anim_name
 				if anim != null:
@@ -908,7 +920,7 @@ func _setup_skeleton_attachments() -> void:
 		var bname: String = _skeleton.get_bone_name(i).to_lower()
 		if head_idx == -1 and bname.contains("head") and not bname.contains("top") and not bname.contains("end"):
 			head_idx = i
-		if bname.contains("spine2") or bname == "spine_03":
+		if bname == "chest" or bname.contains("spine2") or bname == "spine_03":
 			spine_idx = i
 		elif spine_idx == -1 and bname.contains("spine1"):
 			spine_idx = i
@@ -972,11 +984,15 @@ func _setup_skeleton_attachments() -> void:
 			num_lbl.transform = offset * Transform3D(Basis.IDENTITY, Vector3(0, 1.205, 0.128))
 			num_lbl.pixel_size = 0.0027
 			name_label.transform = offset * Transform3D(Basis.IDENTITY, Vector3(0, 1.36, 0.125))
-		elif _loaded_model_path.ends_with("atlas_fc.glb"):
+		elif _loaded_model_path.ends_with("atlas_fc.glb") or _is_striker():
 			var offset := _skeleton.get_bone_global_rest(spine_idx).affine_inverse()
 			num_lbl.transform = offset * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 1.265, -0.158))
 			num_lbl.pixel_size = 0.0025
 			name_label.transform = offset * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 1.41, -0.164))
+
+
+func _is_striker() -> bool:
+	return _loaded_model_path.ends_with("/striker_001.glb")
 
 
 func _apply_team_color_to_model() -> void:
@@ -1014,6 +1030,16 @@ func _apply_team_color_to_model() -> void:
 		primary_col = Color(0.95, 0.62, 0.12) if role == "GK" else Color(0.92, 0.22, 0.22)
 		shorts_col = Color(0.14, 0.14, 0.18)
 		socks_col = primary_col
+
+	if _is_striker():
+		for mesh in _model_root.find_children("*", "MeshInstance3D", true, false):
+			for i in mesh.mesh.get_surface_count():
+				var mat := mesh.mesh.surface_get_material(i) as StandardMaterial3D
+				if mat and mat.resource_name in ["Mat_Kit_Jersey", "Mat_Kit_Shorts", "Mat_Kit_Socks"]:
+					var uniform := mat.duplicate() as StandardMaterial3D
+					uniform.albedo_color = {"Mat_Kit_Jersey": primary_col, "Mat_Kit_Shorts": shorts_col, "Mat_Kit_Socks": socks_col}[mat.resource_name]
+					mesh.set_surface_override_material(i, uniform)
+		return
 
 	var jersey_mat: Material
 	if ResourceLoader.exists("res://shaders/football_kit.gdshader"):
@@ -1161,6 +1187,7 @@ func _generate_random_bot_dna() -> Dictionary:
 
 
 const Boot = preload("res://entities/player/BootContact.gd")
+var _strike_clip := "Shoot_Right"
 var _strike_duration := 0.24
 var _strike_strength := 0.0
 var _boot: Boot
@@ -1645,6 +1672,7 @@ func _perform_cross(aim_dir: Vector3, curve_spin: float = 0.0) -> void:
 	var impulse := Vector3(cross_dir.x * horiz_speed, vert_loft, cross_dir.z * horiz_speed)
 	var spin: float = curve_spin if absf(curve_spin) > 0.1 else (-0.45 * signf(global_position.x))
 	ball_ref.kick(impulse, self, false, spin)
+	_strike_clip = "Shoot_Right"
 	_strike_duration = 0.40
 	_strike_strength = 0.9
 	_kick_anim_timer = _strike_duration
@@ -1702,6 +1730,7 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 	var is_power_shot: bool = power_mult >= 1.35 or is_volley
 	shot_attempts += 1
 	ball_ref.kick(impulse, self, is_power_shot, curve_spin)
+	_strike_clip = "Shoot_Right"
 	_strike_duration = 0.36
 	_strike_strength = 1.0
 	_kick_anim_timer = _strike_duration
@@ -1761,6 +1790,7 @@ func _perform_pass(aim_dir: Vector3) -> void:
 	if best_teammate != null:
 		ball_ref.intended_receiver = best_teammate
 		ball_ref.pass_window = clampf(global_position.distance_to(best_teammate.global_position) / power * 1.6 + 0.22, 0.45, 2.0)
+	_strike_clip = "Pass_Right"
 	_strike_duration = 0.28
 	_strike_strength = 0.62
 	_kick_anim_timer = _strike_duration

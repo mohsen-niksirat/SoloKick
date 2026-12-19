@@ -196,18 +196,7 @@ func _build_corner_flags() -> void:
 	flags.name = "CornerFlags"
 	add_child(flags)
 
-	var mat_flag_pole := StandardMaterial3D.new()
-	mat_flag_pole.albedo_color = Color(0.96, 0.97, 0.98)
-	mat_flag_pole.roughness = 0.4
-
-	var mat_pennant_a := StandardMaterial3D.new()
-	mat_pennant_a.albedo_color = Color(0.95, 0.22, 0.20)
-	mat_pennant_a.roughness = 0.55
-
-	var mat_pennant_b := StandardMaterial3D.new()
-	mat_pennant_b.albedo_color = Color(1.0, 0.80, 0.12)
-	mat_pennant_b.roughness = 0.55
-
+	var flag_scene := preload("res://assets/models/corner_flag.glb")
 	var half_w: float = _pitch_w * 0.5
 	var half_l: float = _pitch_l * 0.5
 	var corners: Array[Vector2] = [
@@ -218,28 +207,10 @@ func _build_corner_flags() -> void:
 	]
 	for idx in range(corners.size()):
 		var c: Vector2 = corners[idx]
-		var root := Node3D.new()
-		root.position = Vector3(c.x, 0.0, c.y)
-		flags.add_child(root)
-
-		var pole := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.03
-		cyl.bottom_radius = 0.035
-		cyl.height = 1.35
-		cyl.radial_segments = 6
-		pole.mesh = cyl
-		pole.material_override = mat_flag_pole
-		pole.position = Vector3(0.0, 0.675, 0.0)
-		root.add_child(pole)
-
-		var pennant := MeshInstance3D.new()
-		var pbox := BoxMesh.new()
-		pbox.size = Vector3(0.42, 0.24, 0.03)
-		pennant.mesh = pbox
-		pennant.material_override = mat_pennant_a if idx < 2 else mat_pennant_b
-		pennant.position = Vector3(-signf(c.x) * 0.21, 1.22, 0.0)
-		root.add_child(pennant)
+		var flag := flag_scene.instantiate() as Node3D
+		flag.position = Vector3(c.x, 0.0, c.y)
+		flag.rotation.y = PI if c.x > 0 else 0.0
+		flags.add_child(flag)
 
 
 func _build_goal_fireworks() -> void:

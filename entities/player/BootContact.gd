@@ -19,12 +19,13 @@ var facing := Vector3.FORWARD
 
 func bind(rig: Skeleton3D) -> void:
 	for names in [["UpperArm_L_4","LowerArm_L_3","Hand_L_2"],["UpperArm_R_7","LowerArm_R_6","Hand_R_5"],
+			["UpperArm_L","LowerArm_L","Hand_L"],["UpperArm_R","LowerArm_R","Hand_R"],
 			["upperarm_l","lowerarm_l","hand_l"],["upperarm_r","lowerarm_r","hand_r"],
 			["mixamorig_LeftArm","mixamorig_LeftForeArm","mixamorig_LeftHand"],["mixamorig_RightArm","mixamorig_RightForeArm","mixamorig_RightHand"]]:
 		var indices := [rig.find_bone(names[0]),rig.find_bone(names[1]),rig.find_bone(names[2])]
 		if -1 not in indices:
 			arms.append(indices)
-	for name in ["Foot_L_10", "Foot_R_13", "foot_l", "foot_r", "mixamorig_LeftFoot", "mixamorig_RightFoot"]:
+	for name in ["Foot_L","Foot_R","Foot_L_10", "Foot_R_13", "foot_l", "foot_r", "mixamorig_LeftFoot", "mixamorig_RightFoot"]:
 		var foot := rig.find_bone(name)
 		if foot < 0:
 			continue
