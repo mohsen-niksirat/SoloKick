@@ -31,13 +31,13 @@ func run() -> void:
 	player.set_physics_process(false)
 	player.apply_appearance({"custom_model_id":""})
 	check(player._is_striker(), "default striker")
-	for skin in ["king_football_player","skins/atlas_fc","skins/striker_001","skins/pro_001"]:
+	for skin in ["king_football_player","skins/atlas_fc","skins/striker_001","skins/pro_001","skins/studio_001"]:
 		player.apply_appearance({"custom_model_id":"res://assets/models/"+skin+".glb"})
 		player.reset_for_kickoff()
 		ball.reset_to_center()
 		await process_frame
 		await process_frame
-		if skin.ends_with("pro_001"):
+		if skin.ends_with("pro_001") or skin.ends_with("studio_001"):
 			check(player._anim_run == "Anim_Running_Forward" and player._anim_kick == "Anim_Shot", "pro motion")
 			for key in ["foot_l","foot_r"]:
 				var rig: Skeleton3D = player._skeleton

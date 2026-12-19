@@ -1,5 +1,13 @@
 # SoloKick · Offline roadmap
 
+## 2.9.5 · Player Studio
+
+Open LOOK and choose CREATE LOOK / STUDIO 001 for the active roster slot. Hair, Face, Body, Gear and Kit share the live locker preview. The cap temporarily hides hair. Choosing a haircut removes the cap. Reset look keeps the kit and profile. Face scanning still uses the separate scan-compatible rig.
+
+The corrected 89-bone customizable model uses the Pro animation map. Its clothing triangles are grouped by connected garment in the bind pose into P_Jersey, P_Shorts and P_Socks. Keep these materials and the named blend shapes on re-export. Preserve the import settings for attachments without UVs.
+
+Use a disposable APPDATA path containing sk29- for test/studio_check.gd. The test writes a player, reloads it, starts a match and checks appearance and kit parts. Set SK_STUDIO_CAPTURE to a writable filename prefix for screenshots with a graphical renderer.
+
 ## 2.9.2 · Finishing and wide attacks
 
 Larger teams carry closer before shooting when unmarked, look for central cutbacks and send a runner to the far post. See [14 full matches](2.9.2-validation.md). Red won five of six 11v11 matches despite five one-goal margins. Next, compare mirrored starting ends and record shot locations and turnovers by half before tuning further.

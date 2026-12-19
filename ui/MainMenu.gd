@@ -1064,7 +1064,7 @@ func _update_league_and_difficulty_ui() -> void:
 		_league_label.text = txt
 
 func _process(delta: float) -> void:
-	if _preview_turntable != null and is_instance_valid(_preview_turntable) and not _user_rotated_preview:
+	if _preview_turntable != null and is_instance_valid(_preview_turntable) and not _user_rotated_preview and not _studio_close:
 		_preview_turntable.rotation.y += delta * 0.45
 
 func _on_preview_gui_input(event: InputEvent) -> void:
@@ -1114,6 +1114,7 @@ func _setup_locker_room_preview() -> void:
 
 	# Camera
 	var cam: Camera3D = Camera3D.new()
+	_studio_camera = cam
 	cam.position = Vector3(0.0, 1.32, 3.15)
 	cam.fov = 38.0
 	cam.current = true
@@ -1300,6 +1301,7 @@ func _setup_shop_tab() -> void:
 		upgrade_vbox.add_child(_market_scroll)
 
 func _update_right_panel_tabs() -> void:
+	_studio_view()
 	if stats_list != null:
 		stats_list.visible = (_active_right_tab == 0)
 	if customize_box != null:
@@ -1747,6 +1749,125 @@ func _rebuild_market_ui(profile: Dictionary) -> void:
 		sell_row.add_child(sell_btn)
 		_market_box.add_child(sell_row)
 
+const Studio = preload("res://core/PlayerStudio.gd")
+const STUDIO_PAGES: Array[String] = ["Hair", "Face", "Body", "Gear", "Kit"]
+var _studio_page := "Hair"
+var _studio_camera: Camera3D
+var _studio_active := false
+var _studio_close := false
+var _drag_appearance := false
+
+func _studio_view() -> void:
+	if not is_instance_valid(_studio_camera):
+		return
+	var close := _studio_active and _active_right_tab == 1 and _studio_page in ["Hair", "Face"]
+	if close:
+		var height := float(ProfileManager.get_active_profile().appearance.get("height_scale", 1.0))
+		_studio_camera.position = Vector3(0, 1.56 * height, 1.09)
+		_studio_camera.look_at(Vector3(0, 1.53 * height, 0))
+		if not _studio_close:
+			_preview_turntable.rotation.y = PI
+	else:
+		_studio_camera.position = Vector3(0, 1.32, 3.15)
+		_studio_camera.look_at(Vector3(0, 0.95, 0))
+	_studio_close = close
+
+func _studio_button(parent: Control, caption: String, callback: Callable) -> void:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size.y = 40
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.focus_mode = Control.FOCUS_NONE
+	_style_cta_button(button, Color("#164660"), Color("#187790"))
+	button.pressed.connect(callback)
+	parent.add_child(button)
+
+func _studio_redraw() -> void:
+	_rebuild_customize_ui(ProfileManager.get_active_profile())
+	_studio_view()
+	customize_box.get_parent().set_deferred("scroll_vertical", 0)
+
+func _studio_equip() -> void:
+	if EconomyGateway.buy_or_equip_skin("studio_001"):
+		_studio_page = "Hair"
+		_refresh_ui()
+		customize_box.get_parent().set_deferred("scroll_vertical", 0)
+
+func _studio_shape(value: float, key: String, dna: Dictionary) -> void:
+	dna.studio[key] = value
+	_save_appearance(dna)
+
+func _studio_toggle(enabled: bool, bit: int, dna: Dictionary) -> void:
+	var flags := int(dna.studio.gear)
+	dna.studio.gear = flags | bit if enabled else flags & ~bit
+	_save_appearance(dna)
+
+func _studio_color(hex: String, field: String, dna: Dictionary) -> void:
+	dna[field] = hex
+	_save_appearance(dna)
+	_studio_redraw()
+
+func _studio_controls(dna: Dictionary) -> void:
+	dna.studio = Studio.normalize(dna.get("studio"))
+	_add_option_row("STUDIO 001", STUDIO_PAGES, _studio_page, func(page: String):
+		_studio_page = page
+		_studio_redraw()
+	)
+	var tools := HBoxContainer.new()
+	customize_box.add_child(tools)
+	_studio_button(tools, "Shuffle", func():
+		var rng := RandomNumberGenerator.new()
+		dna.studio.hair = rng.randi_range(0, Studio.HAIR.size()-1)
+		dna.studio.beard = rng.randi_range(0, Studio.BEARD.size()-1)
+		dna.studio.gear = 0
+		for key in Studio.FACE + Studio.BODY:
+			dna.studio[key] = rng.randi_range(0, 12) * 0.05
+		_save_appearance(dna)
+		_studio_redraw()
+	)
+	_studio_button(tools, "Reset look", func():
+		dna.studio = Studio.normalize({})
+		dna.merge({"height_scale":1.0, "build_scale":1.0, "skin_tone":"#E0AC69", "hair_color":"#1E1E1E", "boot_color":"#FF3B30"}, true)
+		_save_appearance(dna)
+		_studio_redraw()
+	)
+	match _studio_page:
+		"Hair":
+			_add_option_row("HAIR", Studio.HAIR, Studio.HAIR[dna.studio.hair], func(value: String):
+				dna.studio.hair = Studio.HAIR.find(value)
+				dna.studio.gear = int(dna.studio.gear) & ~4
+				_save_appearance(dna)
+			)
+			_add_option_row("BEARD", Studio.BEARD, Studio.BEARD[dna.studio.beard], func(value: String):
+				dna.studio.beard = Studio.BEARD.find(value)
+				_save_appearance(dna)
+			)
+			_add_swatch_row("COLOR", HAIR_SWATCHES, dna.hair_color, _studio_color.bind("hair_color",dna))
+		"Face", "Body":
+			var body := _studio_page == "Body"
+			if body:
+				_add_slider_row("Height", 0.85, 1.15, 0.01, dna.height_scale, func(v: float):
+					dna.height_scale = v
+					_save_appearance(dna)
+				)
+				_add_slider_row("Build", 0.88, 1.15, 0.01, dna.build_scale, func(v: float):
+					dna.build_scale = v
+					_save_appearance(dna)
+				)
+			else:
+				_add_swatch_row("SKIN", SKIN_SWATCHES, dna.skin_tone, _studio_color.bind("skin_tone",dna))
+			for key in (Studio.BODY if body else Studio.FACE):
+				_add_slider_row(str(key).capitalize(), 0, 1, 0.05, dna.studio.get(key,0), _studio_shape.bind(key,dna))
+		"Gear":
+			_add_swatch_row("BOOTS", BOOT_SWATCHES, dna.boot_color, _studio_color.bind("boot_color",dna))
+			for i in Studio.GEAR.size():
+				var toggle := CheckButton.new()
+				toggle.text = Studio.GEAR[i]
+				toggle.custom_minimum_size.y = 40
+				toggle.button_pressed = (int(dna.studio.gear) & (1 << i)) != 0
+				toggle.toggled.connect(_studio_toggle.bind(1 << i, dna))
+				customize_box.add_child(toggle)
+
 func _rebuild_customize_ui(profile: Dictionary) -> void:
 	if customize_box == null:
 		return
@@ -1770,7 +1891,13 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 		if _face_scan_panel != null:
 			_face_scan_panel.visible = true
 	)
-	customize_box.add_child(scan_btn)
+	_studio_active = profile.get("appearance", {}).get("custom_model_id", "") == Studio.MODEL
+	if not _studio_active and not EconomyGateway.is_server_mode():
+		_studio_button(customize_box, "CREATE LOOK   /   STUDIO 001", _studio_equip)
+	if not _studio_active or _studio_page == "Kit":
+		customize_box.add_child(scan_btn)
+	else:
+		scan_btn.free()
 
 	var dna: Dictionary = profile.get("appearance", {
 		"height_scale": 1.0,
@@ -1783,26 +1910,31 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 		"custom_model_id": ""
 	}).duplicate(true)
 
-	# Height slider
-	_add_slider_row("HEIGHT", 0.85, 1.15, 0.02, float(dna.get("height_scale", 1.0)), func(val: float):
-		dna["height_scale"] = val
-		_save_appearance(dna)
-	)
-	# Build slider
-	_add_slider_row("BUILD", 0.88, 1.15, 0.02, float(dna.get("build_scale", 1.0)), func(val: float):
-		dna["build_scale"] = val
-		_save_appearance(dna)
-	)
-	# Hair Style selector
-	_add_option_row("HAIR", HAIR_STYLES, str(dna.get("hair_style", "short_fade")), func(choice: String):
-		dna["hair_style"] = choice
-		_save_appearance(dna)
-	)
-	# Beard selector
-	_add_option_row("BEARD", BEARD_STYLES, str(dna.get("beard_style", "none")), func(choice: String):
-		dna["beard_style"] = choice
-		_save_appearance(dna)
-	)
+	if _studio_active:
+		_studio_controls(dna)
+		if _studio_page != "Kit":
+			return
+	else:
+		# Height slider
+		_add_slider_row("HEIGHT", 0.85, 1.15, 0.02, float(dna.get("height_scale", 1.0)), func(val: float):
+			dna["height_scale"] = val
+			_save_appearance(dna)
+		)
+		# Build slider
+		_add_slider_row("BUILD", 0.88, 1.15, 0.02, float(dna.get("build_scale", 1.0)), func(val: float):
+			dna["build_scale"] = val
+			_save_appearance(dna)
+		)
+		# Hair Style selector
+		_add_option_row("HAIR", HAIR_STYLES, str(dna.get("hair_style", "short_fade")), func(choice: String):
+			dna["hair_style"] = choice
+			_save_appearance(dna)
+		)
+		# Beard selector
+		_add_option_row("BEARD", BEARD_STYLES, str(dna.get("beard_style", "none")), func(choice: String):
+			dna["beard_style"] = choice
+			_save_appearance(dna)
+		)
 	# Quick KIT selector (owned + free iconic kits)
 	if EconomyGateway != null and EconomyGateway.has_method("get_equipped_kit"):
 		var kit_choices: Array[String] = []
@@ -1866,6 +1998,8 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 				_add_option_row(field.to_upper(), items, ckit[field], _kit_option.bind(field))
 			for field in ["trim", "shorts", "socks", "gk_base", "gk_sec"]:
 				_add_swatch_row(field.to_upper().replace("_", " "), KIT_SECONDARY_SWATCHES, ckit[field], _kit_option.bind(field))
+	if _studio_active:
+		return
 	# Color Swatches
 	_add_swatch_row("SKIN", SKIN_SWATCHES, str(dna.get("skin_tone", "#E0AC69")), func(hex: String):
 		dna["skin_tone"] = hex
@@ -1884,6 +2018,11 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 	)
 
 func _save_appearance(dna: Dictionary) -> void:
+	if _drag_appearance:
+		var draft: Dictionary = ProfileManager.get_active_profile().duplicate(true)
+		draft.appearance = dna
+		_update_preview_player(draft)
+		return
 	if ProfileManager != null and ProfileManager.has_method("update_active_appearance"):
 		ProfileManager.update_active_appearance(dna)
 		var updated_prof: Dictionary = ProfileManager.get_active_profile()
@@ -1913,6 +2052,11 @@ func _add_slider_row(label_text: String, min_v: float, max_v: float, step_v: flo
 	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(val_lbl)
 
+	slider.drag_started.connect(func(): _drag_appearance = true)
+	slider.drag_ended.connect(func(_changed: bool):
+		_drag_appearance = false
+		on_change.call(slider.value)
+	)
 	slider.value_changed.connect(func(v: float):
 		val_lbl.text = "%.2f" % v
 		on_change.call(v)
@@ -2111,6 +2255,8 @@ func _on_confirm_create() -> void:
 
 	ProfileManager.create_slot(_pending_create_slot, p_name, p_role, p_jersey)
 	ProfileManager.set_active_slot(_pending_create_slot)
+	_active_right_tab = 1
+	_studio_page = "Hair"
 	_pending_create_slot = -1
 	if create_modal != null:
 		create_modal.visible = false

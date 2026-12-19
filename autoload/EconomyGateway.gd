@@ -46,6 +46,7 @@ const SHOP_CATALOG: Array = [
 const CHARACTER_SKINS: Array = [
 	{"id": "human_pro", "name": "King Footballer", "cost": 0, "model_path": "res://assets/models/king_football_player.glb"},
 	{"id": "striker_001", "name": "Striker 001 (Default)", "cost": 0, "model_path": ""},
+	{"id": "studio_001", "name": "Studio 001 (Custom)", "cost": 0, "model_path": "res://assets/models/skins/studio_001.glb"},
 	{"id": "pro_001", "name": "Pro 001", "cost": 0, "model_path": "res://assets/models/skins/pro_001.glb"},
 	{"id": "atlas_pro", "name": "Atlas FC (Rigged)", "cost": 0, "model_path": "res://assets/models/skins/atlas_fc.glb"},
 	{"id": "mbappe_pro", "name": "Mbappe Cartoon", "cost": 0, "model_path": "res://assets/models/mbappe_player.glb"},

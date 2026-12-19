@@ -1,6 +1,7 @@
 class_name PlayerController
 extends CharacterBody3D
 
+const Studio = preload("res://core/PlayerStudio.gd")
 const DEFAULT_MODEL_PATH: String = "res://assets/models/skins/striker_001.glb"
 static var _shared_shadow_tex: ImageTexture = null
 var _foul_cooldown := 0.0
@@ -997,7 +998,7 @@ func _setup_skeleton_attachments() -> void:
 
 
 func _is_pro() -> bool:
-	return _loaded_model_path.ends_with("/pro_001.glb")
+	return _loaded_model_path == Studio.MODEL or _loaded_model_path.ends_with("/pro_001.glb")
 
 
 func _is_striker() -> bool:
@@ -1040,6 +1041,11 @@ func _apply_team_color_to_model() -> void:
 		shorts_col = Color(0.14, 0.14, 0.18)
 		socks_col = primary_col
 
+	if _loaded_model_path == Studio.MODEL:
+		Studio.apply(_model_root, _last_dna, primary_col, not kit_materials.is_empty())
+		if not kit_materials.is_empty():
+			_apply_baked_kit(_model_root)
+		return
 	if _is_striker() or _is_pro():
 		for mesh in _model_root.find_children("*", "MeshInstance3D", true, false):
 			for i in mesh.mesh.get_surface_count():
@@ -1109,7 +1115,7 @@ func _apply_baked_kit(node: Node) -> void:
 					node.set_surface_override_material(i, detail)
 				"P_Jersey", "Mat_Kit_Jersey":
 					var jersey: ShaderMaterial = kit_materials.jersey
-					if not keeper and (_is_striker() or _loaded_model_path.ends_with("atlas_fc.glb")):
+					if not keeper and (_is_striker() or _loaded_model_path == Studio.MODEL or _loaded_model_path.ends_with("atlas_fc.glb")):
 						if not kit_materials.has("atlas_jersey"):
 							var adapted := jersey.duplicate() as ShaderMaterial
 							adapted.set_shader_parameter("faces_positive_z", true)
