@@ -705,6 +705,34 @@ func _on_match_time_updated(seconds_left: float, half: int) -> void:
 		timer_label.add_theme_color_override("font_color", Color(0.32, 0.95, 0.62, 1.0))
 	timer_label.text = "%s  %02d:%02d" % [half_str, mins, secs]
 
+var _report_button: Button
+
+func _open_map() -> void:
+	var game := get_tree().current_scene
+	var panel := PopupPanel.new()
+	add_child(panel)
+	panel.popup_hide.connect(panel.queue_free)
+	var column := VBoxContainer.new()
+	panel.add_child(column)
+	var map := preload("res://ui/MatchMap.gd").new()
+	map.setup(game.metrics,game)
+	var picker := OptionButton.new()
+	picker.add_item("Team comparison")
+	for i in map.size_per_team:
+		picker.add_item("Slot %d   %s" % [i+1,map.roles[i]])
+	picker.item_selected.connect(func(index: int):
+		map.selected = index-1
+		map.queue_redraw()
+	)
+	column.add_child(picker)
+	column.add_child(map)
+	var close := Button.new()
+	close.text = "BACK TO RESULT"
+	close.custom_minimum_size.y = 42
+	close.pressed.connect(panel.hide)
+	column.add_child(close)
+	panel.popup_centered()
+
 func _on_match_ended(score_blue: int, score_red: int) -> void:
 	_score_blue = score_blue
 	_score_red = score_red
@@ -783,6 +811,13 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 				var report: String = game.team_report()
 				if not report.is_empty():
 					reward_text += "\n" + report
+					if _report_button == null:
+						_report_button = Button.new()
+						_report_button.text = "MATCH MAPS  /  xG"
+						_report_button.custom_minimum_size.y = 40
+						_report_button.pressed.connect(_open_map)
+						reward_label.get_parent().add_child(_report_button)
+						_report_button.move_to_front()
 			reward_label.text = reward_text
 
 	if match_over_panel != null:

@@ -65,6 +65,14 @@ func run() -> void:
 			ball.owner_player = mate
 			ai._decide_gk(false,ball.position,home)
 			verify(ai._move_mode=="GK_HOLD" and ai._desired_target.x*side>2.2,"protect post")
+			other.team = 1-team
+			ball.owner_player = other
+			ball.position = home+Vector3(side*2,0.13,attack*6)
+			other.position = ball.position
+			ai._decide_gk(false,ball.position,home)
+			verify(ai._move_mode=="GK_HOLD" and (ai._desired_target.z-home.z)*attack>0.8 and ai._desired_target.x*side>0.8,"close unmarked attacker")
+			other.team = team
+			other.position = Vector3.ZERO
 			ball.owner_player = null
 			ball.position = home+Vector3(side*1.6,1.2,attack*4)
 			ball.kick(Vector3(0,0,-attack*22))

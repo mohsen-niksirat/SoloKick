@@ -20,6 +20,9 @@ func run() -> void:
 			var human: Variant = game.human_player
 			human.is_human = false
 			game.ai_brains.append(game.slot_to_brain[human.net_slot_id])
+			game.ai_brains.sort_custom(func(a,b): return a.slot_index<b.slot_index)
+			human.apply_appearance({"height_scale":1.0,"build_scale":1.0})
+			game.red_tactics.rival_style = 0
 			game.human_player = null
 			# Always align the first possession with the side being evaluated.
 			await physics_frame
@@ -41,7 +44,7 @@ func run() -> void:
 			var start: Variant = teams[side][[1,gm.team_size-3,gm.team_size-2,gm.team_size-1][trial%4]]
 			start.position.z = dir * rng.randf_range(-6.5,1.0)
 			start.position.x = dir * rng.randf_range(-6,6)
-			game.ball.position = start.position + Vector3(0.10*dir,0.13,0.40*dir)
+			game.ball.position = start.position + Vector3(0.10*dir,game.ball.BALL_RADIUS,0.40*dir)
 			game.ball.claim(start)
 			game._countdown_active = false
 			gm.is_match_active = true

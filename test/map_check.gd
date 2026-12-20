@@ -1,0 +1,48 @@
+extends SceneTree
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func run() -> void:
+	if not "sk29-" in OS.get_user_data_dir():
+		quit(2)
+		return
+	var gm: Variant = root.get_node("GameManager")
+	gm.team_size = 11
+	change_scene_to_file("res://levels/MainMatch.tscn")
+	await scene_changed
+	var game: Variant = current_scene
+	var data: Variant = game.metrics
+	var player: Variant = game.blue_players.back()
+	gm.is_match_active = true
+	game.ball.owner_player = player
+	data.sample(game, gm, 12)
+	game.ball.owner_player = game.red_players.back()
+	data.sample(game, gm, 13)
+	game.ball.owner_player = null
+	game.ball.last_kicker = player
+	player.shot_attempts += 1
+	data.sample(game, gm, 14)
+	data.sample(game, gm, 15)
+	gm.is_match_active = false
+	if data.maps.size()!=22 or data.turnovers.size()!=1 or data.shots.size()!=1 or data.xg[0]<=0 or data.xg[1]!=0:
+		quit(1)
+		return
+	game.match_hud._on_match_ended(1,0)
+	var button: Button = game.match_hud._report_button
+	if button == null:
+		quit(1)
+		return
+	button.pressed.emit()
+	await process_frame
+	var pop: PopupPanel = game.match_hud.get_child(-1)
+	var picker: OptionButton = pop.get_child(0).get_child(0)
+	picker.item_selected.emit(11)
+	await process_frame
+	if picker.item_count!=12:
+		quit(1)
+		return
+	pop.hide()
+	await process_frame
+	print("Match map OK")
+	quit(0)

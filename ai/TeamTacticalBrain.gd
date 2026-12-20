@@ -165,6 +165,8 @@ func _update_presser() -> void:
 			d_sq = 0.0 if ball_ref.pass_window > 0.0 else d_sq*0.08
 		elif ball_ref.last_kicker == p and ball_ref.pickup_cooldown > 0:
 			d_sq += 30.0
+		if teammates.size() >= 7 and p.current_stamina < 30.0:
+			d_sq *= 1.35
 		if p == presser_player:
 			d_sq *= 0.68
 		if p.role == "DEF" and ball_pos.z * get_attack_dir_z() > 0:
@@ -263,6 +265,9 @@ func _assign_unit(ball_pos: Vector3) -> void:
 		if attacking:
 			if mate.role == "FWD":
 				var run_score := progress - absf(offset.x) * 0.23
+				if teammates.size() >= 7:
+					run_score -= maxf(0.0, progress - 13.0) * 1.6
+					run_score -= maxf(0.0, 35.0 - mate.current_stamina) * 0.12
 				if run_score > best_run:
 					runner = mate
 					best_run = run_score
@@ -325,6 +330,10 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 			side = -signf(pos.x)
 		x = pos.x + (side if side else attack) * half_w * 0.36
 		depth = pos.z * attack - 3.3
+		if teammates.size() >= 7:
+			# Keep the pivot within a short return pass on a wide pitch.
+			x = pos.x + (side if side else attack) * clampf(half_w * 0.37, 5.0, 7.5)
+			depth = pos.z * attack - (4.0 if teammates.size() == 11 else 2.5)
 	elif attacking and player == runner:
 		depth = maxf(depth, pos.z * attack + half_l * 0.34)
 		x *= 0.72
@@ -332,6 +341,15 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 		if teammates.size() >= 7 and pos.z * attack > half_l - 14.0 and absf(pos.x) > 4.0:
 			x = -signf(pos.x) * 1.8
 			depth = clampf(pos.z * attack + 2.0, half_l - 8.5, half_l - 4.0)
+	elif attacking and teammates.size() >= 7 and player.role == "MID":
+		var upfield := pos.z * attack
+		if teammates.size() == 7:
+			# The free midfielder runs beyond the pivot into the opposite channel.
+			x = (-signf(pos.x) if absf(pos.x)>2.0 else -attack*signf(lane.x))*half_w*0.48
+			depth = maxf(depth, upfield + 5.0)
+		elif role != "CDM":
+			x = -attack * signf(lane.x) * half_w * 0.39 + pos.x * 0.17
+			depth = maxf(depth, upfield + (4.0 if pos.x*x < 0 else 1.5))
 	elif player.role == "DEF":
 		if attacking and role in ["LB","RB"] and x * pos.x > 0 and mentality >= 0:
 			depth += half_l * 0.24
@@ -347,6 +365,14 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 				depth = maxf(depth+3.0,pos.z*attack+3.5)
 			3:
 				x = (-attack*signf(lane.x) if lane.x!=0 else (-signf(pos.x) if pos.x!=0 else attack))*half_w*0.82
+	if teammates.size() >= 7 and attacking and player == runner and absf(pos.x) <= 4:
+		var channel := -attack if absf(pos.x)<0.5 else -signf(pos.x)
+		x = channel * (3.0 if teammates.size()==7 else 4.2)
+		depth = clampf(depth, pos.z*attack+4.0, pos.z*attack+12.0)
+	if teammates.size() >= 7 and not attacking and player.role == "DEF" and player != cover:
+		# Slide together and guard the space behind the press.
+		x = -attack*lane.x*half_w*0.68 + pos.x*0.28
+		depth = minf(depth,pos.z*attack-2.5)
 	if player.has_meta("restart_target"):
 		return player.get_meta("restart_target")
 	if runs.has(player) and (ball_ref.owner_player == wall or ball_ref.intended_receiver == wall):
@@ -410,6 +436,14 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 			score -= maxf(0.0,dist-11.0)*1.45
 			if progress < -2.0 and carrier.role == "FWD":
 				score -= 2.5
+		if teammates.size() >= 7:
+			var goal_gap := _get_pitch_len()*0.5-end.z*get_attack_dir_z()
+			if progress > 1.5 and goal_gap < 14 and absf(end.x)<7:
+				score += 3.5
+			if mate == runner and progress > 3 and lane > 1.45 and space > 2.4:
+				score += 2.5
+			if mate.current_stamina < 20:
+				score -= 1.5
 		score += combination_score(carrier, mate)
 		if mate == pass_request_target:
 			score += 20

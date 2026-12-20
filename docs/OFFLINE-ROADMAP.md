@@ -1,5 +1,11 @@
 # SoloKick · Offline roadmap
 
+## 2.9.7 · Team shape, goalkeeper positioning and match maps
+
+Seven-a-side midfielders support the pivot and attack the opposite channel. Eleven-a-side midfielders occupy half spaces. Both formats adjust pressing and runs for fatigue and slide defenders behind pressure. Keepers anticipate wider shots and close unmarked central attackers. Offline results include movement maps, shots, possession losses and estimated xG.
+
+[14 complete matches and test conditions](2.9.7-validation.md). Next balance pass should repeat 5v5 with additional seeds and investigate 7v7 blue and 11v11 red chance quality. Then focus on touch and dribble animation in 2.9.8.
+
 ## 2.9.6 · Studio photos, match pace and full-time report
 
 The full-time report counts shots and ground passes at contact, excludes shootout attempts and resets on rematch. Offline photo alignment uses two eye positions. The two-view service estimates seven Studio controls. Both paths passed save, reload and removal with rendered player fixtures. Physical Android performance and real portrait quality remain unverified.

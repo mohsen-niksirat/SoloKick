@@ -301,7 +301,7 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		if t >= 0 and absf(at_goal)<MatchRules.GOAL_WIDTH*0.55:
 			var x := clampf(ball_pos.x+v.x*t,-2.65,2.65)
 			var height := maxf(BallController.BALL_RADIUS,ball_pos.y+v.y*t+0.5*BallController.GRAVITY*t*t)
-			if t < 0.50 and height < 2.8:
+			if t < clampf(0.34 + absf(x-my_pos.x)*0.085,0.37,0.54) and height < 2.8:
 				if absf(x-my_pos.x)>0.72:
 					player_ref.trigger_gk_dive(x,height)
 				elif height>1.78:
@@ -340,6 +340,16 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		and dist_ball_to_goal < 5.2
 		and absf(ball_pos.x) < 2.8
 	)
+	if is_instance_valid(ball_owner) and ball_owner.get("team") == 1 - tactical_brain.team and not opp_dribbler_in_box and dist_ball_to_goal < 9.5 and absf(ball_pos.x)<3.5:
+		var screened := false
+		for mate in tactical_brain.teammates:
+			if mate != player_ref and mate.global_position.distance_to(ball_pos)<2.4 and (ball_pos.z-mate.global_position.z)*attack_z>0:
+				screened = true
+				break
+		if not screened:
+			_move_mode = "GK_HOLD"
+			_desired_target = Vector3(ball_pos.x*0.50,0,own_goal_z+attack_z*clampf(dist_ball_to_goal*0.36,1.6,3.2))
+			return
 	if opp_dribbler_in_box:
 		_move_mode = "PRESS"
 		_desired_target = ball_pos
@@ -353,7 +363,7 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		return
 
 	# Step out to intercept loose ball strictly inside penalty box
-	if ball_owner == null and dist_ball_to_goal < 5.5 and absf(ball_pos.x) < 3.7 and v.length()<10:
+	if ball_owner == null and dist_ball_to_goal < 5.5 and absf(ball_pos.x) < 3.7 and v.length()<10 and (ball_pos+v*0.18).distance_to(my_pos)<5.4:
 		_move_mode = "GK_INTERCEPT"
 		_desired_target = ball_pos
 		_want_sprint = false
@@ -416,7 +426,8 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		var to_mate := mate.global_position - my_pos
 		to_mate.y = 0
 		var gain := to_mate.z * tactical_brain.get_attack_dir_z()
-		var forward_lane: bool = gain > 4.5 and (player_ref.role != "FWD" or gain > 8.0)
+		var through := not small and mate == tactical_brain.runner and gain > 3.0 and gain < 18.0
+		var forward_lane: bool = through or (gain > 4.5 and (player_ref.role != "FWD" or gain > 8.0))
 		var recycle := _is_opponent_close(2.7) and gain > -5.0
 		var square := small and goal_depth < 8.0 and absf(my_pos.x) > 4.0 and absf(mate.global_position.x) < 4.0 and gain > -3.0
 		if not small and goal_depth < 11.0 and absf(my_pos.x) > 4.0:
@@ -434,7 +445,7 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 			should_pass = breakaway or (recycle and gain > 0.7) or (player_ref.role == "DEF" and gain > 0)
 			if player_ref.role == "FWD" and gain < 2.0 and goal_depth < 14.0:
 				should_pass = false
-		var open_break := small and goal_depth < 13.0 and absf(my_pos.x)<5.5 and not _is_opponent_close(2.5)
+		var open_break := goal_depth < (13.0 if small else 15.0) and absf(my_pos.x)<5.5 and not _is_opponent_close(2.5)
 		var pattern := tactical_brain.combination_score(player_ref, mate)
 		if requested or square or pattern >= 10 or (not shooting_lane and not open_break and (should_pass or pattern > 0)):
 			player_ref.pass_receiver = mate

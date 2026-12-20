@@ -483,7 +483,14 @@ func _wire_ui_and_camera() -> void:
 		if match_hud.has_method("set_match_refs"):
 			match_hud.set_match_refs(human_player, blue_players, red_players, ball)
 
+const Metrics = preload("res://core/MatchMetrics.gd")
+var metrics := Metrics.new()
+var metrics_tick := 0
+
 func _physics_process(delta: float) -> void:
+	if not _is_online and not _is_practice and is_instance_valid(ball):
+		metrics_tick += 1
+		metrics.sample(self,GameManager,metrics_tick)
 	if restart_left>0:
 		restart_left -= delta
 		if restart_left<=0 or ball.goal_locked or (ball.owner_player!=null and ball.owner_player!=human_player) or (ball.owner_player==null and ball.velocity.length()>1.0):
@@ -1204,6 +1211,8 @@ func _on_match_ended(_score_blue: int, _score_red: int) -> void:
 		AudioManager.play_whistle(true)
 
 func _on_play_again() -> void:
+	metrics = Metrics.new()
+	metrics_tick = 0
 	for player in all_players:
 		player.shot_attempts = 0
 		player.passes_played = 0

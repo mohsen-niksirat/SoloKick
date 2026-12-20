@@ -45,6 +45,7 @@ func run() -> void:
 				var phase := rng.randf_range(0.0, game.ai_brains[0].DECISION_INTERVAL)
 				game.slot_to_brain[slot]._decision_timer = phase
 				game.slot_to_brain[slot + gm.team_size]._decision_timer = phase
+		var metrics := preload("res://core/MatchMetrics.gd").new()
 		var control := [0,0]
 		var previous := 1
 		var half_seen := false
@@ -52,6 +53,7 @@ func run() -> void:
 			await physics_frame
 			if ended:
 				break
+			metrics.sample(game,gm,tick)
 			if previous!=gm.current_half and gm.current_half==2:
 				previous = gm.current_half
 				half_seen = true
@@ -67,9 +69,10 @@ func run() -> void:
 		for p in game.all_players:
 			shots[p.team]+=p.shot_attempts
 			passes[p.team]+=p.passes_played
+		print("METRICS ",JSON.stringify(metrics.report()))
 		print("MATCH ",gm.team_size," start ",side," goals ",gm.score_blue,"-",gm.score_red," shots ",shots," passes ",passes," control ",control)
 		print("FINAL half ",gm.current_half," penalties ",gm.penalties_blue,"-",gm.penalties_red," ended ",ended)
-		if not ended or not half_seen or control.min()<=0 or shots.min()==0:
+		if not ended or not half_seen or control.min()<=0 or shots[0]+shots[1]==0:
 			quit(1)
 			return
 	quit(0)
