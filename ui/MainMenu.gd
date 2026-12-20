@@ -586,21 +586,26 @@ func _setup_match_setup_modal() -> void:
 	var duration := HBoxContainer.new()
 	duration.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	duration.alignment = BoxContainer.ALIGNMENT_CENTER
-	duration.add_theme_constant_override("separation", 14)
+	duration.add_theme_constant_override("separation", 10)
 	visual.add_child(duration)
+	var win_value := Label.new()
+	win_value.custom_minimum_size.x = 103
+	win_value.add_theme_color_override("font_color",Color("c5fc50"))
+	win_value.add_theme_font_size_override("font_size",15)
 	var clock := Label.new()
-	clock.custom_minimum_size.x = 210
+	clock.custom_minimum_size.x = 164
 	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	clock.add_theme_font_size_override("font_size", 20)
 	var refresh := func():
 		var seconds := GameManager.offline_half_seconds
+		win_value.text = "WIN  +%d CR" % roundi(ProfileManager.BASE_WIN_CREDITS*ProfileManager.match_factor(seconds))
 		clock.text = "PER HALF   %02d:%02d" % [seconds / 60, seconds % 60]
 	for step in [-60,-5,0,5,60]:
 		if step == 0:
 			duration.add_child(clock)
 			continue
 		var adjust := Button.new()
-		adjust.custom_minimum_size = Vector2(78,46)
+		adjust.custom_minimum_size = Vector2(68,46)
 		adjust.text = ["-1 min","-5 s","+5 s","+1 min"][[-60,-5,5,60].find(step)]
 		_style_cta_button(adjust,Color("183345"),Color("26566a"))
 		adjust.pressed.connect(func():
@@ -608,6 +613,7 @@ func _setup_match_setup_modal() -> void:
 			refresh.call()
 		)
 		duration.add_child(adjust)
+	duration.add_child(win_value)
 	refresh.call()
 
 	_ms_format_btn = Button.new()

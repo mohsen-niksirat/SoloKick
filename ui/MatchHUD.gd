@@ -730,9 +730,13 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 
 	if not _rewards_awarded and ProfileManager != null and ProfileManager.has_method("award_match_rewards"):
 		_rewards_awarded = true
-		var won: bool = score_blue > score_red
-		var draw: bool = score_blue == score_red
-		var res: Dictionary = ProfileManager.award_match_rewards(won, draw, _human_goals_scored)
+		var league_game := not NetworkManager.is_online() and not GameManager.is_boss_duel and not GameManager.is_practice_mode
+		var shootout := score_blue == score_red and GameManager.penalties_blue != GameManager.penalties_red
+		var won := score_blue > score_red or (shootout and GameManager.penalties_blue > GameManager.penalties_red)
+		var draw := score_blue == score_red and not shootout
+		var seconds := GameManager.half_seconds() if league_game else 120.0
+		var factor := ProfileManager.match_factor(seconds)
+		var res: Dictionary = ProfileManager.award_match_rewards(won, draw, _human_goals_scored,seconds)
 		var streak_bonus: int = 0
 		if ProfileManager.has_method("record_quest_progress"):
 			var qres: Variant = ProfileManager.record_quest_progress(won, _human_goals_scored)
@@ -743,6 +747,8 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 			int(res.get("xp_earned", 0)),
 			int(res.get("level", 1))
 		]
+		if not is_equal_approx(factor,1.0):
+			reward_text += "   •   %.2fx base" % factor
 		if streak_bonus > 0:
 			reward_text += "\n+%d CR STREAK CRATE!" % streak_bonus
 		if GameManager != null and GameManager.get("is_boss_duel") == true and won:
@@ -751,15 +757,18 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 			GameManager.set("boss_duel_index", int(GameManager.get("boss_duel_index")) + 1)
 			reward_text += "\n+200 CR BOSS BOUNTY!"
 		if EconomyGateway != null and EconomyGateway.has_method("get_match_ticket_bonus"):
-			var ticket_bonus: int = EconomyGateway.get_match_ticket_bonus()
+			var ticket_bonus := roundi(EconomyGateway.get_match_ticket_bonus()*minf(1.0,factor))
 			if ticket_bonus > 0:
 				if ProfileManager.has_method("add_credits"):
 					ProfileManager.add_credits(ticket_bonus)
 				reward_text += "  |  +%d Stadium Bonus" % ticket_bonus
-		var is_offline: bool = (NetworkManager == null) or (not NetworkManager.is_online())
 		var won_league: bool = false
-		if is_offline and not GameManager.is_boss_duel and not GameManager.is_practice_mode and ProfileManager.has_method("record_league_match"):
-			var lres: Dictionary = ProfileManager.record_league_match(score_blue, score_red)
+		if league_game:
+			if play_again_btn:
+				play_again_btn.text = "NEXT MATCH"
+			var scene := get_tree().current_scene
+			var stats: Dictionary = scene.match_summary() if scene and scene.has_method("match_summary") else {}
+			var lres := ProfileManager.record_league_match(score_blue,score_red,GameManager.penalties_blue,GameManager.penalties_red,stats)
 			won_league = bool(lres.get("champion", false))
 			if won_league:
 				reward_text += "\nLEAGUE CHAMPION! +%d CR" % int(lres.get("bonus_credits", 500))
@@ -779,8 +788,9 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 		reward_text += "\nPOSSESSION: %d%% - %d%%  |  Rating: %.1f / 10" % [_blue_possession_pct, 100 - _blue_possession_pct, rating]
 		if rating >= 8.0:
 			if ProfileManager.has_method("add_credits"):
-				ProfileManager.add_credits(50)
-			reward_text += "  —  MAN OF THE MATCH! +50 CR"
+				var bonus := roundi(50.0*minf(factor,1.0))
+				ProfileManager.add_credits(bonus)
+				reward_text += "  —  MAN OF THE MATCH! +%d CR" % bonus
 		if reward_label != null:
 			var game := get_tree().current_scene
 			if game != null and game.has_method("team_report"):

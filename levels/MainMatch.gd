@@ -137,6 +137,9 @@ func _ready() -> void:
 			if EventBus.has_signal("world_snapshot_received"):
 				EventBus.world_snapshot_received.connect(_on_world_snapshot_received)
 
+	if not _is_online and not _is_practice and not _is_boss_duel:
+		# Alternate opening possession across the five rounds and season boundary.
+		_opening_team = posmod(int(ProfileManager.league.get("season",1)) + int(ProfileManager.league.get("matchday",1)),2)
 	if _is_practice and GameManager.drill!=0:
 		drill = preload("res://levels/PracticeDrill.gd").new()
 		drill.setup(self,GameManager.drill)
@@ -1168,14 +1171,22 @@ func _on_match_event(text: String, _color: Color) -> void:
 	if (text == "POWER SHOT!" or text == "SKILL DASH!") and AudioManager != null and AudioManager.has_method("vibrate_haptic"):
 		AudioManager.vibrate_haptic(25)
 
-func team_report() -> String:
-	if _is_online or _is_practice:
-		return ""
+func match_summary() -> Dictionary:
 	var shots := [0, 0]
 	var passes := [0, 0]
 	for player in all_players:
 		shots[player.team] += player.shot_attempts
 		passes[player.team] += player.passes_played
+	return {"shots":shots,"passes":passes,"control":get_blue_possession_pct(),
+		"xg":metrics.xg.duplicate(),"size":GameManager.team_size,"seconds":int(GameManager.half_seconds()),
+		"difficulty":GameManager.ai_difficulty,"venue":GameManager.get_stadium_name()}
+
+func team_report() -> String:
+	if _is_online or _is_practice:
+		return ""
+	var report := match_summary()
+	var shots: Array = report.shots
+	var passes: Array = report.passes
 	return "BLUE   %d  shots  %d   RED\n%d  passes  %d" % [shots[0], shots[1], passes[0], passes[1]]
 
 
@@ -1192,6 +1203,11 @@ func _on_match_ended(_score_blue: int, _score_red: int) -> void:
 		AudioManager.play_whistle(true)
 
 func _on_play_again() -> void:
+	if not _is_online and not _is_practice and not _is_boss_duel:
+		# A new opponent needs a clean squad, stamina, cards and bench.
+		# Settings and career progress live in the autoloads.
+		if get_tree().reload_current_scene() == OK:
+			return
 	metrics = Metrics.new()
 	metrics_tick = 0
 	for player in all_players:

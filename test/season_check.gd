@@ -34,6 +34,11 @@ func run() -> void:
 		var hub: Variant = load("res://ui/SeasonHub.gd").new()
 		hub.open(current_scene,false)
 		await capture("season280")
+		check(pm.career.recent.size()==5 and pm.career.recent[4].result=="L","match history reload")
+		hub._history()
+		await capture("history300")
+		hub._history(4)
+		await process_frame
 		hub._clips()
 		await capture("clip280")
 		hub.scrub.value = 3
@@ -54,10 +59,17 @@ func run() -> void:
 			game.ball.position = Vector3(0,0.13,-i)
 			game._record_replay_frame()
 		game._start_goal_replay(0)
-		game.match_hud._replay_save_btn.pressed.emit()
+		game.match_hud._replay_bar.save.pressed.emit()
 		game._stop_goal_replay()
 		for i in 5:
-			game._on_play_again()
+			if i > 0:
+				game.human_player.current_stamina = 1.0
+				game.used_reserves.append(-1)
+				game.match_hud.play_again_btn.pressed.emit()
+				await scene_changed
+				game = current_scene
+				check(game.used_reserves.is_empty() and game.human_player.current_stamina > 95,"fresh lineup")
+			check(game._opening_team==i%2,"alternate kickoff")
 			check(game.red_tactics.rival_style==pm.STYLES[i],"rival "+str(i))
 			gm.current_half = 2
 			gm.score_blue = 2 if i<4 else 0

@@ -399,6 +399,27 @@ func _finish_target(origin: Vector3,goal: Vector3) -> Vector3:
 	return best
 
 
+# Check the chosen corner at the expected crossing time of each defender.
+func _screened_finish(origin: Vector3, target: Vector3) -> bool:
+	var path := target - origin
+	path.y = 0
+	var length := path.length()
+	if length < 0.1:
+		return false
+	var direction := path / length
+	for defender in tactical_brain.opponents:
+		if defender.role == "GK":
+			continue
+		var relative: Vector3 = defender.global_position - origin
+		relative.y = 0
+		var along := relative.dot(direction)
+		if along <= 0.0 or along >= length:
+			continue
+		var projected := relative + Vector3(defender.velocity.x,0,defender.velocity.z)*minf(0.36,along/22.0)
+		if projected.distance_to(direction*clampf(projected.dot(direction),0,length)) < 0.78:
+			return true
+	return false
+
 func _decide_with_ball(my_pos: Vector3) -> void:
 	var opp_goal_pos: Vector3 = Vector3(0.0, 0.0, tactical_brain.get_opp_goal_z())
 	var dist_to_goal: float = my_pos.distance_to(opp_goal_pos)
@@ -406,16 +427,24 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	var goal_depth := absf(opp_goal_pos.z - my_pos.z)
 	var small := tactical_brain.teammates.size() == 5
 	# Close the distance on an unopposed break before committing to a shot.
+	var pressured := _is_opponent_close(2.6)
 	var shooting_range := 10.5 if tactical_brain.teammates.size() == 7 else 12.0
-	if _is_opponent_close(2.6):
-		shooting_range += 2.5
 	if small:
-		# Take the early finish under pressure, otherwise carry into the box.
-		shooting_range = 12.6 if _is_opponent_close(2.5) else 8.8
+		shooting_range = 8.8
+	if pressured:
+		shooting_range += 1.6 if small else 2.0
 	var shooting_lane := dist_to_goal < shooting_range and absf(my_pos.x) < goal_depth * 1.15 + 1.0
 	_carry_lane = 0.0
 	var mate := tactical_brain.get_best_pass_target(player_ref)
 	var requested := mate != null and mate == tactical_brain.pass_request_target
+	var shot_target := opp_goal_pos
+	var blocked := false
+	if shooting_lane:
+		shot_target = _finish_target(ball_ref.global_position,opp_goal_pos)
+		if goal_depth > 4.0:
+			blocked = _screened_finish(ball_ref.global_position,shot_target)
+			if blocked and (mate != null or not pressured):
+				shooting_lane = false
 	# Carry into free space before recycling. Leave quick returns and finishes available.
 	var carry_window := 0.58 if player_ref.role!="DEF" else 0.32
 	if _control_time < carry_window and not requested and not shooting_lane and not _is_opponent_close(2.6) and goal_depth > 8.0 and tactical_brain.wall != player_ref:
@@ -447,7 +476,8 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 				should_pass = false
 		var open_break := goal_depth < (13.0 if small else 15.0) and absf(my_pos.x)<5.5 and not _is_opponent_close(2.5)
 		var pattern := tactical_brain.combination_score(player_ref, mate)
-		if requested or square or pattern >= 10 or (not shooting_lane and not open_break and (should_pass or pattern > 0)):
+		var escape := blocked and gain > -4.0 and to_mate.length() < (10.0 if small else 14.0)
+		if requested or square or escape or (pattern >= 10 and not shooting_lane) or (not shooting_lane and not open_break and (should_pass or pattern > 0)):
 			player_ref.pass_receiver = mate
 			_aim_dir = to_mate.normalized()
 			_want_pass = true
@@ -459,7 +489,6 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	# Keep the ball moving from acute angles. Aim across the keeper.
 	var in_attacking_half: bool = (my_pos.z * tactical_brain.get_attack_dir_z()) > 1.5
 	if in_attacking_half and shooting_lane:
-		var shot_target := _finish_target(ball_ref.global_position,opp_goal_pos)
 		var to_shot: Vector3 = shot_target - ball_ref.global_position
 		to_shot.y = 0.0
 		_aim_dir = to_shot.normalized()

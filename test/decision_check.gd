@@ -34,6 +34,14 @@ func run() -> void:
 			for opp in defense:
 				opp.position = Vector3.ZERO
 			defense[0].position = goal
+			defense[1].position = origin.lerp(goal,0.5)
+			defense[1].velocity = Vector3.ZERO
+			check(brain._screened_finish(origin,goal),"central shot screened")
+			defense[1].position.x = 1.3
+			check(not brain._screened_finish(origin,goal),"free shot lane")
+			defense[1].velocity = Vector3.LEFT*6
+			check(brain._screened_finish(origin,goal),"defender moving across shot")
+			defense[1].velocity = Vector3.ZERO
 			for x in [-1,1]:
 				defense[1].position = origin.lerp(goal,0.6)+Vector3.RIGHT*x*1.35
 				var aim: Vector3 = brain._finish_target(origin,goal)
@@ -85,6 +93,10 @@ func run() -> void:
 		check(game.team_report() == before, "shootout excluded from match report")
 		check(game.match_hud.reward_label.text.contains(before), "report displayed")
 		check(finished and gm.penalties_blue!=gm.penalties_red,"decisive shootout")
+		var pm: Variant = root.get_node("ProfileManager")
+		var result: Dictionary = pm.career.recent.back()
+		check(result.result == ("W" if gm.penalties_blue>gm.penalties_red else "L"),"league follows shootout winner")
+		check(result["size"] == n and result.score.contains("("),"shootout archived")
 		game.ball.kick(Vector3.FORWARD*25,game.blue_players.back(),true)
 		check(game.ball._power_flash_timer>0,"power flash")
 		game.ball._physics_process(0.5)

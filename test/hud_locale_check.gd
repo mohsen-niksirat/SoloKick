@@ -38,6 +38,16 @@ func run() -> void:
 			quit(1)
 			return
 		print("PASS ", locale, " HUD ",rects[1])
+		touch.apply_layout({"button_scale":1.35,"fixed":true,"offsets":{"0":[0.93,0.7],"4":[0.14,0.74]}})
+		for width in [1024,1280,1600,1920]:
+			screen.size = Vector2i(width,720)
+			await process_frame
+			for control in touch.controls():
+				if not screen.get_visible_rect().encloses(control.get_global_rect()):
+					print("FAIL resized HUD ",locale," ",width)
+					quit(1)
+					return
+		screen.size = Vector2i(1600,720)
 		touch.queue_free()
 		hud.queue_free()
 		await process_frame

@@ -1,5 +1,17 @@
 # SoloKick · Offline roadmap
 
+## 3.0.0 · Offline league and match balance
+
+Season > Match History retains the most recent 20 new league results, including score, penalty outcome, format, difficulty, venue, half duration, attempts, passes, possession and estimated xG. Older saves start with an empty history while keeping career and rival records. Next Match loads a fresh squad, resets the bench and fatigue and alternates opening possession across matchdays. Penalty wins now count as wins for the table, career and win rewards. Shootout kicks stay out of goals for and against.
+
+The base match payout is proportional to half duration up to two minutes. Above that, the multiplier is the square root of the duration ratio capped at 3. The goal, stadium and player-of-the-match credit bonuses scale down in short games and retain standard rates in long games. Quest milestones, streaks, league prizes and career goal totals are unchanged. Match setup shows the win base before bonuses. For example, a one-minute half pays 75 base credits for a win, two minutes pays 150 and eight minutes pays 300.
+
+Both teams project outfield defenders into the shooting lane. A screened attacker outside four metres can recycle to a nearby option or carry the ball. Under pressure, 5v5 bots shoot from a shorter range. The late tactical change starts halfway through the second half, at most three minutes from the end.
+
+[Full offline match trials and comparison](3.0.0-validation.md). For isolated checks, use a temporary APPDATA containing sk29- and run test/offline_rewards_check.gd, test/history_check.gd and test/decision_check.gd with Godot 4.7.2. Use a separate directory containing season-qa- for test/season_check.gd and repeat with CHECK_READ=1 in the same profile to confirm persistence.
+
+Next offline checks should separate blocked and saved shots, investigate high-scoring 5v5 outliers, and repeat the Android sustained run. Verify quest and league rewards per hour in short human matches before further economy changes.
+
 ## 2.9.9 · Touch layout and landscape rotation
 
 Settings > Edit HUD previews the match controls. Drag the four action buttons and stick, select fixed or floating, adjust opacity, and save or cancel. Centers are saved as viewport fractions. Size and sensitivity remain in Settings. Android follows both landscape directions.

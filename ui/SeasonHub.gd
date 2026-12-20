@@ -80,6 +80,7 @@ func _training() -> void:
 
 func _season() -> void:
 	_header("SEASON   /   %02d" % int(ProfileManager.league.get("season",1)))
+	_button("MATCH HISTORY",394,0,246,_history)
 	_button("SAVED GOALS",670,0,244,_clips)
 	var table := ProfileManager.league
 	_text("Matchday %d     •     %d pts     •     %d W    %d D    %d L" % [table.matchday,table.points,table.wins,table.draws,table.losses],0,96,25)
@@ -103,6 +104,48 @@ func _season() -> void:
 	for i in history.size():
 		var s: Dictionary = history[-1-i]
 		_text("S%02d     %d pts    %d–%d–%d     GF %d    GA %d    %s" % [s.get("season",0),s.get("points",0),s.get("wins",0),s.get("draws",0),s.get("losses",0),s.get("goals_for",0),s.get("goals_against",0),"★" if s.get("champion",false) else ""],664,229+i*36,18)
+
+func _history(index := 0) -> void:
+	_header("MATCH HISTORY")
+	_button("SEASON",718,0,196,_season)
+	var history: Array = ProfileManager.career.get("recent",[])
+	if history.is_empty():
+		_text("Finish a league match to see its stats here.",0,150,24)
+		return
+	index = clampi(index,0,history.size()-1)
+	var entry: Dictionary = history[-1-index]
+	_text("LAST %d" % history.size(),0,94,17,GREEN)
+	for i in range(int(index/5)*5,mini(history.size(),int(index/5)*5+5)):
+		var m: Dictionary = history[-1-i]
+		var row := _button("%s    %s" % [m.get("result",""),m.get("rival","")],0,133+(i%5)*73,284,_history.bind(i))
+		if index == i:
+			row.add_theme_color_override("font_color",GREEN)
+	_button("NEWER",0,514,134,_history.bind(index-1)).disabled = index==0
+	_button("OLDER",150,514,134,_history.bind(index+1)).disabled = index==history.size()-1
+	var n := int(entry.get("size",5))
+	var seconds := int(entry.get("seconds",120))
+	var level: String = ["Easy","Normal","Pro"][clampi(int(entry.get("difficulty",1)),0,2)]
+	_text("S%02d     MD %d     /     %dv%d     /     %02d:%02d per half     /     %s" % [
+		entry.get("season",1),entry.get("day",1),n,n,seconds/60,seconds%60,level],356,96,19,Color("9cbdc8"))
+	_text("BLUE     %s     %s" % [entry.get("score",""),str(entry.get("rival","")).to_upper()],356,151,30,GREEN)
+	_text(str(entry.get("venue","")),356,207,18)
+	var control := int(entry.get("control",50))
+	var values := [entry.get("shots",[0,0]),entry.get("passes",[0,0]),[control,100-control],entry.get("xg",[0,0])]
+	for i in 4:
+		var y := 274+i*77
+		var pair: Array = values[i]
+		var fmt := "%.2f" if i==3 else "%d%%" if i==2 else "%d"
+		_text(fmt % pair[0],356,y,22,Color("73d8ff"))
+		_text(["Shots","Passes","Possession","Estimated xG"][i],655,y,20)
+		_text(fmt % pair[1],1030,y,22,Color("ff9591"))
+		var share := float(pair[0])/maxf(0.001,pair[0]+pair[1]) if pair[0]+pair[1]>0 else 0.5
+		for side in 2:
+			var bar := ColorRect.new()
+			bar.position = Vector2(356+(720*share if side else 0),y+36)
+			bar.size = Vector2(720*(1-share if side else share),6)
+			bar.color = Color("ff9591") if side else Color("73d8ff")
+			page.add_child(bar)
+	_text("Parentheses show the penalty shootout score.",356,585,16,Color("9cbdc8"))
 
 func _clips() -> void:
 	_header("SAVED GOALS")

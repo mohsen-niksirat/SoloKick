@@ -84,7 +84,7 @@ func record_drill(key: String,value: int) -> void:
 
 func _default_career() -> Dictionary:
 	return {
-		"rivals": {}, "seasons": [], "drills": {},
+		"rivals": {}, "seasons": [], "drills": {}, "recent": [],
 		"total_matches": 0,
 		"total_wins": 0,
 		"total_goals": 0,
@@ -102,6 +102,8 @@ func _normalize_career(raw: Variant) -> Dictionary:
 	for key in ["rivals","drills"]:
 		if d.get(key) is Dictionary:
 			base[key] = d[key].duplicate(true)
+	if d.get("recent") is Array:
+		base["recent"] = d.recent.filter(func(item): return item is Dictionary).slice(-20)
 	if d.get("seasons") is Array:
 		base.seasons = d.seasons.filter(func(s): return s is Dictionary).slice(-10)
 	base["total_matches"] = maxi(0, int(d.get("total_matches", 0)))
@@ -685,11 +687,20 @@ func upgrade_stat(stat_key: String) -> bool:
 	return true
 
 
-func award_match_rewards(won: bool, draw: bool, human_goals: int) -> Dictionary:
+# Keep two-minute halves at the original rate. Long games pay for time
+# with diminishing returns; actual goals and career totals are never scaled.
+const BASE_WIN_CREDITS := 150
+
+func match_factor(seconds: float) -> float:
+	var ratio := clampf(seconds,30,2700)/120.0
+	return ratio if ratio <= 1.0 else minf(3.0,sqrt(ratio))
+
+func award_match_rewards(won: bool, draw: bool, human_goals: int, seconds := 120.0) -> Dictionary:
 	var profile: Dictionary = get_active_profile()
 	var goals: int = maxi(0, human_goals)
-	var base_credits: int = 150 if won else (80 if draw else 40)
-	var credits_earned: int = base_credits + goals * 30
+	var base_credits: int = BASE_WIN_CREDITS if won else (80 if draw else 40)
+	var factor := match_factor(seconds)
+	var credits_earned := roundi(base_credits * factor + goals * 30 * minf(factor,1.0))
 	var xp_earned: int = int(credits_earned / 2)
 
 	wallet_credits += credits_earned
@@ -716,7 +727,7 @@ func update_active_appearance(appearance_dict: Dictionary) -> void:
 	save_profiles()
 
 
-func record_league_match(gf: int, ga: int) -> Dictionary:
+func record_league_match(gf: int, ga: int, pens_for := 0, pens_against := 0, stats: Dictionary = {}) -> Dictionary:
 	if league.is_empty():
 		league = _default_league()
 
@@ -725,10 +736,13 @@ func record_league_match(gf: int, ga: int) -> Dictionary:
 	league["goals_for"] = int(league.get("goals_for", 0)) + goals_for
 	league["goals_against"] = int(league.get("goals_against", 0)) + goals_against
 
-	if goals_for > goals_against:
+	var margin := goals_for-goals_against
+	if margin == 0:
+		margin = pens_for-pens_against
+	if margin > 0:
 		league["wins"] = int(league.get("wins", 0)) + 1
 		league["points"] = int(league.get("points", 0)) + 3
-	elif goals_for == goals_against:
+	elif margin == 0:
 		league["draws"] = int(league.get("draws", 0)) + 1
 		league["points"] = int(league.get("points", 0)) + 1
 	else:
@@ -739,9 +753,17 @@ func record_league_match(gf: int, ga: int) -> Dictionary:
 	var rivals: Dictionary = career.get("rivals",{})
 	var rival := rival_name()
 	var record: Dictionary = rivals.get(rival,{})
-	var outcome := "W" if gf>ga else "L" if gf<ga else "D"
+	var outcome := "W" if margin>0 else "L" if margin<0 else "D"
 	record[outcome] = int(record.get(outcome,0))+1
 	record["last"] = "%d – %d" % [gf,ga]
+	if gf == ga and pens_for != pens_against:
+		record["last"] += " (%d–%d)" % [pens_for,pens_against]
+	var recent: Array = career.get("recent",[])
+	var fixture := stats.duplicate(true)
+	fixture.merge({"season":league.season,"day":league.matchday,"rival":rival,
+		"result":outcome,"score":record.last},true)
+	recent.append(fixture)
+	career["recent"] = recent.slice(-20)
 	rivals[rival] = record
 	career["rivals"] = rivals
 	var final_points: int = int(league["points"])
