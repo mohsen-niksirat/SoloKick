@@ -19,6 +19,8 @@ var input_visible: bool
 var input_mode: int
 var frozen := []
 var target_end: float
+var goals := []
+var goal_line := 0.0
 
 static func capture(game: Node) -> Dictionary:
 	var actors := []
@@ -37,6 +39,12 @@ func start(game: Node, samples: Array, interval: float) -> void:
 	duration = (frames.size()-1)*step
 	target_end = signf(frames.back().b.z)
 	camera = game.camera_rig.camera
+	goal_line = GameManager.get_pitch_length()*0.5
+	for side in [-1,1]:
+		var path := "Pitch5v5/GoalRed/GoalFrame" if side < 0 else "Pitch5v5/GoalBlue/GoalFrame"
+		var frame := game.get_node_or_null(path)
+		if frame:
+			goals.append([frame,side,frame.visible])
 	saved_camera = camera.global_transform
 	saved_fov = camera.fov
 	input_visible = game.touch_controls.visible
@@ -66,6 +74,8 @@ func finish(game: Node) -> void:
 			p._anim_player.play()
 	game.touch_controls.process_mode = input_mode
 	game.touch_controls.visible = input_visible
+	for goal in goals:
+		goal[0].visible = goal[2]
 	camera.global_transform = saved_camera
 	camera.fov = saved_fov
 
@@ -141,6 +151,11 @@ func update_camera(game: Node) -> void:
 			aim = eye+forward*5-Vector3.UP
 		5:
 			eye = aim+Vector3(sin(orbit)*7,3,cos(orbit)*7)
+	# Cull only the near goal when looking back through it. Physics stays intact.
+	for goal in goals:
+		var side: int = goal[1]
+		var behind := eye.z*side >= goal_line-0.15 and (eye.z-aim.z)*side > 0.0
+		goal[0].visible = goal[2] and not behind
 	camera.fov = clampf((80.0 if view==4 else 58.0)/zoom,32,95)
 	if eye.distance_squared_to(aim)>0.001:
 		camera.look_at_from_position(eye,aim,Vector3.UP)

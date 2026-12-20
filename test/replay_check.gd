@@ -81,6 +81,16 @@ func run() -> void:
 	if DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(OS.get_environment("TEMP")+"/sk297/clip.png")
+	var near_goal: Node3D = game.get_node("Pitch5v5/GoalRed/GoalFrame")
+	var far_goal: Node3D = game.get_node("Pitch5v5/GoalBlue/GoalFrame")
+	bar.seek(clip.duration)
+	bar.views.item_selected.emit(5)
+	clip.orbit = PI
+	clip.update_camera(game)
+	check(not near_goal.visible and far_goal.visible,"clear sight through near net")
+	clip.orbit = 0
+	clip.update_camera(game)
+	check(near_goal.visible,"restore goal from field")
 	bar.rate.item_selected.emit(0)
 	bar.seek(5.95)
 	clip.loop = true
@@ -91,6 +101,7 @@ func run() -> void:
 	check(bar.save.disabled,"save once")
 	game.match_hud._last_back_ms = -500
 	game.match_hud.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(near_goal.visible and far_goal.visible,"restore both frames")
 	check(not gm.replay_active and p.is_physics_processing() and game.ball.is_physics_processing(),"restore physics")
 	check(absf(p.position.x-6.7)<0.001,"restore end pose")
 	gm._process(3)
