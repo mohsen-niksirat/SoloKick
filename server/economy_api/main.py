@@ -569,10 +569,10 @@ def _avatar_owner(user_id, authorization):
 def _avatar_worker(job_id, front, side):
     try:
         from avatar_mesh import build
-        data, tone = build(front, side)
+        data, tone, shapes = build(front, side)
         if len(data) > 800_000:
             raise ValueError("Generated face exceeds the mobile size limit.")
-        result = dict(status="ready", avatar_dna={"skin_tone": tone}, data=data)
+        result = dict(status="ready", avatar_dna={"skin_tone": tone, "shapes": shapes}, data=data)
     except ValueError as exc:
         result = dict(status="failed", reason=str(exc))
     except Exception:

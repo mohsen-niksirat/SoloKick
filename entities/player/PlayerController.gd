@@ -541,8 +541,8 @@ func apply_appearance(dna: Dictionary) -> void:
 	_visuals.scale = Vector3(build_scale, height_scale, build_scale)
 
 	var custom_id: String = str(dna.get("custom_model_id", ""))
-	if custom_id == "" and not str(dna.get("face_id", "")).is_empty():
-		custom_id = "res://assets/models/king_football_player.glb"
+	if custom_id == "" and not dna.has("face_fit") and not str(dna.get("face_id", "")).is_empty():
+		custom_id = Studio.MODEL
 	if custom_id == "":
 		for dropin_path in [DEFAULT_MODEL_PATH, "res://assets/models/king_football_player.glb", "res://assets/models/mbappe_player.glb", "res://assets/models/low_poly_soccer_player.glb"]:
 			if ResourceLoader.exists(dropin_path):
@@ -1343,7 +1343,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		# Leave space for the torso and outstretched hands beyond the hips.
 		var reach := minf(0.64,absf(_gk_dive_target_x-global_position.x)*0.58)
 		var rem_x: float = _gk_dive_target_x - global_position.x - _gk_dive_dir_x*reach
-		var dive_speed: float = clampf(absf(rem_x) * 10.0, 0.0, stats.get_max_speed() * 1.35)
+		var dive_speed: float = clampf(absf(rem_x) * 10.0, 0.0, clampf(8.0 + float(stats.speed) * 0.015, 8.0, 9.5))
 		velocity = Vector3(signf(rem_x) * dive_speed if absf(rem_x) > 0.05 else 0.0, 0.0, 0.0)
 	elif _tackle_timer > 0.0:
 		_tackle_timer = maxf(0.0, _tackle_timer - delta)
@@ -1656,7 +1656,7 @@ func trigger_gk_dive(target_x: float, height: float = 0.8) -> void:
 		return
 	var max_goal_x: float = MatchRules.GOAL_WIDTH * 0.46
 	var clamped_x: float = clampf(target_x, -max_goal_x, max_goal_x)
-	var lunge_target: float = clampf(clamped_x, global_position.x - 1.8, global_position.x + 1.8)
+	var lunge_target: float = clampf(clamped_x, global_position.x - 2.15, global_position.x + 2.15)
 	_gk_dive_target_x = clampf(lunge_target, -max_goal_x, max_goal_x)
 	var dx: float = _gk_dive_target_x - global_position.x
 	if absf(dx) < 0.15:
@@ -1710,7 +1710,8 @@ func _perform_header(aim_dir: Vector3) -> void:
 	var height_scale: float = clampf(float(_last_dna.get("height_scale", 1.0)), 0.85, 1.15)
 	var horiz_speed: float = 24.0 * height_scale
 	var impulse := Vector3(head_dir.x * horiz_speed, 1.2, head_dir.z * horiz_speed)
-	shot_attempts += 1
+	if not GameManager.is_penalty_shootout:
+		shot_attempts += 1
 	ball_ref.kick(impulse, self, true, 0.0)
 	_header_timer = 0.35
 	if AudioManager:
@@ -1737,7 +1738,7 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 	var power_mult: float = clampf(shoot_power, 0.85, 2.0)
 	var charge_t: float = clampf((power_mult - 0.95) / 1.0, 0.0, 1.0)
 	var stat_bonus: float = lerpf(0.90, 1.15, clampf(float(stats.shot - 1) / 98.0, 0.0, 1.0))
-	var horiz_speed: float = lerpf(21.0, 36.0, charge_t) * stat_bonus
+	var horiz_speed: float = lerpf(19.0, 31.0, charge_t) * stat_bonus
 	if is_on_fire:
 		horiz_speed *= 1.12
 	if is_volley:
@@ -1745,7 +1746,8 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 	var vert_loft: float = lerpf(3.5, 6.8, charge_t) + (1.2 if was_gk_holding else 0.0)
 	var impulse := Vector3(shoot_dir.x * horiz_speed, vert_loft, shoot_dir.z * horiz_speed)
 	var is_power_shot: bool = power_mult >= 1.35 or is_volley
-	shot_attempts += 1
+	if not GameManager.is_penalty_shootout:
+		shot_attempts += 1
 	ball_ref.kick(impulse, self, is_power_shot, curve_spin)
 	_strike_clip = "Shoot_Right"
 	_pro_clip = "Anim_Shot"

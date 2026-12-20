@@ -128,11 +128,105 @@ func _generate(front: String, side: String) -> Dictionary:
 			remove(id)
 			return {"reason": "Cannot load face."}
 		face.free()
-		return {"ok": true, "face_id": id, "skin_tone": result.avatar_dna.skin_tone}
+		return {"ok": true, "face_id": id, "skin_tone": result.avatar_dna.skin_tone, "shapes":result.avatar_dna.get("shapes",{})}
 	return {"reason": "Scan timed out. Try again."}
+
+
+static func local_photo(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"reason":"Select a front photo first."}
+	var image := Image.load_from_file(path)
+	if image == null or mini(image.get_width(), image.get_height()) < 96:
+		return {"reason":"Choose a JPG, PNG or WebP at least 96 pixels wide."}
+	var ratio := minf(1.0, 768.0 / maxi(image.get_width(), image.get_height()))
+	if ratio < 1.0:
+		image.resize(maxi(1,roundi(image.get_width()*ratio)), maxi(1,roundi(image.get_height()*ratio)), Image.INTERPOLATE_BILINEAR)
+	var id := Crypto.new().generate_random_bytes(16).hex_encode()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE))
+	if image.save_jpg(CACHE + id + ".jpg", 0.92) != OK:
+		remove(id)
+		return {"reason":"Cannot save local photo."}
+	return {"ok":true, "face_id":id, "photo":true}
+
+
+static func portrait(id: String) -> Texture2D:
+	if cache_path(id).is_empty():
+		return null
+	var path := CACHE + id + ".jpg"
+	if FileAccess.file_exists(path):
+		var image := Image.load_from_file(path)
+		if image == null:
+			return null
+		image.generate_mipmaps()
+		return ImageTexture.create_from_image(image)
+	# The existing two-view service embeds a cropped portrait in the face GLB.
+	var scene := load_face(id)
+	if scene == null:
+		return null
+	var result: Texture2D
+	for part: MeshInstance3D in scene.find_children("*","MeshInstance3D",true,false):
+		var mat := part.get_active_material(0) as BaseMaterial3D
+		if mat != null and mat.albedo_texture != null:
+			result = mat.albedo_texture
+			break
+	scene.free()
+	return result
+
+
+static func from_eyes(left: Vector2, right: Vector2, size: Vector2) -> Dictionary:
+	var axis := right - left
+	var height := axis.length() * 3.3
+	var center := (left + right)*0.5 + Vector2(-axis.y,axis.x).normalized()*height*0.09
+	return fit({"x":center.x/size.x,"y":center.y/size.y,"angle":axis.angle(),
+		"scale":height/minf(size.y,size.x/0.76)})
+
+
+static func fit(raw: Variant) -> Dictionary:
+	var source: Dictionary = raw if raw is Dictionary else {}
+	var settings := {"angle":clampf(float(source.get("angle",0)), -0.8,0.8), "mirror":bool(source.get("mirror",false))}
+	for key in ["x","y","scale","strength"]:
+		var value := float(source.get(key, {"x":0.5,"y":0.5,"scale":1.0,"strength":0.82}[key]))
+		settings[key] = clampf(value,0.12,1.6) if key == "scale" else clampf(value,0,1)
+	return settings
+
+
+static func apply_skin(piece: MeshInstance3D, surface: int, original: StandardMaterial3D, dna: Dictionary, tone: Color) -> bool:
+	var id := str(dna.get("face_id",""))
+	if cache_path(id).is_empty():
+		return false
+	var material := piece.get_surface_override_material(surface) as ShaderMaterial
+	if material == null or material.get_meta("portrait_id","") != id:
+		var photo := portrait(id)
+		if photo == null:
+			return false
+		material = ShaderMaterial.new()
+		material.shader = preload("res://shaders/studio_face.gdshader")
+		material.set_meta("portrait_id",id)
+		material.set_shader_parameter("skin",original.albedo_texture)
+		material.set_shader_parameter("portrait",photo)
+		piece.set_surface_override_material(surface,material)
+	var texture := material.get_shader_parameter("portrait") as Texture2D
+	var settings := fit(dna.get("face_fit"))
+	var size := texture.get_size()
+	var crop := Vector2.ONE
+	if FileAccess.file_exists(CACHE + id + ".jpg"):
+		var height := minf(size.y, size.x / 0.76)
+		crop = Vector2(height*0.76,height) / size
+	if settings.mirror:
+		crop.x *= -1
+	material.set_shader_parameter("tint",tone)
+	material.set_shader_parameter("center",Vector2(settings.x,settings.y))
+	material.set_shader_parameter("crop",crop * float(settings.scale))
+	material.set_shader_parameter("amount",settings.strength)
+	material.set_shader_parameter("angle",settings.angle)
+	material.set_shader_parameter("aspect",size.x/size.y)
+	return true
 
 
 static func remove(id: String) -> void:
 	var path := cache_path(id)
-	if not path.is_empty() and FileAccess.file_exists(path):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if path.is_empty():
+		return
+	for file in [path, CACHE + id + ".jpg"]:
+		if FileAccess.file_exists(file):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(file))

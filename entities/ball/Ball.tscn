@@ -3,8 +3,8 @@
 [ext_resource type="Script" path="res://entities/ball/BallController.gd" id="1_ball"]
 
 [sub_resource type="SphereMesh" id="SphereMesh_ball"]
-radius = 0.13
-height = 0.26
+radius = 0.11
+height = 0.22
 radial_segments = 16
 rings = 8
 
@@ -13,7 +13,7 @@ albedo_color = Color(0.96, 0.96, 0.94, 1)
 roughness = 0.35
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_shadow"]
-size = Vector2(0.31, 0.31)
+size = Vector2(0.26, 0.26)
 
 [sub_resource type="Gradient" id="Gradient_shadow"]
 offsets = PackedFloat32Array(0, 0.5, 1)

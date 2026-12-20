@@ -1,5 +1,19 @@
 # SoloKick · Offline roadmap
 
+## 2.9.6 · Studio photos, match pace and full-time report
+
+The full-time report counts shots and ground passes at contact, excludes shootout attempts and resets on rematch. Offline photo alignment uses two eye positions. The two-view service estimates seven Studio controls. Both paths passed save, reload and removal with rendered player fixtures. Physical Android performance and real portrait quality remain unverified.
+
+Godot 4.7.2 offline bot trials used seed 290, equal attributes and alternating kickoff. Each row shows blue–red scores, aggregate shots and blue share of controlled ticks. All six reached match end.
+
+| Format | Blue starts | Red starts | Shots | Blue control |
+|---|---|---|---|---|
+| 5v5 | 6–5 | 7–5 | 49–49 | 48.1% |
+| 7v7 | 0–4 | 1–1 (pens 2–1) | 2–14 | 51.1% |
+| 11v11 | 2–0 | 2–0 | 21–13 | 56.9% |
+
+The first 5v5 trial started before the report change. These pairs are smoke tests. Next, compare turnovers and shot locations by half across starting ends and seeds, prioritizing 7v7 chance creation and 11v11 possession. Keep the 30-pair target below open.
+
 ## 2.9.5 · Player Studio
 
 Open LOOK and choose CREATE LOOK / STUDIO 001 for the active roster slot. Hair, Face, Body, Gear and Kit share the live locker preview. The cap temporarily hides hair. Choosing a haircut removes the cap. Reset look keeps the kit and profile. Face scanning still uses the separate scan-compatible rig.

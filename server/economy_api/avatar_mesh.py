@@ -71,7 +71,23 @@ def build(front, side):
     crop.save(jpeg, format="JPEG", quality=88)
     cheek = pixels[[50, 280, 205, 425]].astype(int)
     tone = np.median(np.asarray(front)[cheek[:, 1], cheek[:, 0]], axis=0).astype(int)
-    return glb(vertices, uv, triangles, jpeg.getvalue()), "#%02X%02X%02X" % tuple(tone)
+    # Translate normalized landmark distances to the rig's positive shape weights.
+    def weight(value, lo, hi):
+        return round(float(np.clip((value - lo) / (hi - lo), 0, 1)), 2)
+
+    def span(i, j):
+        return abs(a[i, 0] - a[j, 0])
+
+    shapes = {
+        "Jaw_Width": weight(span(172, 397), .48, .77),
+        "Eye_Spacing": weight(span(133, 362), .13, .25),
+        "Nose_Width": weight(span(98, 327), .14, .26),
+        "Mouth_Width": weight(span(61, 291), .23, .38),
+        "Chin_Length": weight(abs(a[17, 1] - a[152, 1]), .10, .23),
+        "Nose_Length": weight(abs(b[1, 2] - b[168, 2]), .04, .17),
+        "Forehead_Height": weight(abs(a[10, 1] - a[9, 1]), .23, .38),
+    }
+    return glb(vertices, uv, triangles, jpeg.getvalue()), "#%02X%02X%02X" % tuple(tone), shapes
 
 
 def glb(vertices, uv, triangles, texture):

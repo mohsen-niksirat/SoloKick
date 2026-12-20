@@ -153,7 +153,7 @@ const KitBaker = preload("res://core/KitBaker.gd")
 
 func lobby_profile() -> Dictionary:
 	var profile := EconomyGateway.match_profile().duplicate(true)
-	for field in ["face_id", "pre_scan_tone", "pre_scan_model"]:
+	for field in ["face_id", "face_fit", "pre_scan_studio", "pre_scan_tone", "pre_scan_model"]:
 		profile.appearance.erase(field)
 	profile.kit = EconomyGateway.match_kit()
 	profile.celebration = ProfileManager.inventory.get("celebration", "SiuJump")

@@ -123,7 +123,7 @@ class TestEconomyAPIAuth(unittest.TestCase):
         payload = dict(user_id=uid, front_image_b64=photo("red"), side_image_b64=photo("red"))
         self.assertEqual(self.client.post("/avatar/generate", json=payload, headers=headers).status_code, 422)
         payload["side_image_b64"] = photo("green")
-        with patch("avatar_mesh.build", return_value=(b"glTFdata", "#aa8866")):
+        with patch("avatar_mesh.build", return_value=(b"glTFdata", "#aa8866", {"Jaw_Width": 0.45})):
             job = self.client.post("/avatar/generate", json=payload, headers=headers).json()["job_id"]
         url = f"/avatar/model/{job}?user_id={uid}"
         self.assertEqual(self.client.get(url, headers=headers).content, b"glTFdata")

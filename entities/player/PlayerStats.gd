@@ -25,11 +25,11 @@ func _norm(val: int) -> float:
 
 
 func get_max_speed() -> float:
-	return lerpf(5.2, 8.2, _norm(speed))
+	return lerpf(4.7, 7.4, _norm(speed))
 
 
 func get_sprint_multiplier() -> float:
-	return lerpf(1.22, 1.42, _norm(speed))
+	return lerpf(1.18, 1.34, _norm(speed))
 
 
 func get_kick_power() -> float:

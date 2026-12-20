@@ -68,7 +68,7 @@ func build(venue: int, w: float, l: float, tiers: int) -> void:
 				for floor_id in range(1,int(h/2)):
 					_block(Vector3(side*(half+14.95),floor_id*2,z),Vector3(0.1,0.3,5),Color("80b1ce"),true)
 		elif venue == 2:
-			var rear: float = side*(half+3.0+(tiers-1)*1.55)
+			var rear: float = side*(half+4.4+(tiers-1)*1.55)
 			var roof := 3.8+(tiers-1)*0.85
 			for i in range(7):
 				_block(Vector3(rear,roof/2,(l-5)*(i/6.0-0.5)),Vector3(0.24,roof,0.24),slate)

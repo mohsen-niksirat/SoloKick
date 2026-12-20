@@ -595,7 +595,7 @@ func _check_scenes_instantiate() -> void:
 func _check_scale_and_rig(scene: Variant, ball: Variant) -> void:
 	var model: Node3D = ball.get_node("Mesh/FifaBallModel")
 	var bounds: AABB = model.transform * ball._compute_ball_aabb(model)
-	expect(is_equal_approx(bounds.size[bounds.size.max_axis_index()], 0.26), "classic ball has 26 cm diameter")
+	expect(is_equal_approx(bounds.size[bounds.size.max_axis_index()], 0.22), "classic ball has 22 cm diameter")
 	expect(absf(bounds.position.y + ball.global_position.y) < 0.01, "ball rests on pitch")
 	var player: Variant = scene.human_player
 	var original: Dictionary = player._last_dna.duplicate(true)

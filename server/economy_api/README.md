@@ -47,10 +47,10 @@ For a USB-connected Android development device use `adb reverse tcp:42841 tcp:42
 
 Open Look > AI Face Scan. Use a centered front view and a second photo turned roughly 35 degrees.
 Generate creates a guest account per menu session on first use. The game posts resized images to the loopback service.
-MediaPipe landmarks drive a fitted face surface on the default rig. This prototype does not implement FLAME, HRN, a full skull, or identity matching.
+In 2.9.6 the two-view service returns a cropped portrait and seven estimated shape weights for Studio 001. Adjust the weights in Face and the projection in Photo. For a single photo, use the offline button, then Align eyes and tap the leftmost eye first. This path uses manual alignment on the device and needs no service.
 Input images stay in RAM for processing. Jobs, including the generated texture, expire in five minutes or on service exit.
 Guest accounts remain in the service database. The client stores the GLB under user://avatars until removal or deletion of its profile.
-Use Remove Local Face to revert. Other body models do not display this overlay. The lobby omits the local file identifier.
+Remove local face deletes the cached GLB or offline JPEG and restores the previous facial controls. The lobby excludes the portrait ID, alignment and previous settings. The selected shape weights are part of character appearance.
 
 Run the optional integration check only with a disposable game profile and service database.
-Set SOLOKICK_FACE_TEST=1 and use `godot --headless --path . -s test/face_scan_check.gd -- front.jpg side.jpg` from the project root.
+Set SOLOKICK_FACE_TEST=1 and use a temporary APPDATA folder containing sk29-. Run `godot --headless --path . -s test/face_scan_check.gd -- front.jpg side.jpg` from the project root. Omit side.jpg for the offline check.

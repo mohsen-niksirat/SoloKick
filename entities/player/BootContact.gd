@@ -10,6 +10,7 @@ var forward := Vector3.FORWARD
 
 var arms: Array = []
 var phase := 0.0
+var rest_variation := 0.0
 var brace := 0.0
 var stride := 0.0
 var strike := 0.0
@@ -18,6 +19,7 @@ var enabled_pose := true
 var facing := Vector3.FORWARD
 
 func bind(rig: Skeleton3D) -> void:
+	rest_variation = float(rig.get_instance_id() % 17) / 16.0
 	for names in [["UpperArm_L_4","LowerArm_L_3","Hand_L_2"],["UpperArm_R_7","LowerArm_R_6","Hand_R_5"],
 			["UpperArm_L","LowerArm_L","Hand_L"],["UpperArm_R","LowerArm_R","Hand_R"],
 			["upperarm_l","lowerarm_l","hand_l"],["upperarm_r","lowerarm_r","hand_r"],
@@ -78,11 +80,11 @@ func _balance(rig: Skeleton3D) -> void:
 		var side := -1.0 if i == 0 else 1.0
 		var swing := sin(phase)*stride*side
 		var shoulder := rig.get_bone_global_pose(arm[0]).origin
-		var spread := 0.14 + maxf(0,brace*side)*0.78 + strike*0.95 + lunge*0.65
+		var spread := 0.10 + rest_variation * 0.08 + maxf(0,brace*side)*0.78 + strike*0.95 + lunge*0.65
 		var elbow := shoulder - up + right*spread*side + front*(swing*0.78-side*strike*0.6-lunge*0.5)
-		var blend := clampf(stride+strike+lunge+absf(brace),0,1)
+		var blend := clampf(0.82+strike+lunge+absf(brace),0,1)
 		_aim(rig,arm[0],arm[1],elbow,blend)
-		var forearm := front*(0.55+stride*0.65+swing*0.35) + up*(swing*0.8-0.3) + right*side*spread
+		var forearm := front*(0.10+rest_variation*0.12+stride*0.48+swing*0.22) + up*(swing*0.35-0.65) + right*side*spread
 		_aim(rig,arm[1],arm[2],rig.get_bone_global_pose(arm[1]).origin+forearm,blend)
 	if strike > 0 and not chains.is_empty() and weight < 0.75:
 		var chain: Array = chains[leg]
@@ -104,7 +106,7 @@ func _process_modification() -> void:
 			var elbow := glove + glove_right*side*0.22 - Vector3.UP*0.29
 			_aim(rig_keeper,arm[0],arm[1],rig_keeper.to_local(elbow),0.9)
 			_aim(rig_keeper,arm[1],arm[2],rig_keeper.to_local(glove),0.98)
-	elif enabled_pose and stride+strike+lunge+absf(brace) > 0.01:
+	elif enabled_pose:
 		_balance(get_skeleton())
 	if weight <= 0 or chains.is_empty():
 		return

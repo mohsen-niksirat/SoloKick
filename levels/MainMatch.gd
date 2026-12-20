@@ -575,19 +575,17 @@ func _physics_process(delta: float) -> void:
 			var human_cmd: PlayerCommand = touch_controls.build_player_command(camera_rig)
 			_apply_human_context(human_cmd, human_player)
 			_update_pass_target_highlight(human_cmd.aim_dir)
-			if ball != null and ball.get("owner_player") == human_player:
-				if human_cmd.kick_shoot:
-					human_shots += 1
-					if match_hud != null and match_hud.has_method("set_human_stats"):
-						match_hud.set_human_stats(human_goals_scored, human_shots, human_passes)
-				elif human_cmd.kick_pass:
-					human_passes += 1
-					if match_hud != null and match_hud.has_method("set_human_stats"):
-						match_hud.set_human_stats(human_goals_scored, human_shots, human_passes)
-					if human_passes == 3 and human_player.has_method("ignite_on_fire"):
-						human_player.ignite_on_fire(12.0)
 			if human_player.has_method("apply_command"):
+				var prior_shots: int = human_player.shot_attempts
+				var prior_passes: int = human_player.passes_played
 				human_player.apply_command(human_cmd, delta)
+				if prior_shots != human_player.shot_attempts or prior_passes != human_player.passes_played:
+					human_shots += human_player.shot_attempts - prior_shots
+					human_passes += human_player.passes_played - prior_passes
+					if match_hud != null:
+						match_hud.set_human_stats(human_goals_scored, human_shots, human_passes)
+					if human_passes == 3 and prior_passes != human_player.passes_played:
+						human_player.ignite_on_fire(12.0)
 				if drill and GameManager.drill==2 and not drill.attempt and human_player.shot_attempts>drill.baseline:
 					drill.tick(0)
 
@@ -1182,6 +1180,17 @@ func _on_match_event(text: String, _color: Color) -> void:
 	if (text == "POWER SHOT!" or text == "SKILL DASH!") and AudioManager != null and AudioManager.has_method("vibrate_haptic"):
 		AudioManager.vibrate_haptic(25)
 
+func team_report() -> String:
+	if _is_online or _is_practice:
+		return ""
+	var shots := [0, 0]
+	var passes := [0, 0]
+	for player in all_players:
+		shots[player.team] += player.shot_attempts
+		passes[player.team] += player.passes_played
+	return "BLUE   %d  shots  %d   RED\n%d  passes  %d" % [shots[0], shots[1], passes[0], passes[1]]
+
+
 func get_blue_possession_pct() -> int:
 	var total: float = blue_possession_time + red_possession_time
 	if total < 0.01:
@@ -1195,6 +1204,9 @@ func _on_match_ended(_score_blue: int, _score_red: int) -> void:
 		AudioManager.play_whistle(true)
 
 func _on_play_again() -> void:
+	for player in all_players:
+		player.shot_attempts = 0
+		player.passes_played = 0
 	_kickoff_half = 0
 	if drill:
 		_practice_reset_timer = 0

@@ -778,6 +778,11 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 				ProfileManager.add_credits(50)
 			reward_text += "  —  MAN OF THE MATCH! +50 CR"
 		if reward_label != null:
+			var game := get_tree().current_scene
+			if game != null and game.has_method("team_report"):
+				var report: String = game.team_report()
+				if not report.is_empty():
+					reward_text += "\n" + report
 			reward_label.text = reward_text
 
 	if match_over_panel != null:

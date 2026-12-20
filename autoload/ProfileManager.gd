@@ -410,6 +410,12 @@ func _normalize_appearance(raw: Variant) -> Dictionary:
 	base["custom_model_id"] = str(d.get("custom_model_id", ""))
 	if d.has("studio"):
 		base["studio"] = preload("res://core/PlayerStudio.gd").normalize(d.studio)
+	if not str(d.get("face_id","")).is_empty():
+		base["face_fit"] = preload("res://core/FaceScan.gd").fit(d.get("face_fit"))
+		if d.has("pre_scan_studio"):
+			base["pre_scan_studio"] = preload("res://core/PlayerStudio.gd").normalize(d.pre_scan_studio)
+		if base.custom_model_id == "" and not d.has("face_fit"):
+			base.custom_model_id = preload("res://core/PlayerStudio.gd").MODEL
 	for field in ["face_id", "pre_scan_tone", "pre_scan_model"]:
 		if not str(d.get(field, "")).is_empty():
 			base[field] = str(d[field])

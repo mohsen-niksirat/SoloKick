@@ -42,6 +42,8 @@ static func apply(model: Node3D, dna: Dictionary, team_color: Color, baked: bool
 			var original := piece.mesh.surface_get_material(i) as StandardMaterial3D
 			if original == null or not colors.has(original.resource_name) or (baked and original.resource_name.begins_with("P_")):
 				continue
+			if original.resource_name == "M_Skin" and preload("res://core/FaceScan.gd").apply_skin(piece, i, original, dna, colors.M_Skin):
+				continue
 			var tint := piece.get_surface_override_material(i) as StandardMaterial3D
 			if tint == null:
 				tint = original.duplicate() as StandardMaterial3D

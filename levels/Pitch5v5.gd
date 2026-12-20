@@ -90,7 +90,8 @@ func _build_football_court_stadium() -> void:
 				var c3d := court_inst as Node3D
 				c3d.rotation.y = PI * 0.5
 				var scale_z: float = (_pitch_l / 40.0) * 1.42
-				var scale_x: float = (_pitch_w / 24.0) * 1.28
+				# Clear the asymmetric stand and canopy on the near touchline.
+				var scale_x: float = (_pitch_w / 24.0) * 1.64
 				c3d.scale = Vector3(scale_z, 1.0, scale_x)
 				c3d.position = Vector3(0.0, -0.10, 0.0)
 			_optimize_court_materials(court_inst)

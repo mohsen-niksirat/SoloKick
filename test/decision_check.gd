@@ -70,6 +70,7 @@ func run() -> void:
 		game.human_player = null
 		gm.current_half = 4
 		gm.is_penalty_shootout = true
+		var before: String = game.team_report()
 		game._setup_penalty_round()
 		var kicker := -1
 		for tick in 6000:
@@ -81,6 +82,8 @@ func run() -> void:
 				var keeper: Variant = game.red_players[0] if kicker==0 else game.blue_players[0]
 				check(absf(keeper.position.z-goal_z)<1 and absf(goal_z-game.ball.position.z)<=11.01,"spot and keeper placement")
 			await physics_frame
+		check(game.team_report() == before, "shootout excluded from match report")
+		check(game.match_hud.reward_label.text.contains(before), "report displayed")
 		check(finished and gm.penalties_blue!=gm.penalties_red,"decisive shootout")
 		game.ball.kick(Vector3.FORWARD*25,game.blue_players.back(),true)
 		check(game.ball._power_flash_timer>0,"power flash")

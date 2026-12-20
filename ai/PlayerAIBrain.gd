@@ -301,7 +301,7 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 		if t >= 0 and absf(at_goal)<MatchRules.GOAL_WIDTH*0.55:
 			var x := clampf(ball_pos.x+v.x*t,-2.65,2.65)
 			var height := maxf(BallController.BALL_RADIUS,ball_pos.y+v.y*t+0.5*BallController.GRAVITY*t*t)
-			if t < 0.40 and height < 2.8:
+			if t < 0.50 and height < 2.8:
 				if absf(x-my_pos.x)>0.72:
 					player_ref.trigger_gk_dive(x,height)
 				elif height>1.78:

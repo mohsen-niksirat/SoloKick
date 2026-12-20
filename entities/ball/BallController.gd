@@ -2,7 +2,7 @@ class_name BallController
 extends Node3D
 
 const GRAVITY: float = -18.0
-const BALL_RADIUS: float = 0.13
+const BALL_RADIUS: float = 0.11
 const GROUND_FRICTION: float = 2.6
 const AIR_DRAG: float = 0.25
 const BOUNCE_DAMPING: float = 0.58

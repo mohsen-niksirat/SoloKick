@@ -244,7 +244,7 @@ func _setup_face_scan_modal() -> void:
 	_face_scan_panel.add_child(vbox)
 
 	var title: Label = Label.new()
-	title.text = "AI FACE SCAN (2-PHOTO)"
+	title.text = "STUDIO 001  /  FACE PHOTO"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", Color(0.28, 0.90, 1.0, 1.0))
@@ -268,6 +268,7 @@ func _setup_face_scan_modal() -> void:
 	_fs_front_lbl.clip_text = true
 	front_row.add_child(_fs_front_lbl)
 	vbox.add_child(front_row)
+	_studio_button(vbox,"USE FRONT PHOTO  /  OFFLINE",_use_front_photo)
 
 	var side_row: HBoxContainer = HBoxContainer.new()
 	side_row.add_theme_constant_override("separation", 8)
@@ -291,7 +292,7 @@ func _setup_face_scan_modal() -> void:
 	_fs_status_lbl = Label.new()
 	_fs_status_lbl.custom_minimum_size = Vector2(420, 44)
 	_fs_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_fs_status_lbl.text = "Front + 35° side view. Generate sends both to localhost:42841 using a guest account. Default body only."
+	_fs_status_lbl.text = "One photo stays on this device. For automatic fitting, select a second view at 35° and run the service on localhost:42841."
 	_scan.progress.connect(func(message: String): _fs_status_lbl.text = message)
 	_fs_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_fs_status_lbl.add_theme_font_size_override("font_size", 13)
@@ -300,7 +301,7 @@ func _setup_face_scan_modal() -> void:
 
 	var gen_btn: Button = Button.new()
 	_scan_button = gen_btn
-	gen_btn.text = "GENERATE ON LOCAL SERVER"
+	gen_btn.text = "FIT TWO PHOTOS  /  LOCAL SERVER"
 	gen_btn.custom_minimum_size = Vector2(0, 42)
 	gen_btn.focus_mode = Control.FOCUS_NONE
 	_style_cta_button(gen_btn, Color(0.12, 0.68, 0.42, 1.0), Color(0.18, 0.82, 0.50, 1.0))
@@ -352,17 +353,120 @@ func _on_generate_face_avatar() -> void:
 		FaceScan.remove(result.face_id)
 		_fs_status_lbl.text = "Scan cancelled."
 		return
+	_install_face(result)
+
+
+func _use_front_photo() -> void:
+	if _scan.busy:
+		return
+	var result := FaceScan.local_photo(_fs_front_path)
+	if not result.get("ok",false):
+		_fs_status_lbl.text = result.reason
+		return
+	_install_face(result)
+
+
+func _install_face(result: Dictionary) -> void:
+	var profile := ProfileManager.get_active_profile()
 	var old: Dictionary = profile.appearance
 	var previous_id: String = old.get("face_id", "")
+	var before := Studio.normalize(old.get("pre_scan_studio",old.get("studio")))
+	var look := Studio.normalize(old.get("studio"))
+	for key in Studio.FACE:
+		if result.get("shapes",{}).has(key):
+			look[key] = result.shapes[key]
+	var fit := FaceScan.fit({})
+	if result.get("photo",false):
+		fit.scale = 0.68
+	if not EconomyGateway.buy_or_equip_skin("studio_001"):
+		FaceScan.remove(result.face_id)
+		_fs_status_lbl.text = "Switch to an offline player to use Studio."
+		return
 	ProfileManager.update_active_appearance({
-		"face_id": result.face_id, "skin_tone": result.skin_tone, "custom_model_id": "",
-		"pre_scan_tone": old.skin_tone if previous_id.is_empty() else old.get("pre_scan_tone", old.skin_tone),
-		"pre_scan_model": old.custom_model_id if previous_id.is_empty() else old.get("pre_scan_model", ""),
+		"face_id":result.face_id, "skin_tone":result.get("skin_tone",old.skin_tone),
+		"face_fit":fit, "studio":look, "pre_scan_studio":before,
+		"pre_scan_tone":old.get("pre_scan_tone",old.skin_tone),
+		"pre_scan_model":old.custom_model_id if previous_id.is_empty() else old.get("pre_scan_model",""),
 	})
 	FaceScan.remove(previous_id)
 	_clear_scan_paths()
+	_face_scan_panel.hide()
+	_active_right_tab = 1
+	_studio_page = "Photo"
 	_refresh_ui()
-	_fs_status_lbl.text = "Face applied to the default player."
+	customize_box.get_parent().set_deferred("scroll_vertical",0)
+
+
+func _fit_value(value: float, key: String, dna: Dictionary) -> void:
+	dna.face_fit[key] = value
+	_save_appearance(dna)
+
+
+func _align_eyes(dna: Dictionary) -> void:
+	var photo := FaceScan.portrait(dna.face_id)
+	if photo == null:
+		return
+	var popup := PopupPanel.new()
+	add_child(popup)
+	popup.popup_hide.connect(popup.queue_free)
+	var column := VBoxContainer.new()
+	popup.add_child(column)
+	var hint := Label.new()
+	hint.text = "Tap the eye on the left, then the right"
+	column.add_child(hint)
+	var view := TextureRect.new()
+	view.texture = photo
+	view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	view.custom_minimum_size = Vector2(460,440)
+	view.mouse_filter = Control.MOUSE_FILTER_STOP
+	column.add_child(view)
+	var points: Array[Vector2] = []
+	view.gui_input.connect(func(event: InputEvent):
+		if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed):
+			return
+		var size_px := photo.get_size()
+		var factor := minf(view.size.x/size_px.x,view.size.y/size_px.y)
+		var pos: Vector2 = (event.position - (view.size-size_px*factor)*0.5)/factor
+		if not Rect2(Vector2.ZERO,size_px).has_point(pos):
+			return
+		if points.is_empty():
+			points.append(pos)
+			hint.text = "Now tap the eye on the right"
+			return
+		if pos.x <= points[0].x + 4:
+			points.clear()
+			hint.text = "Try again from left to right"
+			return
+		dna.face_fit = FaceScan.from_eyes(points[0],pos,size_px)
+		_save_appearance(dna)
+		popup.hide()
+		_studio_redraw()
+	)
+	popup.popup_centered()
+
+func _photo_controls(dna: Dictionary) -> void:
+	if str(dna.get("face_id","")).is_empty():
+		return
+	dna.face_fit = FaceScan.fit(dna.get("face_fit"))
+	_studio_button(customize_box,"Align eyes on photo",_align_eyes.bind(dna))
+	var mirror := CheckButton.new()
+	mirror.text = "Mirror photo"
+	mirror.button_pressed = dna.face_fit.mirror
+	mirror.toggled.connect(func(enabled: bool):
+		dna.face_fit.mirror = enabled
+		_save_appearance(dna)
+	)
+	customize_box.add_child(mirror)
+	for key in ["strength","scale","x","y"]:
+		var title := str({"strength":"Blend","scale":"Crop size","x":"Horizontal","y":"Vertical"}[key])
+		_add_slider_row(title,0.12 if key=="scale" else 0.0,1.6 if key=="scale" else 1.0,0.01,dna.face_fit[key],_fit_value.bind(key,dna))
+	_studio_button(customize_box,"Reset alignment",func():
+		dna.face_fit = FaceScan.fit({})
+		_save_appearance(dna)
+		_studio_redraw()
+	)
+	_studio_button(customize_box,"Remove local face",_remove_scan)
 
 
 func _clear_scan_paths() -> void:
@@ -376,10 +480,14 @@ func _remove_scan() -> void:
 	if _scan.busy:
 		return
 	var data: Dictionary = ProfileManager.get_active_profile().appearance
+	var look := Studio.normalize(data.get("studio"))
+	if data.has("pre_scan_studio"):
+		for key in Studio.FACE:
+			look[key] = data.pre_scan_studio.get(key,0.0)
 	FaceScan.remove(data.get("face_id", ""))
 	if not str(data.get("face_id", "")).is_empty():
 		ProfileManager.update_active_appearance({
-			"face_id": "", "skin_tone": data.get("pre_scan_tone", data.skin_tone),
+			"face_id": "", "studio":look, "skin_tone": data.get("pre_scan_tone", data.skin_tone),
 			"custom_model_id": data.custom_model_id if data.custom_model_id != "" else data.get("pre_scan_model", ""),
 			"pre_scan_tone": "", "pre_scan_model": "",
 		})
@@ -1750,7 +1858,7 @@ func _rebuild_market_ui(profile: Dictionary) -> void:
 		_market_box.add_child(sell_row)
 
 const Studio = preload("res://core/PlayerStudio.gd")
-const STUDIO_PAGES: Array[String] = ["Hair", "Face", "Body", "Gear", "Kit"]
+const STUDIO_PAGES: Array[String] = ["Hair", "Face", "Body", "Gear", "Kit", "Photo"]
 var _studio_page := "Hair"
 var _studio_camera: Camera3D
 var _studio_active := false
@@ -1760,7 +1868,7 @@ var _drag_appearance := false
 func _studio_view() -> void:
 	if not is_instance_valid(_studio_camera):
 		return
-	var close := _studio_active and _active_right_tab == 1 and _studio_page in ["Hair", "Face"]
+	var close := _studio_active and _active_right_tab == 1 and _studio_page in ["Hair", "Face", "Photo"]
 	if close:
 		var height := float(ProfileManager.get_active_profile().appearance.get("height_scale", 1.0))
 		_studio_camera.position = Vector3(0, 1.56 * height, 1.09)
@@ -1813,6 +1921,9 @@ func _studio_controls(dna: Dictionary) -> void:
 		_studio_page = page
 		_studio_redraw()
 	)
+	if _studio_page == "Photo":
+		_photo_controls(dna)
+		return
 	var tools := HBoxContainer.new()
 	customize_box.add_child(tools)
 	_studio_button(tools, "Shuffle", func():
@@ -1885,16 +1996,17 @@ func _rebuild_customize_ui(profile: Dictionary) -> void:
 	var scan_btn: Button = Button.new()
 	scan_btn.custom_minimum_size = Vector2(0, 32)
 	scan_btn.focus_mode = Control.FOCUS_NONE
-	scan_btn.text = "📸 AI FACE SCAN (2-PHOTO)"
+	scan_btn.text = "FACE PHOTO  /  SCAN"
 	_style_cta_button(scan_btn, Color(0.12, 0.48, 0.82, 1.0), Color(0.18, 0.60, 0.96, 1.0))
 	scan_btn.pressed.connect(func():
 		if _face_scan_panel != null:
+			_fs_status_lbl.text = "Front photo stays on device. Two-photo fit sends both views to localhost:42841. Use a 35° side view."
 			_face_scan_panel.visible = true
 	)
 	_studio_active = profile.get("appearance", {}).get("custom_model_id", "") == Studio.MODEL
 	if not _studio_active and not EconomyGateway.is_server_mode():
 		_studio_button(customize_box, "CREATE LOOK   /   STUDIO 001", _studio_equip)
-	if not _studio_active or _studio_page == "Kit":
+	if not _studio_active or _studio_page in ["Face", "Photo"]:
 		customize_box.add_child(scan_btn)
 	else:
 		scan_btn.free()
