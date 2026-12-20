@@ -171,6 +171,9 @@ func _close_top_modal() -> void:
 	if not is_node_ready() or now - _last_back_ms < 180:
 		return
 	_last_back_ms = now
+	if has_node("HudEditor"):
+		get_node("HudEditor").queue_free()
+		return
 	if has_node("SeasonHub"):
 		get_node("SeasonHub").queue_free()
 		return
@@ -830,9 +833,9 @@ func _setup_settings_modal() -> void:
 	_settings_panel.visible = false
 	_settings_panel.set_anchors_preset(Control.PRESET_CENTER)
 	_settings_panel.offset_left = -220.0
-	_settings_panel.offset_top = -170.0
+	_settings_panel.offset_top = -310.0
 	_settings_panel.offset_right = 220.0
-	_settings_panel.offset_bottom = 170.0
+	_settings_panel.offset_bottom = 310.0
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = Color(0.04, 0.09, 0.14, 0.96)
 	sb.border_color = Color(0.32, 0.95, 0.62, 0.7)
@@ -942,6 +945,16 @@ func _setup_settings_modal() -> void:
 	sens_row.add_child(sn_slider)
 	vbox.add_child(sens_row)
 
+	var edit_hud := Button.new()
+	edit_hud.text = "EDIT HUD"
+	edit_hud.custom_minimum_size.y = 42
+	edit_hud.pressed.connect(func():
+		if not has_node("HudEditor"):
+			var editor := preload("res://ui/HudEditor.gd").new()
+			editor.name = "HudEditor"
+			add_child(editor)
+	)
+	vbox.add_child(edit_hud)
 	var reset_tl_btn: Button = Button.new()
 	reset_tl_btn.custom_minimum_size = Vector2(0, 36)
 	reset_tl_btn.focus_mode = Control.FOCUS_NONE

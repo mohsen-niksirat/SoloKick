@@ -667,11 +667,11 @@ func _check_patch(scene: Variant, ball: Variant) -> void:
 	var next_cmd: Variant = scene._dict_to_command(packet)
 	expect(not next_cmd.kick_cross and is_equal_approx(next_cmd.move_dir.x, 0.6), "consume cross once and retain movement")
 	var touch: Variant = scene.touch_controls
-	var group: Control = touch.get_node("Root/ActionButtons")
-	var old_scale := group.scale
-	group.scale = Vector2.ONE * 1.35
-	expect(root.get_visible_rect().encloses(touch.shoot_btn.get_global_rect()), "large touch buttons stay onscreen")
-	group.scale = old_scale
+	var original: Dictionary = touch.layout.duplicate(true)
+	touch.apply_layout({"button_scale":1.35})
+	for button in [touch.shoot_btn,touch.pass_btn,touch.cross_btn,touch.tackle_btn]:
+		expect(is_equal_approx(button.scale.x,1.35) and root.get_visible_rect().encloses(button.get_global_rect()), "large %s stays onscreen" % button.name)
+	touch.apply_layout(original)
 	var finger := InputEventScreenTouch.new()
 	finger.pressed = true
 	finger.position = Vector2(80, 200)

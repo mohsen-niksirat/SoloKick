@@ -173,6 +173,8 @@ func _normalize_settings(raw: Variant) -> Dictionary:
 		var tld: Dictionary = tl_raw
 		tl["button_scale"] = clampf(float(tld.get("button_scale", 1.0)), 0.75, 1.35)
 		tl["joystick_sensitivity"] = clampf(float(tld.get("joystick_sensitivity", 1.0)), 0.7, 1.5)
+		tl["fixed"] = bool(tld.get("fixed",false))
+		tl["opacity"] = clampf(float(tld.get("opacity",1.0)),0.3,1.0)
 		var off_raw: Variant = tld.get("offsets", {})
 		tl["offsets"] = off_raw.duplicate(true) if typeof(off_raw) == TYPE_DICTIONARY else {}
 	base["touch_layout"] = tl

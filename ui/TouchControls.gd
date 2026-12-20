@@ -126,7 +126,7 @@ func _ready() -> void:
 	_apply_touch_layout()
 
 	if joystick_base != null:
-		joystick_base.visible = false
+		joystick_base.visible = fixed_stick
 
 	# On touchscreens, disable Button mouse_filter so Godot's single-focus Button state
 	# never steals or drops multi-touch fingers; we track each finger index in _input().
@@ -152,6 +152,48 @@ func _ready() -> void:
 		if cross_btn != null:
 			cross_btn.button_down.connect(func(): _queued_cross = true)
 
+var fixed_stick := false
+var layout: Dictionary
+const DEFAULT_CENTERS := [Vector2(93,93),Vector2(238,82),Vector2(192,220),Vector2(310,200)]
+
+func controls() -> Array:
+	return [shoot_btn,pass_btn,tackle_btn,cross_btn,joystick_base]
+
+func place(index: int, center: Vector2) -> void:
+	var item: Control = controls()[index]
+	var screen := get_viewport().get_visible_rect().size
+	var edge := item.size * item.scale * 0.5 + Vector2(14,14)
+	center.x = clampf(center.x,edge.x,screen.x-edge.x)
+	center.y = clampf(center.y,edge.y+112,screen.y-edge.y)
+	item.global_position += center - item.get_global_rect().get_center()
+	if index == 0:
+		shot_power_bar.global_position += center - Vector2(0,edge.y+1) - shot_power_bar.get_global_rect().get_center()
+	elif index == 4:
+		_joystick_origin = center
+
+func apply_layout(settings: Dictionary) -> void:
+	layout = settings
+	fixed_stick = settings.get("fixed",false)
+	var factor := clampf(float(settings.get("button_scale",1.0)),0.75,1.35)
+	var screen := get_viewport().get_visible_rect().size
+	var items := controls()
+	for i in items.size():
+		var item: Control = items[i]
+		item.pivot_offset = item.size*0.5
+		item.scale = Vector2.ONE * (factor if i < 4 else 1.0)
+		item.modulate.a = clampf(settings.get("opacity",1.0),0.3,1.0)
+		var center: Vector2 = screen - DEFAULT_CENTERS[i]*factor if i<4 else Vector2(158,screen.y-190)
+		var xy: Variant = settings.get("offsets",{}).get(str(i))
+		if xy is Array and xy.size()==2 and (xy[0] is float or xy[0] is int):
+			if xy[1] is float or xy[1] is int:
+				center = Vector2(xy[0],xy[1])*screen
+		place(i,center)
+	joystick_base.visible = fixed_stick
+
+func _resize_controls() -> void:
+	reset_input()
+	apply_layout(layout)
+
 func _apply_touch_layout() -> void:
 	if ProfileManager == null:
 		return
@@ -161,12 +203,9 @@ func _apply_touch_layout() -> void:
 	var tl: Variant = st.get("touch_layout", {})
 	if not (tl is Dictionary):
 		return
-	var btn_scale: float = clampf(float(tl.get("button_scale", 1.0)), 0.75, 1.35)
 	_joystick_sensitivity = clampf(float(tl.get("joystick_sensitivity", 1.0)), 0.7, 1.5)
-	var action_grp: Control = get_node_or_null("Root/ActionButtons") as Control
-	if action_grp != null:
-		action_grp.pivot_offset = action_grp.size
-		action_grp.scale = Vector2(btn_scale, btn_scale)
+	apply_layout(tl)
+	get_viewport().size_changed.connect(_resize_controls)
 
 func _process(delta: float) -> void:
 	_update_guide(delta)
@@ -308,9 +347,10 @@ func _input(event: InputEvent) -> void:
 				return
 			# 2. Left half of screen -> floating dynamic joystick
 			var half_width: float = get_viewport().get_visible_rect().size.x * 0.5
-			if _joystick_touch_index == -1 and pos.x < half_width:
+			if _joystick_touch_index == -1 and (joystick_base.get_global_rect().grow(28).has_point(pos) if fixed_stick else pos.x < half_width):
 				_joystick_touch_index = touch_ev.index
-				_joystick_origin = pos
+				if not fixed_stick:
+					_joystick_origin = pos
 				if joystick_base != null:
 					joystick_base.position = _joystick_origin - (joystick_base.size * 0.5)
 					joystick_base.visible = true
@@ -378,7 +418,7 @@ func _reset_joystick() -> void:
 	_touch_move_dir = Vector2.ZERO
 	_auto_sprint = false
 	if joystick_base != null:
-		joystick_base.visible = false
+		joystick_base.visible = fixed_stick
 	if joystick_base != null and joystick_knob != null:
 		joystick_knob.position = (joystick_base.size * 0.5) - (joystick_knob.size * 0.5)
 		joystick_knob.add_theme_stylebox_override("panel", _knob_style_normal)

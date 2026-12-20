@@ -43,6 +43,8 @@ var _net_match_ended_emitted: bool = false
 
 
 func _ready() -> void:
+	if OS.has_feature("android"):
+		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	get_tree().set_auto_accept_quit(false)
 	EventBus.goal_scored.connect(register_goal)
 

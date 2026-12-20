@@ -1,5 +1,15 @@
 # SoloKick · Offline roadmap
 
+## 2.9.9 · Touch layout and landscape rotation
+
+Settings > Edit HUD previews the match controls. Drag the four action buttons and stick, select fixed or floating, adjust opacity, and save or cancel. Centers are saved as viewport fractions. Size and sensitivity remain in Settings. Android follows both landscape directions.
+
+On the 22101320G the 2.9.9 debug build (25) kept the previous profile. The user confirmed rotation and Android reported reverse landscape. Dragging, opacity and cancelling were checked on device. An actual replay behind the goal showed the ball and keeper without an obstructing net. Local checks passed for HUD save and reuse, simultaneous stick and shot, four locales, six input checks, 28 replay checks and 170 general checks. Some headless runs reported outstanding ObjectDB instances on exit.
+
+Paired starts used trials 71 and 72 with each opening side, at 600 and 2700 ticks per trial. Shot totals blue/red for 5v5, 7v7 and 11v11 were 6/0, 0/0, 0/0 at the short limit and 10/5, 4/2, 5/4 at the longer limit. These are 24 partial trials with repeated openings. Use full matches for balance conclusions.
+
+Reward review found base credits of 150/80/40 for win/draw/loss plus 30 per human goal. With equal results, 30-second halves yield four times the base credits per regulation minute of two-minute halves. Longer games allow more goal bonuses. Keep existing payouts pending a broader sample of human scoring. Next offline work should measure rewards per minute, test full matches and check saved layouts across screen sizes.
+
 ## 2.9.8 · Interactive goal replay and match duration
 
 Offline regulation goals have a six-second rolling buffer at 20 Hz. Playback interpolates recorded transforms and restores animation time and boot targets. Drag to pause and seek, step by sample or second, switch rates, loop, select either team's player, orbit or zoom. Continue and Android Back resume the post-goal sequence. Saved goals keep the existing overhead archive format. Golden-goal match end, shootouts, training and online sessions bypass the viewer.
