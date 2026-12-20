@@ -1,6 +1,14 @@
 extends Node
 
 const HALF_DURATION: float = 120.0
+var offline_half_seconds := 120
+var replay_active := false
+
+func half_seconds() -> float:
+	if NetworkManager.is_online() or is_boss_duel or is_practice_mode:
+		return HALF_DURATION
+	return float(clampi(offline_half_seconds, 30, 2700))
+
 const OVERTIME_DURATION: float = 30.0
 const TOTAL_HALVES: int = 2
 const KICKOFF_DELAY: float = 2.0
@@ -52,6 +60,8 @@ func _process(delta: float) -> void:
 		return
 
 	if _goal_cooldown:
+		if replay_active:
+			return
 		_kickoff_timer -= delta
 		if _kickoff_timer <= 0.0:
 			_goal_cooldown = false
@@ -65,7 +75,7 @@ func _process(delta: float) -> void:
 	if match_time_left <= 0.0:
 		if current_half < TOTAL_HALVES:
 			current_half += 1
-			match_time_left = HALF_DURATION
+			match_time_left = half_seconds()
 			EventBus.match_time_updated.emit(match_time_left, current_half)
 			EventBus.kickoff_reset.emit()
 		elif current_half == TOTAL_HALVES and score_blue == score_red:
@@ -97,9 +107,10 @@ func _process(delta: float) -> void:
 
 
 func start_match() -> void:
+	replay_active = false
 	score_blue = 0
 	score_red = 0
-	match_time_left = 60.0 if is_boss_duel else HALF_DURATION
+	match_time_left = 60.0 if is_boss_duel else half_seconds()
 	current_half = 2 if is_boss_duel else 1
 	is_match_active = true
 	is_penalty_shootout = false
@@ -141,13 +152,16 @@ func register_goal(scoring_team: int) -> void:
 
 func extend_goal_pause(duration: float) -> void:
 	if _goal_cooldown:
+		if replay_active:
+			return
 		_kickoff_timer = maxf(_kickoff_timer, duration)
 
 
 func reset_match() -> void:
+	replay_active = false
 	score_blue = 0
 	score_red = 0
-	match_time_left = HALF_DURATION
+	match_time_left = half_seconds()
 	current_half = 1
 	is_match_active = false
 	is_penalty_shootout = false

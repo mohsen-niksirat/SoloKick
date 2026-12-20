@@ -46,9 +46,7 @@ var _p_hap_btn: Button = null
 var _p_perf_btn: Button = null
 var _fps_label: Label = null
 var _fps_timer: float = 0.0
-var _replay_bar: HBoxContainer = null
-var _replay_save_btn: Button = null
-var _pending_replay_data: Dictionary = {}
+var _replay_bar: Variant
 
 class MinimapControl extends Control:
 	var hud: MatchHUD = null
@@ -422,45 +420,18 @@ func _setup_minimap_stamina_pause() -> void:
 	_fps_label.text = "FPS: 60"
 	root_ctrl.add_child(_fps_label)
 
-	# 6. Instant Replay Controls (bottom-center: SKIP REPLAY >> & SAVE GOAL)
-	_replay_bar = HBoxContainer.new()
-	_replay_bar.name = "ReplayBar"
-	_replay_bar.visible = false
-	_replay_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_replay_bar.offset_left = -190.0
-	_replay_bar.offset_top = -76.0
-	_replay_bar.offset_right = 190.0
-	_replay_bar.offset_bottom = -28.0
-	_replay_bar.add_theme_constant_override("separation", 14)
-	_replay_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-
-	_replay_save_btn = Button.new()
-	_replay_save_btn.custom_minimum_size = Vector2(160, 42)
-	_replay_save_btn.focus_mode = Control.FOCUS_NONE
-	_replay_save_btn.text = "💾 SAVE GOAL"
-	_replay_save_btn.pressed.connect(func():
-		if ProfileManager != null and ProfileManager.has_method("save_goal_replay") and not _pending_replay_data.is_empty():
-			ProfileManager.save_goal_replay(_pending_replay_data)
-			_replay_save_btn.text = "SAVED!"
-			_replay_save_btn.disabled = true
-	)
-	_replay_bar.add_child(_replay_save_btn)
-
-	var skip_btn: Button = Button.new()
-	skip_btn.custom_minimum_size = Vector2(160, 42)
-	skip_btn.focus_mode = Control.FOCUS_NONE
-	skip_btn.text = "SKIP REPLAY >>"
-	skip_btn.pressed.connect(func(): replay_skip_pressed.emit())
-	_replay_bar.add_child(skip_btn)
-	root_ctrl.add_child(_replay_bar)
+	_replay_bar = preload("res://ui/ReplayBar.gd").new()
+	add_child(_replay_bar)
+	_replay_bar.hide()
 
 func show_replay_controls(show: bool, replay_data: Dictionary = {}) -> void:
-	_pending_replay_data = replay_data
-	if _replay_bar != null:
-		_replay_bar.visible = show
-	if _replay_save_btn != null:
-		_replay_save_btn.text = "💾 SAVE GOAL"
-		_replay_save_btn.disabled = false
+	$Root.visible = not show
+	_replay_bar.visible = show
+	if show:
+		_replay_bar.begin(get_tree().current_scene,replay_data)
+	else:
+		hide_banner()
+		_replay_bar.release_clip()
 
 func _refresh_pause_settings_ui() -> void:
 	if ProfileManager == null:
@@ -484,6 +455,9 @@ func _handle_back() -> void:
 	if now - _last_back_ms < 180:
 		return
 	_last_back_ms = now
+	if GameManager.replay_active:
+		replay_skip_pressed.emit()
+		return
 	if has_node("TeamSheet"):
 		get_node("TeamSheet").close()
 		return
@@ -532,6 +506,8 @@ func _refresh_tactic_btn() -> void:
 	_tactic_btn.add_theme_stylebox_override("pressed", sb)
 
 func _toggle_pause() -> void:
+	if GameManager.replay_active:
+		return
 	if match_over_panel != null and match_over_panel.visible:
 		return
 	var next_paused: bool = not get_tree().paused

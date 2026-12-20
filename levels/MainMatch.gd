@@ -48,11 +48,10 @@ var _celebrating_player: PlayerController
 var _replay_rec_timer: float = 0.0
 var _is_playing_replay: bool = false
 var _replay_playback_frames: Array = []
-var _replay_playback_idx: int = 0
-var _replay_playback_timer: float = 0.0
-var _replay_saved_cam_mode: int = 0
+const Replay = preload("res://core/GoalReplay.gd")
+var replay: Replay
 const REPLAY_SAMPLE_INTERVAL: float = 0.05 # 20 Hz
-const REPLAY_MAX_FRAMES: int = 50 # 2.5 seconds
+const REPLAY_MAX_FRAMES: int = 121 # six seconds including the final sample
 
 var _is_online: bool = false
 var _is_server: bool = true
@@ -488,7 +487,7 @@ var metrics := Metrics.new()
 var metrics_tick := 0
 
 func _physics_process(delta: float) -> void:
-	if not _is_online and not _is_practice and is_instance_valid(ball):
+	if not _is_online and not _is_practice and is_instance_valid(ball) and not _goal_celebration_active:
 		metrics_tick += 1
 		metrics.sample(self,GameManager,metrics_tick)
 	if restart_left>0:
@@ -521,7 +520,6 @@ func _physics_process(delta: float) -> void:
 
 	# Multi-Angle Instant Replay playback
 	if _is_playing_replay:
-		_process_replay_playback(delta)
 		return
 
 	# Freeze all human & AI movement during goal celebration (scorer still plays celebration anim)
@@ -531,7 +529,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	# Record 20 Hz replay ring buffer during active offline play
-	if not _is_online and not _is_practice and not _countdown_active:
+	if not _is_online and not _is_practice and not _countdown_active and GameManager.is_match_active and not GameManager.is_penalty_shootout:
 		_replay_rec_timer += delta
 		if _replay_rec_timer >= REPLAY_SAMPLE_INTERVAL:
 			_replay_rec_timer = 0.0
@@ -930,6 +928,7 @@ func _process_penalty_shootout(delta: float) -> void:
 				_setup_penalty_round()
 
 func _exit_tree() -> void:
+	GameManager.replay_active = false
 	if _previous_format != 0:
 		GameManager.team_size = _previous_format
 		GameManager.ai_difficulty = _previous_difficulty
@@ -968,7 +967,7 @@ func _on_goal_scored(scoring_team: int) -> void:
 					var slot := int(scorer.net_slot_id)
 					var style := str(NetworkManager.slot_profiles.get(slot, {}).get("celebration", "SiuJump"))
 					NetworkManager.receive_celebration.rpc(slot, style)
-			elif not _is_practice and _replay_buffer.size() >= 6:
+			elif not _is_practice and GameManager.is_match_active and _replay_buffer.size() >= 6:
 				_celebrating_player = scorer
 			else:
 				scorer.trigger_celebration(1.4)
@@ -982,9 +981,8 @@ func _on_goal_scored(scoring_team: int) -> void:
 				EventBus.match_event.emit("⚡ %d KM/H ROCKET!" % kmh, Color(1.0, 0.72, 0.15))
 			else:
 				EventBus.match_event.emit("⚽ %d KM/H FINISH!" % kmh, Color(0.32, 0.95, 0.62))
-	if not _is_online and not _is_practice and _replay_buffer.size() >= 6:
+	if not _is_online and not _is_practice and GameManager.is_match_active and _replay_buffer.size() >= 6:
 		_start_goal_replay(scoring_team)
-		GameManager.extend_goal_pause((_replay_playback_frames.size() + 1) * REPLAY_SAMPLE_INTERVAL + 1.5)
 	if scoring_team == MatchRules.TEAM_BLUE and ball != null and human_player != null:
 		if ball.get("last_touch_player") == human_player:
 			human_goals_scored += 1
@@ -1000,16 +998,7 @@ func _on_goal_scored(scoring_team: int) -> void:
 		_practice_reset_timer = 1.1
 
 func _record_replay_frame() -> void:
-	var p_pos: Array = []
-	for p in all_players:
-		if p != null and is_instance_valid(p):
-			p_pos.append(p.global_position)
-		else:
-			p_pos.append(Vector3.ZERO)
-	_replay_buffer.append({
-		"b": ball.global_position if ball != null else Vector3.ZERO,
-		"p": p_pos
-	})
+	_replay_buffer.append(Replay.capture(self))
 	if _replay_buffer.size() > REPLAY_MAX_FRAMES:
 		_replay_buffer.pop_front()
 
@@ -1017,7 +1006,8 @@ func bookmark_frames() -> Array:
 	var samples := []
 	for frame in _replay_playback_frames:
 		var points := [roundi(frame.b.x*100),roundi(frame.b.z*100)]
-		for pos in frame.p:
+		for actor in frame.actors:
+			var pos: Vector3 = actor[0].origin
 			points.append(roundi(pos.x*100))
 			points.append(roundi(pos.z*100))
 		samples.append(points)
@@ -1028,12 +1018,9 @@ func _start_goal_replay(scoring_team: int) -> void:
 	_is_playing_replay = true
 	_record_replay_frame()
 	_replay_playback_frames = _replay_buffer.duplicate()
-	ball.set_physics_process(false)
-	_replay_playback_idx = 0
-	_replay_playback_timer = 0.0
-	if camera_rig != null:
-		_replay_saved_cam_mode = int(camera_rig.current_mode)
-		camera_rig.current_mode = CameraRig.CameraMode.BROADCAST
+	GameManager.replay_active = true
+	replay = Replay.new()
+	replay.start(self,_replay_playback_frames,REPLAY_SAMPLE_INTERVAL)
 	if match_hud != null and match_hud.has_method("show_replay_controls"):
 		var rdata: Dictionary = {
 			"scoring_team": scoring_team,
@@ -1046,36 +1033,30 @@ func _start_goal_replay(scoring_team: int) -> void:
 		}
 		match_hud.show_replay_controls(true, rdata)
 
-func _process_replay_playback(delta: float) -> void:
-	_replay_playback_timer += delta
-	if _replay_playback_timer >= REPLAY_SAMPLE_INTERVAL:
-		_replay_playback_timer -= REPLAY_SAMPLE_INTERVAL
-		if _replay_playback_idx < _replay_playback_frames.size():
-			var frame: Dictionary = _replay_playback_frames[_replay_playback_idx]
-			if ball != null:
-				ball.global_position = frame.get("b", ball.global_position)
-			var p_pos: Array = frame.get("p", [])
-			for i in range(mini(p_pos.size(), all_players.size())):
-				if all_players[i] != null and is_instance_valid(all_players[i]):
-					all_players[i].global_position = p_pos[i]
-			# Switch camera angle halfway through the 2.5s replay!
-			if _replay_playback_idx == _replay_playback_frames.size() / 2 and camera_rig != null:
-				camera_rig.current_mode = CameraRig.CameraMode.PRO_HIGH
-			_replay_playback_idx += 1
+func _process(delta: float) -> void:
+	if not _is_playing_replay or replay.paused:
+		return
+	replay.time += delta * replay.speed
+	if replay.time >= replay.duration:
+		if replay.loop:
+			replay.time = fmod(replay.time,replay.duration)
 		else:
 			_stop_goal_replay()
+			return
+	replay.draw_frame(self)
+	match_hud._replay_bar.sync()
 
 func _stop_goal_replay() -> void:
 	if not _is_playing_replay:
 		return
 	_is_playing_replay = false
+	GameManager.replay_active = false
+	replay.finish(self)
+	replay = null
 	if is_instance_valid(_celebrating_player):
 		_celebrating_player.trigger_celebration(1.4)
 		_celebrating_player = null
 	_replay_playback_frames.clear()
-	ball.set_physics_process(true)
-	if camera_rig != null:
-		camera_rig.current_mode = _replay_saved_cam_mode as CameraRig.CameraMode
 	if match_hud != null and match_hud.has_method("show_replay_controls"):
 		match_hud.show_replay_controls(false)
 

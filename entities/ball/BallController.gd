@@ -313,7 +313,11 @@ func _update_dribble(delta: float) -> void:
 	var forward := -player.global_basis.z
 	var control := player.stats.get_dribble_control()
 	var shield := player.pressure_side
-	var lead := forward * (0.32 + minf(speed,9.0)*0.012 - absf(shield)*0.055)
+	# Keep the ball inside the turn while the planted foot changes direction.
+	var turn := clampf(1.0 - forward.dot(player._facing_dir.normalized()),0.0,1.0)
+	var tight := maxf(turn,absf(shield))
+	var lead := forward * (0.32 + minf(speed,9.0)*0.012 - tight*0.055)
+	lead += (player._facing_dir-forward).limit_length(1.0)*turn*control*0.04
 	lead -= player.global_basis.x*shield*0.19*control
 	var error := lead - offset
 	var urgent := (velocity-player.velocity).length() > 2.0 or error.length()>0.17
@@ -326,9 +330,10 @@ func _update_dribble(delta: float) -> void:
 			release()
 		return
 	_since_touch = 0
-	_next_touch = clampf(0.145-speed*0.007-absf(shield)*0.025,0.08,0.145)
+	_next_touch = clampf(0.145-speed*0.007-tight*0.025,0.08,0.145)
 	# Each contact sets a rolling velocity. The ball remains free between steps.
-	velocity = player.velocity * 1.055 + (error*13.0).limit_length(4.0)
+	var follow := lerpf(1.055,0.97,turn*control)
+	velocity = player.velocity * follow + (error*lerpf(13.0,10.0,turn)).limit_length(4.0)
 	if speed < 0.08 and error.length()<(0.055 if absf(shield)>0.3 else 0.15):
 		velocity = Vector3.ZERO
 	velocity.y = 0.0

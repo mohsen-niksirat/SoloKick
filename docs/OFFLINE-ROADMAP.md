@@ -1,5 +1,13 @@
 # SoloKick · Offline roadmap
 
+## 2.9.8 · Interactive goal replay and match duration
+
+Offline regulation goals have a six-second rolling buffer at 20 Hz. Playback interpolates recorded transforms and restores animation time and boot targets. Drag to pause and seek, step by sample or second, switch rates, loop, select either team's player, orbit or zoom. Continue and Android Back resume the post-goal sequence. Saved goals keep the existing overhead archive format. Golden-goal match end, shootouts, training and online sessions bypass the viewer.
+
+Match setup adjusts both regulation halves in 5-second and minute increments from 30 seconds to 45 minutes for this session. The default is two minutes. Turning with possession shortens the lead and applies a controlled inside touch only when reachable.
+
+Windows Godot 4.7.2 checks passed for replay and duration (25, headless and rendered), controls (6), decisions (83) and general regression (167). The replay test uses a synthetic 11v11 clip. Use a temporary APPDATA directory containing sk29- for test/replay_check.gd. Device performance and sustained replay recording remain to be measured. Next priorities include customizable HUD layout, reviewing long-match reward balance and more repeated paired fixtures.
+
 ## 2.9.7 · Team shape, goalkeeper positioning and match maps
 
 Seven-a-side midfielders support the pivot and attack the opposite channel. Eleven-a-side midfielders occupy half spaces. Both formats adjust pressing and runs for fatigue and slide defenders behind pressure. Keepers anticipate wider shots and close unmarked central attackers. Offline results include movement maps, shots, possession losses and estimated xG.

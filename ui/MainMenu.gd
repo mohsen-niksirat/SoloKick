@@ -580,6 +580,33 @@ func _setup_match_setup_modal() -> void:
 	_ms_preview_label.add_theme_color_override("font_color", Color("bdcede"))
 	visual.add_child(_ms_preview_label)
 
+	var duration := HBoxContainer.new()
+	duration.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	duration.alignment = BoxContainer.ALIGNMENT_CENTER
+	duration.add_theme_constant_override("separation", 14)
+	visual.add_child(duration)
+	var clock := Label.new()
+	clock.custom_minimum_size.x = 210
+	clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	clock.add_theme_font_size_override("font_size", 20)
+	var refresh := func():
+		var seconds := GameManager.offline_half_seconds
+		clock.text = "PER HALF   %02d:%02d" % [seconds / 60, seconds % 60]
+	for step in [-60,-5,0,5,60]:
+		if step == 0:
+			duration.add_child(clock)
+			continue
+		var adjust := Button.new()
+		adjust.custom_minimum_size = Vector2(78,46)
+		adjust.text = ["-1 min","-5 s","+5 s","+1 min"][[-60,-5,5,60].find(step)]
+		_style_cta_button(adjust,Color("183345"),Color("26566a"))
+		adjust.pressed.connect(func():
+			GameManager.offline_half_seconds = clampi(GameManager.offline_half_seconds + step,30,2700)
+			refresh.call()
+		)
+		duration.add_child(adjust)
+	refresh.call()
+
 	_ms_format_btn = Button.new()
 	_ms_format_btn.custom_minimum_size = Vector2(0, 48)
 	_ms_format_btn.focus_mode = Control.FOCUS_NONE
