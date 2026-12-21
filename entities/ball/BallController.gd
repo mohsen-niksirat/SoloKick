@@ -1,6 +1,8 @@
 class_name BallController
 extends Node3D
 
+signal net_contact(point: Vector3, speed: float)
+
 const GRAVITY: float = -18.0
 const BALL_RADIUS: float = 0.11
 const GROUND_FRICTION: float = 2.6
@@ -21,6 +23,8 @@ var pickup_cooldown: float = 0.0
 var steal_immunity: float = 0.0
 var curve_spin: float = 0.0
 var goal_locked: bool = false
+var _crossing := Vector3.ZERO
+var _scored_inside := false
 var is_remote_client: bool = false
 var last_goal_speed_kmh: int = 0
 var last_scorer_name: String = ""
@@ -236,7 +240,7 @@ func _physics_process(delta: float) -> void:
 			velocity += side * curve_spin * 9.5 * delta
 		curve_spin = move_toward(curve_spin, 0.0, 1.4 * delta)
 
-	global_position += velocity * delta
+	_move_past_frame(delta)
 
 	# Ground bounce
 	if global_position.y < BALL_RADIUS:
@@ -251,13 +255,87 @@ func _physics_process(delta: float) -> void:
 	_update_visuals(delta)
 
 
+# Sweep the ball centre against the three bars expanded by the ball radius.
+# A fast shot may traverse the entire diameter in one physics step.
+func _track_line(start: Vector3, end: Vector3, line: float) -> void:
+	if absf(end.z) <= line:
+		_crossing = Vector3.ZERO
+	elif absf(start.z) <= line:
+		var z := signf(end.z)*line
+		_crossing = start.lerp(end,(z-start.z)/(end.z-start.z))
+
+func _move_past_frame(delta: float) -> void:
+	var start := global_position
+	var travel := velocity * delta
+	var end := start + travel
+	var line := _get_pitch_length()*0.5
+	var radius := BALL_RADIUS + MatchRules.POST_RADIUS
+	if absf(start.z)<=line:
+		_crossing = Vector3.ZERO
+	if goal_locked or maxf(absf(start.z),absf(end.z)) < line-radius:
+		global_position = end
+		return
+	var z := signf(end.z)*line
+	var width := MatchRules.GOAL_WIDTH*0.5
+	var height := MatchRules.GOAL_HEIGHT
+	var first := 2.0
+	var normal := Vector3.ZERO
+	var push := 0.0
+	for bar in 3:
+		var top := bar==2
+		var axis := Vector3.RIGHT if top else Vector3.UP
+		var base := Vector3(0,height,z) if top else Vector3(width if bar==0 else -width,0,z)
+		var diff := (start-base).slide(axis)
+		var step := travel.slide(axis)
+		var a := step.length_squared()
+		var b := diff.dot(step)
+		var disc := b*b-a*(diff.length_squared()-radius*radius)
+		if a<0.0000001 or b>=0 or disc<0:
+			continue
+		var t := maxf(0,(-b-sqrt(disc))/a)
+		if t>1 or t>=first:
+			continue
+		var point := start+travel*t
+		if (top and absf(point.x)>width+MatchRules.POST_RADIUS) or (not top and point.y>height+MatchRules.POST_RADIUS):
+			continue
+		var separation := diff+step*t
+		first = t
+		normal = separation.normalized()
+		push = maxf(0,radius-separation.length())+0.001
+	if first>1:
+		_track_line(start,end,line)
+		global_position = end
+		return
+	var impact := -velocity.dot(normal)
+	velocity += normal * (1.72*impact)
+	var contact := start+travel*first
+	_track_line(start,contact,line)
+	global_position = contact+normal*push+velocity*delta*(1-first)
+	_track_line(contact,global_position,line)
+	if impact>1.0:
+		release()
+		intended_receiver = null
+		pass_window = 0
+		AudioManager.play_contact("post",impact)
+
+
 func _check_goal_scored() -> void:
 	if goal_locked:
 		return
-	var strict_goal_half_w: float = MatchRules.GOAL_WIDTH * 0.5 - BALL_RADIUS
-	var half_l: float = _get_pitch_length() * 0.5
-	if absf(global_position.z) > half_l:
-		if absf(global_position.x) < strict_goal_half_w and global_position.y < MatchRules.GOAL_HEIGHT:
+	var half_l := _get_pitch_length()*0.5
+	if absf(global_position.z) <= half_l:
+		_crossing = Vector3.ZERO
+		_scored_inside = false
+		return
+	# Wait for the trailing edge. Use the actual crossing, never the end
+	# of a fast diagonal step or the first point after a post deflection.
+	if absf(global_position.z) >= half_l+BALL_RADIUS:
+		var point := global_position
+		if _crossing.z*global_position.z>0 and is_equal_approx(absf(_crossing.z),half_l):
+			point = _crossing
+		_scored_inside = MatchRules.inside_goal_plane(point)
+		_crossing = Vector3.ZERO
+		if _scored_inside:
 			_record_goal_telemetry()
 			goal_locked = true
 			release()
@@ -344,11 +422,14 @@ func _apply_cage_wall_bounce() -> void:
 	var half_l: float = _get_pitch_length() * 0.5
 	var half_goal_w: float = MatchRules.GOAL_WIDTH * 0.5
 
-	var in_goal_mouth: bool = absf(global_position.x) < half_goal_w and global_position.y < MatchRules.GOAL_HEIGHT
+	var in_goal_mouth := _scored_inside if goal_locked else MatchRules.inside_goal_plane(global_position)
 
 	var bounced_wall: bool = false
 	# Side walls (X) - ONLY clamp to goal net width if ball is actually inside the goal mouth!
-	if absf(global_position.z) > half_l and in_goal_mouth:
+	if absf(global_position.z) > half_l and in_goal_mouth and goal_locked:
+		if global_position.y>MatchRules.GOAL_HEIGHT-BALL_RADIUS:
+			global_position.y = MatchRules.GOAL_HEIGHT-BALL_RADIUS
+			velocity.y = -absf(velocity.y)*0.35
 		var net_half_w: float = half_goal_w - BALL_RADIUS
 		if global_position.x > net_half_w:
 			global_position.x = net_half_w
@@ -371,6 +452,10 @@ func _apply_cage_wall_bounce() -> void:
 	# End-line open for Corners / Goal Kicks; clamp only at goal net back or far apron
 	if in_goal_mouth:
 		var max_z: float = _get_pitch_length() * 0.5 + GOAL_NET_DEPTH
+		if absf(global_position.z)>max_z and velocity.z*global_position.z>0 and absf(velocity.z)>1.0:
+			var hit := Vector3(global_position.x,global_position.y,signf(global_position.z)*max_z)
+			net_contact.emit(hit,absf(velocity.z))
+			AudioManager.play_contact("net",absf(velocity.z))
 		if global_position.z > max_z:
 			global_position.z = max_z
 			velocity.z = -absf(velocity.z) * 0.2
@@ -394,6 +479,10 @@ func _apply_cage_wall_bounce() -> void:
 
 func _update_visuals(delta: float) -> void:
 	if _mesh != null:
+		# Follow the gloves visually without feeding animation timing into the simulation.
+		_mesh.position = Vector3.ZERO
+		if is_instance_valid(owner_player) and owner_player.is_gk_holding and owner_player.has_method("keeper_hand_point"):
+			_mesh.global_position = owner_player.keeper_hand_point(global_position)
 		var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
 		var speed := horiz_vel.length()
 		if speed > 0.05:
@@ -420,6 +509,7 @@ func _update_visuals(delta: float) -> void:
 
 func kick(impulse: Vector3, kicker: Node3D = null, is_power_shot: bool = false, spin: float = 0.0) -> void:
 	strike_id += 1
+	if _mesh: _mesh.position = Vector3.ZERO
 	intended_receiver = null
 	owner_player = null
 	last_kicker = kicker
@@ -498,6 +588,7 @@ func release() -> void:
 
 
 func reset_to_center() -> void:
+	if _mesh: _mesh.position = Vector3.ZERO
 	intended_receiver = null
 	owner_player = null
 	last_kicker = null
@@ -506,6 +597,8 @@ func reset_to_center() -> void:
 	steal_immunity = 0.0
 	curve_spin = 0.0
 	goal_locked = false
+	_crossing = Vector3.ZERO
+	_scored_inside = false
 	velocity = Vector3.ZERO
 	global_position = Vector3(0.0, BALL_RADIUS, 0.0)
 	_net_target_pos = global_position

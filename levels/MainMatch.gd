@@ -1200,7 +1200,7 @@ func _on_match_ended(_score_blue: int, _score_red: int) -> void:
 	if match_hud != null and match_hud.has_method("set_possession_pct"):
 		match_hud.set_possession_pct(get_blue_possession_pct())
 	if AudioManager != null and AudioManager.has_method("play_whistle"):
-		AudioManager.play_whistle(true)
+		AudioManager.play_final_whistle()
 
 func _on_play_again() -> void:
 	if not _is_online and not _is_practice and not _is_boss_duel:

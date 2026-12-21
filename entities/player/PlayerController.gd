@@ -181,9 +181,91 @@ func stop_celebration() -> void:
 		_celebrate_timer = 0.0
 
 
+var _football_clip := ""
+var _football_left := 0.0
+
+func _has_keeper_motion() -> bool:
+	return role=="GK" and _anim_player!=null and _anim_player.has_animation_library("GK")
+
+func _keeper_action(key: String, offset: float = 0.0) -> void:
+	if _has_keeper_motion():
+		_start_football_clip(key,offset,"GK/")
+
+func anticipate_save(height: float, speed: float, arrival: float, lateral: float) -> void:
+	if not _has_keeper_motion() or _gk_dive_timer>0 or is_gk_holding or keeper_recovery>0:
+		return
+	if _football_left>0 and _football_clip.begins_with("GK/"):
+		return
+	var key := "Chest"
+	var contact := 0.15
+	if height>1.72:
+		key = "Punch" if speed>16 else "High"
+		contact = 0.09 if key=="Punch" else 0.27
+	elif height<0.76 and speed>16:
+		key = "BlockL" if lateral*global_basis.x.x<0 else "BlockR"
+		contact = 0.18
+	elif height<0.48:
+		key = "Gather"
+		contact = 0.22
+	elif height<1.05:
+		key = "Waist"
+		contact = 0.19
+	if arrival<=contact+0.04:
+		_keeper_action(key,maxf(0.0,contact-arrival))
+
+func prepare_distribution(receiver: Node3D, until_release: float) -> void:
+	if not _has_keeper_motion() or not is_gk_holding:
+		return
+	var key := "Punt" if receiver==null else ("Roll" if pass_route(receiver).length()<19 else "Throw")
+	var release := 0.30 if key=="Punt" else 0.26
+	if until_release<=release and (_football_clip!="GK/"+key or _football_left<=0):
+		_keeper_action(key,maxf(0,release-until_release))
+
+func keeper_hand_point(fallback: Vector3) -> Vector3:
+	if not _has_keeper_motion() or not _anim_player.current_animation.begins_with("GK/") or not is_instance_valid(_boot) or _boot.arms.size()<2:
+		return fallback
+	var left := _skeleton.get_bone_global_pose(_boot.arms[0][2]).origin
+	var right := _skeleton.get_bone_global_pose(_boot.arms[1][2]).origin
+	var grip := (left+right)*0.5
+	if _anim_player.current_animation in ["GK/Roll","GK/Throw"]:
+		grip = right
+	var centre := _skeleton.to_global(grip)-global_basis.z*0.085
+	return centre if centre.is_finite() else fallback
+
+func _start_football_clip(key: String, offset := 0.0, library := "SK/") -> void:
+	_football_left = 0.0
+	_football_clip = ""
+	if not _anim_player or not _anim_player.has_animation(library+key):
+		return
+	_football_clip = library+key
+	_football_left = _anim_player.get_animation(_football_clip).length-offset
+	_anim_player.speed_scale = 1.0
+	if _anim_player.current_animation!=_football_clip:
+		_anim_player.play(_football_clip,0.055)
+	_anim_player.seek(offset,true)
+
 func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
+	_football_left = maxf(0,_football_left-delta)
+	if _celebrate_timer>0 or (_throw_time>0 and not _football_clip.begins_with("GK/")) or (_football_clip=="SK/Scissor" and _football_left<0.65 and horiz_speed>2.0):
+		_football_left = 0
+	var special := _football_left>0
+	var native_keeper := _has_keeper_motion() and _celebrate_timer<=0
+	var keeper_action := native_keeper and special and _football_clip.begins_with("GK/")
+	var carry := horiz_speed>0.55 and ball_ref!=null and ball_ref.owner_player==self and not is_gk_holding
+	var back := horiz_speed>0.65 and velocity.dot(global_basis.z)>horiz_speed*0.65
+	var locomotion := ""
+	if _anim_player and _anim_player.has_animation_library("SK") and _kick_anim_timer<=0 and _header_timer<=0 and _tackle_timer<=0 and not is_gk_holding:
+		locomotion = "SK/Back" if back else ("SK/Carry" if carry else "")
+	if native_keeper and not special and _action=="" and _kick_anim_timer<=0 and _tackle_timer<=0:
+		var side_speed := velocity.dot(global_basis.x)
+		if is_gk_holding:
+			locomotion = "GK/Hold"
+		elif horiz_speed<0.46:
+			locomotion = "GK/Ready"
+		elif absf(side_speed)>horiz_speed*0.60:
+			locomotion = "GK/StepL" if side_speed<0 else "GK/StepR"
 	if is_instance_valid(_boot):
-		_boot.enabled_pose = _celebrate_timer <= 0 and _gk_dive_timer <= 0 and not is_gk_holding
+		_boot.enabled_pose = not special and locomotion=="" and _celebrate_timer <= 0 and _gk_dive_timer <= 0 and not is_gk_holding
 		_boot.facing = -global_basis.z
 		_boot.phase += delta * clampf(horiz_speed*2.0,5.0,15.0)
 		_boot.brace = pressure_side
@@ -210,7 +292,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		return
 
 	if is_instance_valid(_boot):
-		_boot.keeper = role == "GK" and _celebrate_timer <= 0 and _action == "" and (_kick_anim_timer<=0 or _throw_time>0)
+		_boot.keeper = not keeper_action and not locomotion.begins_with("GK/") and role == "GK" and _celebrate_timer <= 0 and _action == "" and (_kick_anim_timer<=0 or _throw_time>0)
 	if _celebrate_timer > 0.0:
 		if delta >= _celebrate_timer:
 			stop_celebration()
@@ -223,14 +305,21 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		_keeper_pose(delta)
 	if _anim_player != null:
 		if role != "GK":
-			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else _bank
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 and _football_left<=0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 			var lean: float = -0.10 if horiz_speed > 6.5 else 0.0
 			_visuals.rotation.x = lerpf(_visuals.rotation.x, lean, clampf(delta * 14.0, 0.0, 1.0))
 
 		var desired_anim: String = _anim_idle
 		var desired_speed: float = 1.0
-		if _kick_anim_timer > 0.0 and _anim_kick != "" and _throw_time <= 0 and not is_gk_holding:
+		if special:
+			desired_anim = _football_clip
+		elif locomotion!="":
+			desired_anim = locomotion
+			desired_speed = clampf(horiz_speed/(3.4 if back else 5.4),0.60,1.42)
+			if locomotion.begins_with("GK/"):
+				desired_speed = clampf(horiz_speed/2.36,0.62,1.65) if locomotion.begins_with("GK/Step") else 1.0
+		elif _kick_anim_timer > 0.0 and _anim_kick != "" and _throw_time <= 0 and not is_gk_holding:
 			desired_anim = _anim_kick
 			desired_speed = 1.4
 			if _is_pro() and _strike_strength > 0:
@@ -254,7 +343,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 
 		if desired_anim != "" and _anim_player.current_animation != desired_anim:
 			_anim_player.play(desired_anim, 0.055 if desired_anim == _anim_kick else 0.17)
-		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, desired_speed, 1.0 - exp(-14.0 * delta))
+		_anim_player.speed_scale = 1.0 if special else lerpf(_anim_player.speed_scale, desired_speed, 1.0 - exp(-14.0 * delta))
 		return
 
 	# Static .glb fallback (e.g. mbappe_player.glb, low_poly_soccer_player.glb): lively procedural hop/lean/kick tilt
@@ -293,7 +382,7 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 			_right_arm.rotation.x = lerpf(_right_arm.rotation.x, -1.1, clampf(delta * 16.0, 0.0, 1.0))
 		return
 
-	var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else _bank
+	var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 and _football_left<=0 else _bank
 	_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 
 	var target_lean: float = 0.0
@@ -826,8 +915,18 @@ func _setup_glb_model(model_path: String) -> bool:
 	_anim_kick = ""
 
 	if _anim_player != null:
+		_football_left = 0
+		var rig_name := "studio" if model_path==Studio.MODEL else ("striker" if _is_striker() else "")
+		var library_path := "res://assets/local_training/"+rig_name+"_motion.res"
+		if rig_name!="" and ResourceLoader.exists(library_path):
+			_anim_player.add_animation_library("SK",load(library_path))
+		var keeper_path := "res://assets/local_training/"+rig_name+"_keeper.res"
+		if role=="GK" and rig_name!="" and ResourceLoader.exists(keeper_path):
+			_anim_player.add_animation_library("GK",load(keeper_path))
 		var first_anim: String = ""
 		for anim_name in _anim_player.get_animation_list():
+			if anim_name.begins_with("GK/") or anim_name.begins_with("SK/"):
+				continue
 			var low: String = anim_name.to_lower()
 			if low == "reset":
 				continue
@@ -1242,6 +1341,7 @@ func touch_boot() -> bool:
 
 
 func reset_for_kickoff() -> void:
+	_football_left = 0
 	_action = ""
 	_facing_dir = Vector3(0,0,GameManager.get_attack_dir_z(team))
 	rotation.y = 0.0 if _facing_dir.z < 0 else PI
@@ -1351,11 +1451,11 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		velocity = Vector3(_tackle_dir.x * lunge_speed, 0.0, _tackle_dir.z * lunge_speed)
 		_try_steal_ball()
 		if _visuals != null:
-			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else _bank
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 and _football_left<=0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 	else:
 		if _visuals != null:
-			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 else _bank
+			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 and _football_left<=0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 		var move_vec := Vector3(cmd.move_dir.x, 0.0, cmd.move_dir.y)
 		if _skill_dash_timer>0 and not _cut.is_zero_approx():
@@ -1430,7 +1530,9 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			if keeper_recovery>0:
 				gk_reach *= 0.78
 			if horiz_dist < gk_reach and ball_ref.global_position.y < top:
+				anticipate_save(ball_ref.global_position.y,ball_speed,0.0,to_ball.x)
 				if ball_speed > 16.0:
+					AudioManager.play_contact("glove",ball_speed)
 					# Parry hard shot outward away from goal
 					var out_z: float = GameManager.get_attack_dir_z(team)
 					var side_x: float = signf(to_ball.x) if absf(to_ball.x) > 0.1 else (1.0 if global_position.x >= 0.0 else -1.0)
@@ -1445,6 +1547,8 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 					ball_ref.pickup_cooldown = 0.35
 					EventBus.match_event.emit("GREAT SAVE!", Color(0.2, 0.9, 1.0))
 				elif ball_ref.claim(self):
+					if ball_speed > 3.0:
+						AudioManager.play_contact("glove",ball_speed)
 					owns_ball = true
 					is_gk_holding = true
 					gk_hold_timer = 2.0
@@ -1461,6 +1565,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		_action = ""
 		return
 	if _action != "" and ball_ref.owner_player != null and not owns_ball:
+		_football_left = 0
 		_action = ""
 		pass_receiver = null
 	var height := ball_ref.global_position.y
@@ -1478,6 +1583,13 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			_kick_anim_timer = 0.27
 			_strike_strength = 0.0
 			_strike_aim = _buffered_aim if _action == "shot" else cmd.aim_dir
+			_football_left = 0
+			if is_gk_holding and _action in ["pass","shot"]:
+				prepare_distribution(pass_receiver if _action=="pass" else null,_windup)
+			elif _action=="pass" and not is_gk_holding:
+				_start_football_clip("Pass",0.08-_windup)
+			elif _action=="shot" and role!="GK" and height>=0.84 and height<=1.16:
+				_start_football_clip("Scissor",0.165-_windup)
 			if is_human and _action == "pass":
 				pass_receiver = find_best_pass_target(_strike_aim)
 			_spin = cmd.curve_input
@@ -1496,6 +1608,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 				"pass": _perform_pass(_strike_aim)
 			return
 		if _windup < -0.20:
+			_football_left = 0
 			pass_receiver = null
 			_action = ""
 	if not owns_ball:
@@ -1622,12 +1735,16 @@ func _keeper_pose(delta: float) -> void:
 	var dive := smoothstep(0,0.42,phase)*(1.0-smoothstep(0.68,1,phase))
 	var leap := sin(PI*_high_reach/0.46)
 	var local_side := global_basis.x.dot(Vector3.RIGHT)*_gk_dive_dir_x
-	var tilt := -local_side*dive*lerpf(1.23,0.48,clampf(_save_height/2.3,0,1))
+	var tilt := 0.0 if _football_left>0 else -local_side*dive*lerpf(1.23,0.48,clampf(_save_height/2.3,0,1))
 	var lift := leap*0.38 + dive*maxf(0.0,_save_height-1.6)*0.34
 	var follow := sin(PI*_throw_time/0.36)
+	var authored := _has_keeper_motion() and _anim_player.current_animation.begins_with("GK/")
+	if authored:
+		lift = 0.0
+		follow = 0.0
 	var blend := 1-exp(-20*delta)
 	_visuals.rotation.z = lerpf(_visuals.rotation.z,tilt,blend)
-	_visuals.rotation.x = lerpf(_visuals.rotation.x,-0.12-0.20*follow,blend)
+	_visuals.rotation.x = lerpf(_visuals.rotation.x,0.0 if authored else -0.12-0.20*follow,blend)
 	_visuals.position.y = lerpf(_visuals.position.y,lift,blend)
 	if not is_instance_valid(_boot):
 		return
@@ -1660,10 +1777,21 @@ func trigger_gk_dive(target_x: float, height: float = 0.8) -> void:
 	_gk_dive_target_x = clampf(lunge_target, -max_goal_x, max_goal_x)
 	var dx: float = _gk_dive_target_x - global_position.x
 	if absf(dx) < 0.15:
+		if _has_keeper_motion():
+			anticipate_save(height,0,0.1,dx)
+		elif height<0.65 and _football_left<=0:
+			_start_football_clip("Low")
 		return
 	_save_height = height
 	_gk_dive_dir_x = signf(dx)
 	_gk_dive_timer = 0.45
+	if _has_keeper_motion():
+		var side := "L" if global_basis.x.x*dx<0 else "R"
+		_keeper_action(("Block" if height<0.65 and absf(dx)<1.1 else "Save")+side)
+	elif height<0.65 and absf(dx)<0.90:
+		_start_football_clip("Low")
+	else:
+		_start_football_clip("DiveL" if global_basis.x.x*dx<0 else "DiveR")
 	_gk_dive_cooldown = 0.85
 
 
@@ -1688,13 +1816,14 @@ func _perform_cross(aim_dir: Vector3, curve_spin: float = 0.0) -> void:
 	var impulse := Vector3(cross_dir.x * horiz_speed, vert_loft, cross_dir.z * horiz_speed)
 	var spin: float = curve_spin if absf(curve_spin) > 0.1 else (-0.45 * signf(global_position.x))
 	ball_ref.kick(impulse, self, false, spin)
+	_football_left = 0
 	_strike_clip = "Shoot_Right"
 	_pro_clip = "Anim_Cross"
 	_strike_duration = 0.40
 	_strike_strength = 0.9
 	_kick_anim_timer = _strike_duration
 	if AudioManager:
-		AudioManager.play_kick(1.05)
+		AudioManager.play_kick(1.05,"cross")
 
 
 func _perform_header(aim_dir: Vector3) -> void:
@@ -1749,13 +1878,18 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 	if not GameManager.is_penalty_shootout:
 		shot_attempts += 1
 	ball_ref.kick(impulse, self, is_power_shot, curve_spin)
+	_football_left = 0
 	_strike_clip = "Shoot_Right"
 	_pro_clip = "Anim_Shot"
+	if was_gk_holding:
+		_keeper_action("Punt",0.30)
 	_strike_duration = 0.36
 	_strike_strength = 1.0
 	_kick_anim_timer = _strike_duration
 	if is_volley:
 		_volley_anim_timer = 0.3
+		if ball_ref.global_position.y>=0.84 and role!="GK":
+			_start_football_clip("Scissor",0.165)
 		if AudioManager:
 			AudioManager.play_kick(1.8)
 		EventBus.match_event.emit("⚡ VOLLEY SHOT!", Color(1.0, 0.35, 0.85))
@@ -1810,13 +1944,18 @@ func _perform_pass(aim_dir: Vector3) -> void:
 	if best_teammate != null:
 		ball_ref.intended_receiver = best_teammate
 		ball_ref.pass_window = clampf(global_position.distance_to(best_teammate.global_position) / power * 1.6 + 0.22, 0.45, 2.0)
+	if was_gk_holding:
+		var key := "Punt" if best_teammate==null else ("Roll" if power<19 else "Throw")
+		_keeper_action(key,0.30 if key=="Punt" else 0.26)
+	else:
+		_start_football_clip("Pass",0.08)
 	_strike_clip = "Pass_Right"
 	_pro_clip = "Anim_Pass"
 	_strike_duration = 0.28
 	_strike_strength = 0.62
 	_kick_anim_timer = _strike_duration
 	if AudioManager:
-		AudioManager.play_kick(0.85)
+		AudioManager.play_kick(0.85,"pass")
 
 
 func _find_best_teammate(aim_dir: Vector3) -> PlayerController:

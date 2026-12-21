@@ -4,7 +4,7 @@ const LINE_WIDTH: float = 0.14
 const LINE_Y: float = 0.015
 const WALL_HEIGHT: float = 4.0
 const WALL_THICKNESS: float = 0.25
-const POST_RADIUS: float = 0.08
+const POST_RADIUS: float = MatchRules.POST_RADIUS
 const PENALTY_BOX_WIDTH: float = 11.0
 const PENALTY_BOX_DEPTH: float = 6.0
 const CENTER_CIRCLE_RADIUS: float = 4.0
@@ -54,6 +54,9 @@ func _ready() -> void:
 	trim.build(sel_stadium,_pitch_w,_pitch_l,_stand_tiers())
 	if not preview:
 		_build_goal_fireworks()
+		var match_ball := get_node_or_null("../Ball") as BallController
+		if match_ball:
+			match_ball.net_contact.connect(_on_net_contact)
 	_build_weather()
 	_disable_shadows_recursive(self)
 	if not preview and EventBus != null and not EventBus.goal_scored.is_connected(_on_goal_fireworks):
@@ -178,7 +181,19 @@ func _build_weather() -> void:
 	add_child(rain)
 
 
+var net_age := 1.0
+
+func _on_net_contact(point: Vector3, speed: float) -> void:
+	if _mat_net is ShaderMaterial:
+		net_age = 0.0
+		_mat_net.set_shader_parameter("hit_point",point)
+		_mat_net.set_shader_parameter("strength",clampf(speed/32.0,0.1,1.0))
+		_mat_net.set_shader_parameter("age",0.0)
+
 func _process(delta: float) -> void:
+	if net_age < 1.0:
+		net_age = minf(1.0,net_age+delta)
+		_mat_net.set_shader_parameter("age",net_age)
 	if _crowd_cheer_timer > 0.0 and _crowd_mm != null:
 		_crowd_cheer_timer = maxf(0.0, _crowd_cheer_timer - delta)
 		_crowd_cheer_phase += delta
@@ -668,7 +683,7 @@ func _build_cage_walls() -> void:
 	_add_wall_segment(cage, Vector3(half_w + WALL_THICKNESS * 0.5, WALL_HEIGHT * 0.5, 0.0), Vector3(WALL_THICKNESS, WALL_HEIGHT, _pitch_l))
 
 
-func _build_goal(goal_z: float, outward_dir: float, scoring_team: int, goal_name: String) -> void:
+func _build_goal(goal_z: float, outward_dir: float, _scoring_team: int, goal_name: String) -> void:
 	var goal_root := Node3D.new()
 	goal_root.name = goal_name
 	add_child(goal_root)
@@ -706,16 +721,13 @@ func _build_goal(goal_z: float, outward_dir: float, scoring_team: int, goal_name
 
 	var trigger_col := CollisionShape3D.new()
 	var trigger_box := BoxShape3D.new()
-	trigger_box.size = Vector3(MatchRules.GOAL_WIDTH - 0.3, gh - 0.2, gd - 0.3)
+	trigger_box.size = Vector3(MatchRules.GOAL_WIDTH - 2.0*POST_RADIUS, gh - POST_RADIUS, gd)
+	trigger_col.position.y = -POST_RADIUS*0.5
 	trigger_col.shape = trigger_box
 	trigger.add_child(trigger_col)
 
-	trigger.body_entered.connect(_on_goal_body_entered.bind(scoring_team))
-
-
-func _on_goal_body_entered(body: Node3D, scoring_team: int) -> void:
-	if body.is_in_group("ball") or body.name.to_lower().contains("ball"):
-		EventBus.goal_scored.emit(scoring_team)
+	# Only BallController adjudicates a crossing, including after halftime.
+	trigger.monitoring = false
 
 
 func _make_quad(size: Vector2, pos: Vector3, mat: Material) -> MeshInstance3D:
@@ -782,6 +794,10 @@ func _add_box_part(parent: StaticBody3D, pos: Vector3, size: Vector3, mat: Mater
 	var mi := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = size
+	if mat == _mat_net and size.z<0.2:
+		box.subdivide_width = 19
+		box.subdivide_height = 9
+		mi.extra_cull_margin = 0.6
 	mi.mesh = box
 	mi.material_override = mat
 	mi.position = pos

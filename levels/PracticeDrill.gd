@@ -32,8 +32,20 @@ func setup(scene: Node3D,kind: int) -> void:
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.albedo_color = Color("bcff37")
+		var cone_path := "res://assets/local_training/Cone.res"
+		var cone: Mesh = load(cone_path) if ResourceLoader.exists(cone_path) else null
+		var paint := StandardMaterial3D.new()
+		paint.vertex_color_use_as_albedo = true
 		for side in [-1,0,1]:
 			var part := MeshInstance3D.new()
+			if side!=0 and cone:
+				part.name = "ConeLeft" if side<0 else "ConeRight"
+				part.mesh = cone
+				part.material_override = paint
+				part.position = Vector3(1.4*side,0.028,0)
+				part.scale = Vector3(1.24,1.9,1.24)
+				gate.add_child(part)
+				continue
 			var box := BoxMesh.new()
 			box.size = Vector3(2.8,0.035,0.16) if side==0 else Vector3(0.16,0.76,0.16)
 			part.mesh = box

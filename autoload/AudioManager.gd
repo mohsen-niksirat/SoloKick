@@ -15,7 +15,22 @@ var _wav_bounce: AudioStreamWAV
 var _wav_tackle: AudioStreamWAV
 
 
+const CLIP_COUNTS := {"post":5,"net":6,"glove":3,"shot":2,"pass":1,"cross":1,
+	"slide":2,"short":1,"long":1,"final":1}
+var clips := {}
+var clip_indices := {}
+
 func _ready() -> void:
+	for key in CLIP_COUNTS:
+		var bank := []
+		for i in CLIP_COUNTS[key]:
+			var path := "res://assets/local_training/sounds/%s%d.wav" % [key,i+1]
+			if ResourceLoader.exists(path):
+				var sample := load(path) as AudioStreamWAV
+				if sample:
+					bank.append(sample)
+		if not bank.is_empty():
+			clips[key] = bank
 	for i in range(POOL_SIZE):
 		var p := AudioStreamPlayer.new()
 		p.name = "SFXPlayer_%d" % i
@@ -23,8 +38,20 @@ func _ready() -> void:
 		_players.append(p)
 
 
+func _stop_sounds() -> void:
+	for player in _players:
+		if is_instance_valid(player):
+			player.stop()
+			player.stream = null
+
+func _exit_tree() -> void:
+	_stop_sounds()
+	clips.clear()
+
 func set_sfx_enabled(enabled: bool) -> void:
 	sfx_enabled = enabled
+	if not enabled:
+		_stop_sounds()
 
 
 func vibrate_haptic(duration_ms: int = 35) -> void:
@@ -44,16 +71,35 @@ func _play_stream(stream: AudioStreamWAV, volume_db: float = 0.0, pitch_scale: f
 	p.play()
 
 
-func play_kick(power: float = 1.0) -> void:
-	if _wav_kick == null:
-		_wav_kick = _gen_kick()
+func _clip(key: String, volume: float, pitch := 1.0) -> bool:
+	if not sfx_enabled:
+		return true
+	if not clips.has(key):
+		return false
+	var bank: Array = clips[key]
+	var index := int(clip_indices.get(key,0))
+	clip_indices[key] = (index+1)%bank.size()
+	_play_stream(bank[index],volume,pitch)
+	return true
+
+func play_kick(power: float = 1.0, kind := "shot") -> void:
 	var clamped_p: float = clampf(power, 0.4, 1.6)
 	var vol: float = lerpf(-8.0, 0.0, clampf((clamped_p - 0.4) / 1.2, 0.0, 1.0))
 	var pitch: float = lerpf(1.12, 0.88, clampf((clamped_p - 0.4) / 1.2, 0.0, 1.0))
+	if _clip(kind,vol,pitch):
+		return
+	if _wav_kick == null:
+		_wav_kick = _gen_kick()
 	_play_stream(_wav_kick, vol, pitch)
 
 
+func play_final_whistle() -> void:
+	if not _clip("final",-6.0):
+		play_whistle(true)
+
 func play_whistle(long_whistle: bool = false) -> void:
+	if _clip("long" if long_whistle else "short",-6.0):
+		return
 	if long_whistle:
 		if _wav_whistle_long == null:
 			_wav_whistle_long = _gen_whistle(0.45)
@@ -77,10 +123,48 @@ func play_bounce() -> void:
 
 
 func play_tackle() -> void:
+	if _clip("slide",-7.0):
+		return
 	if _wav_tackle == null:
 		_wav_tackle = _gen_tackle()
 	_play_stream(_wav_tackle, -7.0, randf_range(0.95, 1.08))
 
+
+# Locally synthesized cues. Keep variations independent of the AI random stream.
+var _contact_bank := {}
+var _contact_cycle := 0
+
+func play_contact(kind: String, speed: float) -> void:
+	if not sfx_enabled or speed<1.0:
+		return
+	var volume := lerpf(-15.0,-4.0,clampf(speed/26,0,1))
+	if _clip(kind,volume):
+		return
+	if not _contact_bank.has(kind):
+		_contact_bank[kind] = _contact_sound(kind)
+	_contact_cycle = (_contact_cycle+1)%5
+	_play_stream(_contact_bank[kind],volume,0.96+0.02*_contact_cycle)
+
+func _contact_sound(kind: String) -> AudioStreamWAV:
+	var local := RandomNumberGenerator.new()
+	local.seed = 3001
+	var samples := PackedFloat32Array()
+	samples.resize(int(SAMPLE_RATE*(0.42 if kind=="post" else 0.24)))
+	var low := 0.0
+	for i in samples.size():
+		var t := float(i)/SAMPLE_RATE
+		var noise := local.randf_range(-1,1)
+		low = lerpf(low,noise,0.32)
+		var v := 0.0
+		match kind:
+			"post":
+				v = 0.42*sin(TAU*553*t)*exp(-13*t)+0.22*sin(TAU*1476*t)*exp(-21*t)+0.25*noise*exp(-130*t)
+			"net":
+				v = (noise-low)*exp(-16*t)*(0.24+0.27*pow(cos(t*88),6))+low*0.32*exp(-28*t)
+			"glove":
+				v = 0.46*sin(TAU*(166-210*t)*t)*exp(-32*t)+0.46*low*exp(-36*t)+0.22*noise*exp(-130*t)
+		samples[i] = v*minf(1.0,(samples.size()-i)/80.0)
+	return _make_wav(samples)
 
 func _make_wav(samples: PackedFloat32Array) -> AudioStreamWAV:
 	var bytes := PackedByteArray()

@@ -100,5 +100,17 @@ func build(venue: int, w: float, l: float, tiers: int) -> void:
 			label.position = Vector3(center,0.47,z-side*0.11)
 			label.rotation.y = PI if side > 0 else 0
 			add_child(label)
+	if venue!=1 and ResourceLoader.exists("res://assets/local_training/Seat.res"):
+		var bench: Mesh = load("res://assets/local_training/Seat.res")
+		var paint := StandardMaterial3D.new()
+		paint.vertex_color_use_as_albedo = true
+		for side in [-1,1]:
+			var seats := MeshInstance3D.new()
+			seats.name = "BenchHome" if side<0 else "BenchAway"
+			seats.mesh = bench
+			seats.material_override = paint
+			seats.rotation.y = -PI*0.5
+			seats.position = Vector3(half+1.42,0.02,side*4.0)
+			add_child(seats)
 	_flush(blocks,colors,false)
 	_flush(strips,glow,true)

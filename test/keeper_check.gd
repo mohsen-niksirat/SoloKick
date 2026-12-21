@@ -13,6 +13,7 @@ func verify(ok: bool, title: String) -> void:
 		print("FAIL ", title)
 
 func run() -> void:
+	await process_frame
 	root.get_node("AudioManager").set_sfx_enabled(false)
 	var world := Node3D.new()
 	root.add_child(world)
@@ -51,6 +52,7 @@ func run() -> void:
 		var skin := "king_football_player" if team==0 else "skins/atlas_fc"
 		keeper.apply_appearance({"custom_model_id":"res://assets/models/"+skin+".glb"})
 		await process_frame
+		root.get_node("AudioManager").set_sfx_enabled(false)
 		tactics.setup(team,[keeper,mate,other],[rival],ball)
 		ai.setup(keeper,ball,tactics)
 		var attack: float = tactics.get_attack_dir_z()

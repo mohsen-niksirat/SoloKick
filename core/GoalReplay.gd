@@ -31,7 +31,7 @@ static func capture(game: Node) -> Dictionary:
 		if boot != null:
 			pose = [boot.phase,boot.stride,boot.strike,boot.brace,boot.lunge,boot.weight,boot.leg,boot.ankle,boot.forward,boot.enabled_pose,boot.keeper,boot.glove_target,boot.glove_width]
 		actors.append([p.global_transform,p._visuals.transform,anim.current_animation if anim else "",anim.current_animation_position if anim and anim.is_playing() else 0.0,pose])
-	return {"b":game.ball.global_position,"spin":game.ball._mesh.quaternion,"actors":actors}
+	return {"b":game.ball.global_position,"mesh_offset":game.ball._mesh.position,"spin":game.ball._mesh.quaternion,"actors":actors}
 
 func start(game: Node, samples: Array, interval: float) -> void:
 	frames = samples
@@ -87,6 +87,7 @@ func draw_frame(game: Node) -> void:
 	var b: Dictionary = frames[mini(i+1,frames.size()-1)]
 	game.ball.global_position = a.b.lerp(b.b,t)
 	game.ball._mesh.quaternion = a.spin.slerp(b.spin,t)
+	game.ball._mesh.position = a.get("mesh_offset",Vector3.ZERO).lerp(b.get("mesh_offset",Vector3.ZERO),t)
 	for j in game.all_players.size():
 		var p: Variant = game.all_players[j]
 		var u: Array = a.actors[j]

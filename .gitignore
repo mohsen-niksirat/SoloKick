@@ -8,6 +8,8 @@ builds/
 manus/
 glb/
 assets/models/soccer_stadium_2.glb
+# Locally converted environment props
+assets/local_training/
 
 # Python backend virtualenvs & local DB
 server/economy_api/__pycache__/
