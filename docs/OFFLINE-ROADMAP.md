@@ -1,5 +1,19 @@
 # SoloKick · Offline roadmap
 
+## 3.0.4 · Shooting under pressure
+
+Offline five-a-side bots now allow for the nearest effective outfield challenge when executing a shot. Corner selection and lane checks happen first. A marker in front affects the strike more than a trailing player. Accuracy also depends on shooting skill and distance. The same attempt keeps its aim through the windup. Finishes within four metres of goal depth, manual aim, practice, shootouts, online sessions and larger formats keep their previous behavior.
+
+[Controlled and paired match results](3.0.4-validation.md). Next, separate pressure at contact from defensive interception and compare the mix of shot distances and keeper save rates across more paired seeds before tuning difficulty. Android thermal and human reward-rate checks remain separate.
+
+## 3.0.3 · Club preview
+
+The skeleton modifier derives facing from the current player transform so the turntable works without live player physics. Run test/preview_arms_check.gd to compare elbows and wrists across 24 rotations on both rigs.
+
+## 3.0.2 · Pace and restarts
+
+Offline speed defaults to 95 percent, adjustable from 80 to 110 percent in settings and pause. The selected half duration is preserved. The final whistle freezes play. Both teams stage restarts, with open touchlines for 11v11. Run test/restart_play_check.gd for regression coverage.
+
 ## 3.0.1 · Shot outcomes and five-a-side review
 
 Match Maps and new Match History entries show each team's shots on target, defensive blocks and keeper saves. Old history entries keep the four original rows. Only shots and headers can start an attempt. A keeper catch or parry counts as a save when the remaining flight is projected inside the goal. The estimate uses 60 Hz gravity, drag, bounce, roll and spin for up to four seconds and checks ball clearance at the goal plane. A non-keeper opponent taking a moving attempt towards goal counts as a defensive block. Frame rebounds end the tracked attempt. Shootouts are excluded.

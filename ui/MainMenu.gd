@@ -72,6 +72,7 @@ var _sfx_btn: Button = null
 var _haptics_btn: Button = null
 var _perf_btn: Button = null
 var _cam_btn: Button = null
+var _speed_btn: Button
 var _weather_btn: Button = null
 var _division_badge: Label = null
 var _league_label: Label = null
@@ -909,7 +910,17 @@ func _setup_settings_modal() -> void:
 			GameManager.set("weather_mode", (cur_w + 1) % 3)
 		_refresh_settings_ui()
 	)
-	vbox.add_child(_weather_btn)
+	var pace_row := HBoxContainer.new()
+	vbox.add_child(pace_row)
+	_weather_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pace_row.add_child(_weather_btn)
+	_speed_btn = Button.new()
+	_speed_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_speed_btn.pressed.connect(func():
+		ProfileManager.cycle_game_speed()
+		_refresh_settings_ui()
+	)
+	pace_row.add_child(_speed_btn)
 
 	# Touch Controls Customizer (Button Size, Joystick Sensitivity, Reset)
 	var btn_size_row: HBoxContainer = HBoxContainer.new()
@@ -1005,6 +1016,8 @@ func _refresh_settings_ui() -> void:
 	if _cam_btn != null:
 		var cid: int = clampi(int(_get_setting("default_camera", 0)), 0, 3)
 		_cam_btn.text = "DEFAULT CAMERA: %s" % cam_names[cid]
+	if _speed_btn != null:
+		_speed_btn.text = "SPEED  %d%%" % int(ProfileManager.settings.get("game_speed",95))
 	if _weather_btn != null:
 		var w_name: String = GameManager.get_weather_name() if (GameManager != null and GameManager.has_method("get_weather_name")) else "CLEAR"
 		_weather_btn.text = "WEATHER: %s" % w_name

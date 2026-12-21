@@ -43,6 +43,7 @@ var _pause_main_box: VBoxContainer = null
 var _pause_settings_box: VBoxContainer = null
 var _p_sfx_btn: Button = null
 var _p_hap_btn: Button = null
+var _p_speed_btn: Button
 var _p_perf_btn: Button = null
 var _fps_label: Label = null
 var _fps_timer: float = 0.0
@@ -394,6 +395,17 @@ func _setup_minimap_stamina_pause() -> void:
 		_refresh_pause_settings_ui()
 	)
 	_pause_settings_box.add_child(_p_perf_btn)
+	_p_speed_btn = Button.new()
+	_p_speed_btn.custom_minimum_size.y = 42
+	_p_speed_btn.visible = not NetworkManager.is_online()
+	_p_speed_btn.pressed.connect(func():
+		ProfileManager.cycle_game_speed()
+		var scene := get_tree().current_scene
+		if scene and scene.has_method("apply_game_speed"):
+			scene.apply_game_speed()
+		_refresh_pause_settings_ui()
+	)
+	_pause_settings_box.add_child(_p_speed_btn)
 
 	var pback_btn: Button = Button.new()
 	pback_btn.text = "BACK"
@@ -441,6 +453,8 @@ func _refresh_pause_settings_ui() -> void:
 		_p_sfx_btn.text = "SFX: %s" % ("ON" if bool(st.get("sfx_enabled", true)) else "OFF")
 	if _p_hap_btn != null:
 		_p_hap_btn.text = "VIBRATION: %s" % ("ON" if bool(st.get("haptics_enabled", true)) else "OFF")
+	if _p_speed_btn != null:
+		_p_speed_btn.text = "GAME SPEED  %d%%" % int(st.get("game_speed",95))
 	if _p_perf_btn != null:
 		_p_perf_btn.text = "GRAPHICS: %s" % ("PERF (30)" if bool(st.get("performance_mode", false)) else "HIGH (60)")
 

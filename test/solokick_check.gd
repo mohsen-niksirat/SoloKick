@@ -84,6 +84,8 @@ func _process(delta: float) -> bool:
 			if bool(scene.get("_countdown_active")) or not bool(gm.get("is_match_active")):
 				return false
 			expect(true, "countdown finished into active match")
+			if scene.get("_restart_taker") == scene.get("human_player"):
+				scene.get("touch_controls").set("_queued_pass",true)
 			for p in players:
 				if not bool(p.get("is_human")):
 					bot_start[p] = p.get("global_position")

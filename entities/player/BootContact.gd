@@ -16,9 +16,10 @@ var stride := 0.0
 var strike := 0.0
 var lunge := 0.0
 var enabled_pose := true
-var facing := Vector3.FORWARD
+var _player: Node3D
 
-func bind(rig: Skeleton3D) -> void:
+func bind(rig: Skeleton3D, player: Node3D) -> void:
+	_player = player
 	rest_variation = float(rig.get_instance_id() % 17) / 16.0
 	for names in [["UpperArm_L_4","LowerArm_L_3","Hand_L_2"],["UpperArm_R_7","LowerArm_R_6","Hand_R_5"],
 			["UpperArm_L","LowerArm_L","Hand_L"],["UpperArm_R","LowerArm_R","Hand_R"],
@@ -72,7 +73,8 @@ func _aim(rig: Skeleton3D, bone: int, child: int, point: Vector3, blend: float =
 
 func _balance(rig: Skeleton3D) -> void:
 	var inverse := rig.global_basis.inverse()
-	var front := (inverse*facing).normalized()
+	# The club turntable rotates even while player physics is disabled.
+	var front := (inverse * -_player.global_basis.z).normalized()
 	var up := (inverse*Vector3.UP).normalized()
 	var right := front.cross(up)
 	for i in arms.size():
@@ -84,20 +86,39 @@ func _balance(rig: Skeleton3D) -> void:
 		var elbow := shoulder - up + right*spread*side + front*(swing*0.78-side*strike*0.6-lunge*0.5)
 		var blend := clampf(0.82+strike+lunge+absf(brace),0,1)
 		_aim(rig,arm[0],arm[1],elbow,blend)
-		var forearm := front*(0.10+rest_variation*0.12+stride*0.48+swing*0.22) + up*(swing*0.35-0.65) + right*side*spread
+		var forearm := front*(0.10+rest_variation*0.12+stride*0.62+swing*0.18) + up*(swing*0.28-0.65+stride*0.36) + right*side*spread
 		_aim(rig,arm[1],arm[2],rig.get_bone_global_pose(arm[1]).origin+forearm,blend)
 	if strike > 0 and not chains.is_empty() and weight < 0.75:
 		var chain: Array = chains[leg]
 		var hip := rig.get_bone_global_pose(chain[0]).origin
 		_aim(rig,chain[0],chain[1],hip+front-up*0.45,strike*(1.0-weight))
 
+var throwing := false
 var keeper := false
 var glove_target := Vector3.ZERO
 var glove_right := Vector3.RIGHT
 var glove_width := 0.5
 
 func _process_modification() -> void:
-	if keeper:
+	# Skeleton modifiers restore the input pose after skinning. Keep the
+	# shortening local to each forearm and its children, including gloves.
+	var skeleton := get_skeleton()
+	for arm in arms:
+		var name := skeleton.get_bone_name(arm[1])
+		if name in ["lowerarm_l","lowerarm_r","LowerArm_L","LowerArm_R"]:
+			skeleton.set_bone_pose_scale(arm[1],Vector3.ONE*0.95)
+			if name.begins_with("lowerarm"):
+				skeleton.set_bone_pose_scale(arm[2],Vector3.ONE*0.94)
+	if throwing:
+		for i in arms.size():
+			var arm: Array = arms[i]
+			var side := -1.0 if i==0 else 1.0
+			var shoulder := skeleton.get_bone_global_pose(arm[0]).origin
+			var right := (skeleton.global_basis.inverse()*glove_right).normalized()
+			var up := (skeleton.global_basis.inverse()*Vector3.UP).normalized()
+			_aim(skeleton,arm[0],arm[1],shoulder+up*0.24+right*side*0.165,1.0)
+			_aim(skeleton,arm[1],arm[2],skeleton.to_local(glove_target)+right*side*0.065,1.0)
+	elif keeper:
 		var rig_keeper := get_skeleton()
 		for i in arms.size():
 			var arm: Array = arms[i]

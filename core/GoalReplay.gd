@@ -123,7 +123,6 @@ func _pose(p: Node3D,a: Array,b: Array,t: float) -> void:
 	boot.glove_target = a[11].lerp(b[11],t)
 	boot.glove_width = lerpf(a[12],b[12],t)
 	boot.glove_right = p.global_basis.x
-	boot.facing = -p.global_basis.z
 
 func update_camera(game: Node) -> void:
 	# A centered window reduces camera jolts without adding lag when seeking.

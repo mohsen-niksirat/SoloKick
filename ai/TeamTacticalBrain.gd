@@ -9,6 +9,7 @@ var ball_ref: Node3D = null
 var presser_player: Node3D = null
 var pass_request_target: Node3D = null
 var pass_request_timer: float = 0.0
+var request_probe := 0.0
 
 var _tactic_timer: float = 0.0
 
@@ -31,7 +32,8 @@ func _on_pass_requested(requester: Node) -> void:
 		return
 	if requester.get("team") == team:
 		pass_request_target = requester as Node3D
-		pass_request_timer = 1.5
+		pass_request_timer = 1.5 if NetworkManager.is_online() else 2.4
+		request_probe = 0.48
 
 var wall: Node3D
 var passer: Node3D
@@ -132,6 +134,12 @@ func _physics_process(delta: float) -> void:
 	if ball_ref != null:
 		_track_pass(delta)
 	if pass_request_timer > 0.0:
+		if not NetworkManager.is_online() and ball_ref:
+			var holder: Node3D = ball_ref.owner_player
+			if holder == pass_request_target or ball_ref.intended_receiver == pass_request_target:
+				pass_request_timer = 0
+			elif holder and holder.team == team:
+				request_probe = maxf(0,request_probe-delta)
 		pass_request_timer -= delta
 		if pass_request_timer <= 0.0:
 			pass_request_target = null
@@ -417,7 +425,8 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 		var travel := clampf(start.distance_to(mate.global_position)/15.0,0.22,1.05)
 		var end: Vector3 = mate.global_position + (mate.velocity*travel*0.65).limit_length(3.0)
 		var dist := start.distance_to(end)
-		if dist < 2.3 or dist > 26.0:
+		var called: bool = mate == pass_request_target and not NetworkManager.is_online()
+		if dist < (1.55 if called else 2.3) or dist > (30.0 if called else 26.0):
 			continue
 		var space := 6.0
 		var lane := 3.0
@@ -426,6 +435,11 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 			var q: Vector3 = opp.global_position + opp.velocity * minf(0.45,along*travel)
 			space = minf(space, q.distance_to(end))
 			lane = minf(lane, q.distance_to(Geometry3D.get_closest_point_to_segment(q, start, end)))
+		if called:
+			# Accept a closely marked receiver, but never pass through a defender.
+			if lane >= 0.68 + clampf((dist-8)*0.035,0,0.58) and space >= 0.92:
+				return mate
+			continue
 		if lane < 0.78+clampf((dist-8)*0.035,0,0.48) or space < 1.2:
 			continue
 		var progress := (end.z - start.z) * get_attack_dir_z()

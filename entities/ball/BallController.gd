@@ -78,6 +78,7 @@ var all_players_ref: Array = []
 var pickup_cooldown: float = 0.0
 var steal_immunity: float = 0.0
 var curve_spin: float = 0.0
+var restart_frozen := false
 var goal_locked: bool = false
 var _crossing := Vector3.ZERO
 var _scored_inside := false
@@ -235,6 +236,8 @@ func _flash_ball(material: Material) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if restart_frozen:
+		return
 	if _power_flash_timer > 0.0:
 		_power_flash_timer = maxf(0.0, _power_flash_timer - delta)
 		if _power_flash_timer <= 0.0:
@@ -296,7 +299,10 @@ func _physics_process(delta: float) -> void:
 			velocity += side * curve_spin * 9.5 * delta
 		curve_spin = move_toward(curve_spin, 0.0, 1.4 * delta)
 
+	var before := global_position
 	_move_past_frame(delta)
+	if _check_throw_in(before):
+		return
 
 	# Ground bounce
 	if global_position.y < BALL_RADIUS:
@@ -454,9 +460,16 @@ func _update_dribble(delta: float) -> void:
 	# Keep the ball inside the turn while the planted foot changes direction.
 	var turn := clampf(1.0 - forward.dot(player._facing_dir.normalized()),0.0,1.0)
 	var tight := maxf(turn,absf(shield))
-	var lead := forward * (0.32 + minf(speed,9.0)*0.012 - tight*0.055)
+	# Keep a rolling touch inside boot reach even when the stick is released at speed.
+	var close_control := player.is_human and not NetworkManager.is_online()
+	var stride := 0.006 if close_control else 0.012
+	var lead := forward * (0.32 + minf(speed,9.0)*stride - tight*0.055)
 	lead += (player._facing_dir-forward).limit_length(1.0)*turn*control*0.04
-	lead -= player.global_basis.x*shield*0.19*control
+	var reach := 0.19
+	if close_control:
+		# Roll to the outside foot while bracing, taper at sprint speed.
+		reach += 0.065*(1.0-smoothstep(2,7,speed))
+	lead -= player.global_basis.x*shield*reach*control
 	var error := lead - offset
 	var urgent := (velocity-player.velocity).length() > 2.0 or error.length()>0.17
 	if speed < 0.08 and velocity.length()<0.08 and error.length()<(0.055 if absf(shield)>0.3 else 0.14):
@@ -470,12 +483,34 @@ func _update_dribble(delta: float) -> void:
 	_since_touch = 0
 	_next_touch = clampf(0.145-speed*0.007-tight*0.025,0.08,0.145)
 	# Each contact sets a rolling velocity. The ball remains free between steps.
-	var follow := lerpf(1.055,0.97,turn*control)
+	var follow := lerpf(1.018 if close_control else 1.055,0.97,turn*control)
 	velocity = player.velocity * follow + (error*lerpf(13.0,10.0,turn)).limit_length(4.0)
 	if speed < 0.08 and error.length()<(0.055 if absf(shield)>0.3 else 0.15):
 		velocity = Vector3.ZERO
 	velocity.y = 0.0
 
+
+func _open_touchlines() -> bool:
+	return GameManager.team_size>7 and not GameManager.is_practice_mode and not GameManager.is_penalty_shootout and not NetworkManager.is_online()
+
+func _check_throw_in(before: Vector3) -> bool:
+	var width := _get_pitch_width()*0.5
+	if goal_locked or absf(global_position.x)<width+BALL_RADIUS or not _open_touchlines():
+		return false
+	var sign_x := signf(global_position.x)
+	var dx := global_position.x-before.x
+	var t := clampf((sign_x*(width+BALL_RADIUS)-before.x)/dx,0,1) if absf(dx)>0.00001 else 1.0
+	var hit := before.lerp(global_position,t)
+	var length := _get_pitch_length()*0.5
+	if absf(hit.z)>=length+BALL_RADIUS:
+		return false
+	var last_team := int(last_touch_player.team) if is_instance_valid(last_touch_player) else (int(last_kicker.team) if is_instance_valid(last_kicker) else 1)
+	goal_locked = true
+	_shot_team = -1
+	velocity = Vector3.ZERO
+	release()
+	EventBus.set_piece_triggered.emit("THROW_IN",1-last_team,Vector3(sign_x*width,BALL_RADIUS,clampf(hit.z,-length+0.6,length-0.6)))
+	return true
 
 func _apply_cage_wall_bounce() -> void:
 	var half_w: float = _get_pitch_width() * 0.5 - 0.3
@@ -497,7 +532,7 @@ func _apply_cage_wall_bounce() -> void:
 		elif global_position.x < -net_half_w:
 			global_position.x = -net_half_w
 			velocity.x = absf(velocity.x) * 0.35
-	else:
+	elif not _open_touchlines():
 		if global_position.x >= half_w:
 			global_position.x = half_w - 0.05
 			if absf(velocity.x) > 2.0:
@@ -575,6 +610,7 @@ func kick(impulse: Vector3, kicker: Node3D = null, is_power_shot: bool = false, 
 	if _mesh: _mesh.position = Vector3.ZERO
 	intended_receiver = null
 	owner_player = null
+	steal_immunity = 0.0
 	last_kicker = kicker
 	if kicker != null:
 		last_touch_player = kicker
@@ -613,11 +649,15 @@ func claim(player: Node3D) -> bool:
 	if owner_player != null and owner_player != player:
 		return false
 
+	# A received teammate pass gets one settling window, never renewed by dribble touches.
+	var reception: bool = owner_player == null and player is PlayerController and player.is_human and player.role != "GK" and last_touch_player == last_kicker and last_kicker is PlayerController and last_kicker != player and last_kicker.team == player.team and not NetworkManager.is_online()
 	intended_receiver = null
 	_resolve_touch(player)
 	owner_player = player
 	last_touch_player = player
 	steal_immunity = 0.65
+	if reception:
+		steal_immunity = 1.15 if GameManager.team_size <= 5 else (1.0 if GameManager.team_size == 7 else 0.80)
 	curve_spin = 0.0
 	_next_touch = 0.0
 	_since_touch = 0.0
@@ -653,6 +693,7 @@ func release() -> void:
 
 
 func reset_to_center() -> void:
+	restart_frozen = false
 	_shot_team = -1
 	if _mesh: _mesh.position = Vector3.ZERO
 	intended_receiver = null

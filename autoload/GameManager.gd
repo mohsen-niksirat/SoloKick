@@ -1,6 +1,7 @@
 extends Node
 
 const HALF_DURATION: float = 120.0
+var match_speed := 1.0
 var offline_half_seconds := 120
 var replay_active := false
 
@@ -73,7 +74,7 @@ func _process(delta: float) -> void:
 	if is_practice_mode or is_penalty_shootout:
 		return
 
-	match_time_left -= delta
+	match_time_left -= delta / match_speed
 	if match_time_left <= 0.0:
 		if current_half < TOTAL_HALVES:
 			current_half += 1

@@ -129,6 +129,8 @@ func compute_command(delta: float) -> PlayerCommand:
 		target_move_dir = Vector2(to_target.x,to_target.z).limit_length(0.98 if _want_sprint else 0.78) if dist_sq>deadzone_sq else Vector2.ZERO
 	elif _move_mode == "PRESS" and carrier == null and dist_sq < 2.25:
 		target_move_dir *= 0.64
+	elif _move_mode == "OPEN_PASS":
+		target_move_dir *= 0.66
 	elif _move_mode == "DRIBBLE" and has_ball_now:
 		if _want_pass or _want_shoot or player_ref.is_winding_up():
 			# Keep the planted foot stable while redirecting a pass on first touch.
@@ -159,6 +161,18 @@ func compute_command(delta: float) -> PlayerCommand:
 				to_c.y = 0.0
 				if to_c.length_squared() > 0.001:
 					_cmd.aim_dir = to_c.normalized()
+
+	# Give the local receiver time to turn on compact pitches.
+	if carrier and carrier.get("is_human") and carrier.get("team") != tactical_brain.team and GameManager.team_size < 11 and not NetworkManager.is_online():
+		var small := GameManager.team_size <= 5
+		var gap := player_ref.global_position.distance_to(carrier.global_position)
+		if _move_mode == "PRESS" and gap < (5.5 if small else 4.5):
+			_cmd.sprint = false
+			if ball_ref.steal_immunity > 0.35:
+				_cmd.move_dir *= smoothstep(0.95,2.2,gap)
+			_cmd.move_dir *= lerpf(0.62 if small else 0.77,1.0,smoothstep(1.2,5.5,gap))
+		if ball_ref.steal_immunity > 0 or player_ref.global_position.distance_to(ball_ref.global_position) > (1.08 if small else 1.22):
+			_cmd.tackle = false
 
 	# Clear one-shot triggers after emitting
 	_want_pass = false
@@ -444,6 +458,38 @@ func _screened_finish(origin: Vector3, target: Vector3) -> bool:
 			return true
 	return false
 
+# A nearby marker affects execution after the bot has chosen a clear lane.
+# Evaluate once per decision, in pitch coordinates, with no global RNG draws.
+func _pressured_target(origin: Vector3, target: Vector3) -> Vector3:
+	if tactical_brain.teammates.size()!=5 or player_ref.is_human or GameManager.is_penalty_shootout or GameManager.is_practice_mode or NetworkManager.is_online():
+		return target
+	var shot := (target-origin).slide(Vector3.UP)
+	var depth := absf(shot.z)
+	if depth<=4.0:
+		return target
+	var direction := shot.normalized()
+	var pressure := 0.0
+	for defender in tactical_brain.opponents:
+		if defender.role=="GK":
+			continue
+		var offset: Vector3 = (defender.global_position-origin).slide(Vector3.UP)
+		var distance := offset.length()
+		if distance>=2.6:
+			continue
+		var facing := offset.normalized().dot(direction)
+		var weight := lerpf(0.48,1.0,smoothstep(-1.0,0.25,facing))
+		pressure = maxf(pressure,weight*(1.0-smoothstep(0.65,2.6,distance)))
+	if pressure<=0.0:
+		return target
+	# Identical shot sequences on mirrored teams get mirrored deviations.
+	# Repeated evaluations during windup never roll a new aim.
+	var local_slot := slot_index % 5
+	var sample := hash(Vector3i(local_slot,player_ref.shot_attempts,ball_ref.strike_id))
+	var error := (float(sample & 65535)/32767.5)-1.0
+	var skill := clampf((float(player_ref.stats.shot)-1.0)/98.0,0.0,1.0)
+	var spread := lerpf(2.0,1.12,skill)*smoothstep(4.0,9.0,depth)*pressure
+	return target+Vector3.RIGHT*error*spread*tactical_brain.get_attack_dir_z()
+
 func _decide_with_ball(my_pos: Vector3) -> void:
 	var opp_goal_pos: Vector3 = Vector3(0.0, 0.0, tactical_brain.get_opp_goal_z())
 	var dist_to_goal: float = my_pos.distance_to(opp_goal_pos)
@@ -469,6 +515,18 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 			blocked = _screened_finish(ball_ref.global_position,shot_target)
 			if blocked and (mate != null or not pressured):
 				shooting_lane = false
+	# Move the origin of a blocked return pass for a few decision ticks.
+	var caller := tactical_brain.pass_request_target
+	if caller and caller != player_ref and not requested and tactical_brain.request_probe > 0 and not NetworkManager.is_online():
+		if not shooting_lane and not _is_opponent_close(1.65) and my_pos.distance_to(caller.global_position) < 30:
+			var lane := my_pos.direction_to(caller.global_position)
+			var across := Vector3(-lane.z,0,lane.x)
+			if across.dot(my_pos) > 0:
+				across = -across
+			_move_mode = "OPEN_PASS"
+			_desired_target = my_pos + across*1.4
+			_want_sprint = false
+			return
 	# Carry into free space before recycling. Leave quick returns and finishes available.
 	var carry_window := 0.58 if player_ref.role!="DEF" else 0.32
 	if _control_time < carry_window and not requested and not shooting_lane and not _is_opponent_close(2.6) and goal_depth > 8.0 and tactical_brain.wall != player_ref:
@@ -506,13 +564,14 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 			_aim_dir = to_mate.normalized()
 			_want_pass = true
 			_move_mode = "DRIBBLE"
-			if requested:
+			if requested and NetworkManager.is_online():
 				tactical_brain.pass_request_target = null
 			return
 
 	# Keep the ball moving from acute angles. Aim across the keeper.
 	var in_attacking_half: bool = (my_pos.z * tactical_brain.get_attack_dir_z()) > 1.5
 	if in_attacking_half and shooting_lane:
+		shot_target = _pressured_target(ball_ref.global_position,shot_target)
 		var to_shot: Vector3 = shot_target - ball_ref.global_position
 		to_shot.y = 0.0
 		_aim_dir = to_shot.normalized()

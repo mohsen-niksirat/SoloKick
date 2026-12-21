@@ -266,7 +266,6 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 			locomotion = "GK/StepL" if side_speed<0 else "GK/StepR"
 	if is_instance_valid(_boot):
 		_boot.enabled_pose = not special and locomotion=="" and _celebrate_timer <= 0 and _gk_dive_timer <= 0 and not is_gk_holding
-		_boot.facing = -global_basis.z
 		_boot.phase += delta * clampf(horiz_speed*2.0,5.0,15.0)
 		_boot.brace = pressure_side
 		_boot.stride = lerpf(_boot.stride,clampf(horiz_speed/4.0,0,1),1-exp(-14*delta))
@@ -905,7 +904,7 @@ func _setup_glb_model(model_path: String) -> bool:
 	if _skeleton:
 		_boot = Boot.new()
 		_skeleton.add_child(_boot)
-		_boot.bind(_skeleton)
+		_boot.bind(_skeleton,self)
 	_head_attach = null
 	_spine_attach = null
 	_setup_skeleton_attachments()
@@ -1321,6 +1320,38 @@ func is_winding_up() -> bool:
 	return not _action.is_empty()
 
 
+var _receive_delay := 0.0
+
+# Step into the rolling ball's path. Possession still requires boot contact.
+func _receive_step(stick: Vector3) -> Vector3:
+	if not ball_ref or ball_ref.owner_player or ball_ref.goal_locked or ball_ref.restart_frozen or role == "GK" or NetworkManager.is_online():
+		return stick
+	if ball_ref.last_kicker == self and ball_ref.pickup_cooldown > 0:
+		return stick
+	var gap := ball_ref.global_position - global_position
+	if gap.y > 0.48 or gap.y < -0.1:
+		return stick
+	gap.y = 0
+	var roll := ball_ref.velocity
+	roll.y = 0
+	var targeted := ball_ref.intended_receiver == self
+	var range_m := 3.6 if targeted else 2.25
+	if gap.length() > range_m or roll.length() > (22.0 if targeted else 15.0):
+		return stick
+	var toward := gap.normalized()
+	if stick.dot(toward) < -0.38 or (roll.dot(toward) > 1.0 and gap.length() > 1.25):
+		return stick
+	var time := clampf(-gap.dot(roll)/maxf(roll.length_squared(),0.01),0,0.18)
+	var intercept := gap + roll*time
+	if not targeted and roll.length()>5 and intercept.length()>1.15:
+		return stick
+	_facing_dir = toward
+	var step := (intercept - toward*0.32)*1.9
+	if intercept.dot(toward)<0.32 and roll.length()>2:
+		step -= toward*step.dot(toward)
+	return stick.lerp(step.limit_length(0.78),clampf(1.0-stick.length()*0.76,0,1))
+
+
 func touch_boot() -> bool:
 	var relative := to_local(ball_ref.global_position)
 	if relative.z > 0.19 or relative.z < -0.66 or absf(relative.x) > 0.43 or relative.y > 1.16:
@@ -1340,7 +1371,15 @@ func touch_boot() -> bool:
 	return true
 
 
+func set_throw_pose(active: bool) -> void:
+	if is_instance_valid(_boot):
+		_boot.throwing = active
+		_boot.glove_target = global_position+Vector3.UP*1.87-global_basis.z*0.1
+		_boot.glove_right = global_basis.x
+
 func reset_for_kickoff() -> void:
+	_receive_delay = 0.0
+	set_throw_pose(false)
 	_football_left = 0
 	_action = ""
 	_facing_dir = Vector3(0,0,GameManager.get_attack_dir_z(team))
@@ -1458,6 +1497,13 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 and _football_left<=0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
 		var move_vec := Vector3(cmd.move_dir.x, 0.0, cmd.move_dir.y)
+		_receive_delay = maxf(0, _receive_delay-delta)
+		if cmd.kick_shoot or cmd.kick_cross or cmd.kick_pass or _action != "":
+			_receive_delay = 0.16
+		var assist := is_human and not owns_ball and _skill_dash_timer <= 0 and _receive_delay <= 0
+		var original := move_vec
+		if assist:
+			move_vec = _receive_step(move_vec)
 		if _skill_dash_timer>0 and not _cut.is_zero_approx():
 			var drive := move_vec.normalized() if move_vec.length()>0.1 else -global_basis.z
 			var burst := sin(PI*clampf((0.35-_skill_dash_timer)/0.27,0,1))
@@ -1500,7 +1546,7 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			var attack := float(GameManager.get_attack_dir_z(team))
 			var across := clampf((ball_ref.global_position.x-global_position.x)*0.13,-0.62,0.62)
 			_facing_dir = Vector3(across,0,attack).normalized()
-		elif move_len > 0.05:
+		elif move_len > 0.05 and (not assist or move_vec == original):
 			_facing_dir = move_vec.normalized()
 		elif not is_human and not owns_ball and ball_ref != null:
 			var look := ball_ref.global_position - global_position
@@ -1641,7 +1687,11 @@ func blocks_tackle_from(challenger: Vector3) -> bool:
 	if (end-global_position).dot(challenger-global_position)>=0:
 		return false
 	var closest := Geometry3D.get_closest_point_to_segment(global_position,challenger,end)
-	return closest.distance_squared_to(global_position)<0.22*0.22
+	var radius := 0.22
+	if is_human and not NetworkManager.is_online():
+		var planted := 1.0-smoothstep(2.0,6.5,velocity.length())
+		radius += planted*(0.045+absf(pressure_side)*0.065)
+	return closest.distance_squared_to(global_position)<radius*radius
 
 
 func _apply_player_separation(delta: float) -> void:
@@ -1660,7 +1710,11 @@ func _apply_player_separation(delta: float) -> void:
 		var approach := minf(0.0,velocity.dot(normal))
 		var compression := 1.0-smoothstep(0.47,0.85,dist)
 		# Absorb inward motion, preserving the tangential part of a shoulder run.
-		sep += normal*((0.85-dist)*7.0-approach*compression)
+		var yield_factor := 1.0
+		if is_human and ball_ref and ball_ref.owner_player == self and other.team != team and not NetworkManager.is_online():
+			if blocks_tackle_from(other.global_position):
+				yield_factor = lerpf(0.35,1.0,smoothstep(1.5,5.5,velocity.length()))
+		sep += normal*((0.85-dist)*7.0*yield_factor-approach*compression)
 	velocity += sep.limit_length(10.0)*minf(1.0,delta*60)
 
 

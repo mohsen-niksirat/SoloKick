@@ -152,6 +152,7 @@ func _default_settings() -> Dictionary:
 		"haptics_enabled": true,
 		"performance_mode": false,
 		"default_camera": 0,
+		"game_speed": 95,
 		"touch_layout": {
 			"button_scale": 1.0,
 			"joystick_sensitivity": 1.0,
@@ -168,6 +169,7 @@ func _normalize_settings(raw: Variant) -> Dictionary:
 	base["sfx_enabled"] = bool(d.get("sfx_enabled", true))
 	base["haptics_enabled"] = bool(d.get("haptics_enabled", true))
 	base["performance_mode"] = bool(d.get("performance_mode", false))
+	base["game_speed"] = clampi(roundi(float(d.get("game_speed",95))/5.0)*5,80,110)
 	base["default_camera"] = clampi(int(d.get("default_camera", 0)), 0, 3)
 	var tl_raw: Variant = d.get("touch_layout", {})
 	var tl: Dictionary = {"button_scale": 1.0, "joystick_sensitivity": 1.0, "offsets": {}}
@@ -202,6 +204,10 @@ func _apply_settings() -> void:
 		GameManager.apply_performance_mode(bool(settings.get("performance_mode", false)))
 		GameManager.selected_camera_mode = clampi(int(settings.get("default_camera", 0)), 0, 3)
 
+
+func cycle_game_speed() -> void:
+	var value := int(settings.get("game_speed",95))
+	update_settings({"game_speed":80 if value>=110 else value+5})
 
 func update_settings(patch: Dictionary) -> void:
 	var merged: Dictionary = _normalize_settings(settings)

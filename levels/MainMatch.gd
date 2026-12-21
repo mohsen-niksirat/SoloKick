@@ -41,6 +41,32 @@ var _last_kickoff_frame: int = -1
 var _goal_celebration_active: bool = false
 var _opening_team := MatchRules.TEAM_BLUE
 var _kickoff_half := 0
+var _center_player: PlayerController
+
+func _prepare_center_pass() -> void:
+	var p := _center_player
+	if _is_online or _is_practice or not is_instance_valid(p):
+		return
+	var nearest := INF
+	for mate in all_players:
+		if mate == p or mate.team != p.team or mate.role == "GK":
+			continue
+		var distance: float = p.position.distance_squared_to(mate.position)
+		if distance < nearest:
+			nearest = distance
+			_restart_option = mate
+	if not _restart_option:
+		return
+	var side := -1.0 if _restart_option.position.x < 0 else 1.0
+	_restart_option.position = Vector3(side*3.5,0,-p._facing_dir.z*1.8)
+	_restart_taker = p
+	_restart_kind = "KICKOFF"
+	restart_left = 5.0 if p == human_player else 0.45
+	ball.claim(p)
+	ball.restart_frozen = true
+	if touch_controls:
+		touch_controls.set_has_ball(p == human_player)
+
 var _kickoff_team: int = MatchRules.TEAM_BLUE
 
 var _replay_buffer: Array = []
@@ -94,6 +120,12 @@ func _enter_tree() -> void:
 		GameManager.team_size = 5
 
 
+var _finished := false
+
+func apply_game_speed() -> void:
+	GameManager.match_speed = 1.0 if _is_online or _finished else float(ProfileManager.settings.get("game_speed",95))/100.0
+	Engine.time_scale = GameManager.match_speed
+
 func _ready() -> void:
 	_player_scene = load("res://entities/player/Player.tscn") as PackedScene
 	_is_online = (NetworkManager != null and NetworkManager.has_method("is_online") and NetworkManager.is_online())
@@ -101,6 +133,7 @@ func _ready() -> void:
 	_is_practice = (not _is_online) and (GameManager != null and GameManager.get("is_practice_mode") == true)
 	_is_boss_duel = (not _is_online) and (not _is_practice) and (GameManager != null and GameManager.get("is_boss_duel") == true)
 
+	apply_game_speed()
 	_prepare_kits()
 	_spawn_teams()
 	if OS.has_feature("thermal_probe") and OS.is_debug_build():
@@ -328,41 +361,173 @@ func substitute(role: String,key: int) -> bool:
 	return false
 
 
+var _restart_taker: PlayerController
+var _restart_kind := ""
+var _restart_option: PlayerController
+
 func _clear_restart() -> void:
+	if is_instance_valid(_restart_taker):
+		_restart_taker.set_throw_pose(false)
+	if is_instance_valid(ball):
+		ball.restart_frozen = false
+	_restart_taker = null
+	_restart_option = null
+	_restart_kind = ""
 	restart_left = 0
-	for p in blue_players:
+	for p in all_players:
 		if p.has_meta("restart_target"):
 			p.remove_meta("restart_target")
 
-
 func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
 	_clear_restart()
-	var choice := int(sheet.get("corner" if kind=="CORNER" else "free",0))
-	if choice==0 or kind not in ["CORNER","FREE_KICK"]:
-		return
-	var attack := float(GameManager.get_attack_dir_z(MatchRules.TEAM_BLUE))
+	var team := int(taker.team)
+	var attack := float(GameManager.get_attack_dir_z(team))
 	var side := 1.0 if spot.x>=0 else -1.0
 	var width := float(GameManager.get_pitch_width())*0.5
 	var length := float(GameManager.get_pitch_length())*0.5
+	var choice := int(sheet.get("corner" if kind=="CORNER" else "free",0)) if team==0 else 0
 	var target := Vector3(spot.x-side*4,0,spot.z-attack*2.5)
-	if choice>1:
-		target = Vector3(side*(2.0 if choice==2 else -2.0),0,attack*(length-3.2))
+	if kind=="GOAL_KICK":
+		side = -1.0 if team==0 else 1.0
+		target = Vector3(side*width*0.55,0,spot.z+attack*6)
+	elif kind=="THROW_IN":
+		target = Vector3(spot.x-side*5,0,spot.z+attack*4)
+	elif choice>1 or (kind=="CORNER" and choice==0):
+		target = Vector3(side*(-2.0 if choice==3 else 2.0),0,attack*(length-3.8))
 	target.x = clampf(target.x,1-width,width-1)
 	target.z = clampf(target.z,1-length,length-1)
-	var receiver: Node3D
 	var best := INF
-	for mate in blue_players:
-		if mate==taker or mate.is_human or mate.role=="GK":
+	for mate in all_players:
+		if mate==taker or mate.team!=team or mate.role=="GK" or mate.is_human:
 			continue
-		var cost: float = mate.position.distance_to(target)+(6 if mate.role=="DEF" else 0)
+		var cost: float = mate.position.distance_to(target)
+		if (mate.role=="DEF")!=(kind=="GOAL_KICK"):
+			cost += 6
 		if cost<best:
 			best = cost
-			receiver = mate
-	if receiver!=null:
-		receiver.position = target
-		receiver.velocity = Vector3.ZERO
-		receiver.set_meta("restart_target",target)
-		restart_left = 3.0
+			_restart_option = mate
+	if _restart_option:
+		_restart_option.position = target
+		_restart_option.set_meta("restart_target",target)
+	var mark := Vector3(spot.x,0,spot.z)
+	var occupied: Array[Vector3] = [target]
+	for p in all_players:
+		p.velocity = Vector3.ZERO
+		if p==taker or p==_restart_option:
+			continue
+		var opponent: bool = p.team!=team
+		var gap := 2.0 if kind=="THROW_IN" else (minf(9.15,width*0.52) if opponent else 3.0)
+		var pos: Vector3 = p.position
+		if kind=="GOAL_KICK" and opponent:
+			var depth := (pos.z-spot.z)*attack
+			if depth<6.5:
+				pos.z = spot.z+attack*6.5
+		if pos.distance_to(mark)<gap:
+			var away := (pos-mark).normalized()
+			if kind=="THROW_IN" or kind=="CORNER":
+				away = Vector3(-side,0,-signf(spot.z)*0.7).normalized()
+			elif kind=="GOAL_KICK" or away.is_zero_approx():
+				away = Vector3(0,0,attack)
+			pos = mark+away*gap
+		for i in 16:
+			pos.x = clampf(pos.x,0.7-width,width-0.7)
+			pos.z = clampf(pos.z,0.7-length,length-0.7)
+			var clear := true
+			for other in occupied:
+				if other.distance_to(pos)<1.25:
+					clear = false
+					break
+			if clear and pos.distance_to(mark)>=gap-0.01:
+				break
+			var angle := (i+1)*2.4
+			pos = mark+Vector3(cos(angle),0,sin(angle))*(gap+1.4+0.2*i)
+		p.position = pos
+		occupied.append(pos)
+	_restart_taker = taker
+	_restart_kind = kind
+	restart_left = 6.0 if taker.is_human else 0.85
+	ball.restart_frozen = true
+	var aim := mark.direction_to(target)
+	if kind=="FREE_KICK":
+		aim = Vector3(0,0,attack)
+	elif kind=="THROW_IN":
+		aim = Vector3(-side,0,0)
+	taker.position = mark-aim*0.38
+	taker._facing_dir = aim
+	taker.rotation.y = atan2(-aim.x,-aim.z)
+	if kind=="THROW_IN":
+		taker.set_throw_pose(true)
+		ball.position = taker.position+Vector3.UP*1.87+aim*0.1
+	if taker.is_human and touch_controls:
+		touch_controls.reset_input()
+		touch_controls.set_has_ball(true)
+		touch_controls._last_aim_dir = aim
+
+func _play_restart(delta: float) -> void:
+	var p := _restart_taker
+	restart_left -= delta
+	var cmd := PlayerCommand.new()
+	if p.is_human and touch_controls:
+		cmd = touch_controls.build_player_command(camera_rig)
+	if _restart_kind == "KICKOFF" and not (cmd.kick_pass or cmd.kick_cross or cmd.kick_shoot):
+		if p == human_player and cmd.move_dir.length() > 0.18:
+			_clear_restart()
+			p.apply_command(cmd,delta)
+			return
+		if p != human_player and human_player and human_player.team == p.team and touch_controls:
+			var request := touch_controls.build_player_command(camera_rig)
+			if request.kick_pass:
+				_restart_option = human_player
+				restart_left = 0
+	if restart_left>0 and not (cmd.kick_pass or cmd.kick_cross or cmd.kick_shoot):
+		return
+	var kind := _restart_kind
+	var receiver := _restart_option
+	if p.is_human and cmd.move_dir.length()>0.15:
+		var selected = p.find_best_pass_target(cmd.aim_dir)
+		if selected and selected!=p:
+			receiver = selected
+	var aim := p._facing_dir
+	if receiver:
+		aim = p.position.direction_to(receiver.position)
+	if cmd.kick_shoot and not cmd.aim_dir.is_zero_approx():
+		aim = cmd.aim_dir
+	if kind == "KICKOFF":
+		p.position = -aim*0.38
+	p._facing_dir = aim
+	p.rotation.y = atan2(-aim.x,-aim.z)
+	_clear_restart()
+	if kind=="THROW_IN":
+		ball.position.x = signf(ball.position.x)*(GameManager.get_pitch_width()*0.5-0.06)
+		var span := p.position.distance_to(receiver.position) if receiver else 6.0
+		var flight := clampf(span/12.0,0.58,1.28)
+		var speed := minf(20,span/flight+span*0.13)
+		ball.kick(aim*speed+Vector3.UP*(9*flight-1.7/flight),p)
+		ball.intended_receiver = receiver
+		ball.pass_window = flight+0.32
+		p.passes_played += 1
+
+	elif cmd.kick_shoot:
+		p._perform_shoot(aim,cmd.shoot_power,cmd.curve_input)
+	elif cmd.kick_cross or (kind=="CORNER" and not cmd.kick_pass and receiver and p.position.distance_to(receiver.position)>7):
+		var distance := p.position.distance_to(receiver.position) if receiver else 12.0
+		var flight := clampf(distance/16.0,0.65,1.30)
+		ball.kick(aim*minf(24.0,distance/flight+distance*0.13)+Vector3.UP*(9.0*flight+1.0/flight),p)
+		p._strike_clip = "Shoot_Right"
+		p._pro_clip = "Anim_Cross"
+		p._strike_duration = 0.40
+		p._strike_strength = 0.9
+		p._kick_anim_timer = 0.4
+		AudioManager.play_kick(1.05,"cross")
+	else:
+		p.pass_receiver = receiver
+		p._perform_pass(aim)
+	if p==human_player:
+		human_shots = p.shot_attempts
+		human_passes = p.passes_played
+		if match_hud:
+			match_hud.set_human_stats(human_goals_scored,human_shots,human_passes)
+	GameManager.is_match_active = true
 
 
 func _build_formation_specs(t_size: int, is_blue: bool) -> Array:
@@ -490,13 +655,16 @@ var metrics := Metrics.new()
 var metrics_tick := 0
 
 func _physics_process(delta: float) -> void:
+	if _finished:
+		if _is_online and _is_server:
+			_tick_server_snapshot(delta)
+		return
 	if not _is_online and not _is_practice and is_instance_valid(ball) and not _goal_celebration_active:
 		metrics_tick += 1
 		metrics.sample(self,GameManager,metrics_tick)
-	if restart_left>0:
-		restart_left -= delta
-		if restart_left<=0 or ball.goal_locked or (ball.owner_player!=null and ball.owner_player!=human_player) or (ball.owner_player==null and ball.velocity.length()>1.0):
-			_clear_restart()
+	if is_instance_valid(_restart_taker):
+		_play_restart(delta)
+		return
 	if _is_online and not NetworkManager.is_online():
 		return
 	if _is_online and not _is_server:
@@ -543,6 +711,7 @@ func _physics_process(delta: float) -> void:
 		_countdown_timer -= delta
 		if _countdown_timer <= 0.0:
 			_countdown_active = false
+			_prepare_center_pass()
 			if GameManager != null:
 				GameManager.is_match_active = true
 			if match_hud != null:
@@ -777,8 +946,11 @@ func _dict_to_command(d: Variant) -> PlayerCommand:
 	return cmd
 
 func _reset_positions_for_kickoff() -> void:
-	if not _is_server:
+	if not _is_server or _finished:
 		return
+	_clear_restart()
+	_pending_set_piece.clear()
+	_set_piece_timer = 0
 	var cur_frame: int = Engine.get_physics_frames()
 	if cur_frame == _last_kickoff_frame:
 		return
@@ -804,16 +976,17 @@ func _reset_positions_for_kickoff() -> void:
 	var half_sign: float = 1.0
 	if GameManager != null and GameManager.has_method("get_attack_dir_z"):
 		half_sign = -float(GameManager.get_attack_dir_z(MatchRules.TEAM_BLUE))
-	var kickoff_striker_placed: bool = false
+	_center_player = null
+	var preferred: bool = not _is_online and is_instance_valid(human_player) and human_player.team == _kickoff_team and human_player.role == "FWD"
 	for p in kickoff_positions.keys():
 		if p != null and is_instance_valid(p):
 			var base_pos: Vector3 = kickoff_positions[p]
 			var target_pos: Vector3 = Vector3(base_pos.x * half_sign, base_pos.y, base_pos.z * half_sign)
 			var p_team: int = int(p.get("team"))
-			if not _is_practice and p_team == _kickoff_team and not kickoff_striker_placed and str(p.get_meta("sub_role", p.get("role"))) in ["ST", "FWD"]:
+			if not _is_practice and p_team == _kickoff_team and _center_player == null and (p == human_player if preferred else str(p.get_meta("sub_role", p.get("role"))) in ["ST", "FWD"]):
 				var team_side: float = half_sign if p_team == MatchRules.TEAM_BLUE else -half_sign
-				target_pos = Vector3(0.0, 0.0, 0.85 * team_side)
-				kickoff_striker_placed = true
+				target_pos = Vector3(0.0, 0.0, (0.85 if _is_online else 0.38) * team_side)
+				_center_player = p
 			elif not _is_practice and p_team != _kickoff_team:
 				# Push scoring team players cleanly outside the center circle (>= 3.8m)
 				var flat_dist: float = Vector2(target_pos.x, target_pos.z).length()
@@ -935,6 +1108,7 @@ func _exit_tree() -> void:
 	if _previous_format != 0:
 		GameManager.team_size = _previous_format
 		GameManager.ai_difficulty = _previous_difficulty
+	GameManager.match_speed = 1.0
 	Engine.time_scale = 1.0
 
 func _play_network_celebration(slot: int, style: String) -> void:
@@ -943,6 +1117,8 @@ func _play_network_celebration(slot: int, style: String) -> void:
 
 
 func _on_goal_scored(scoring_team: int) -> void:
+	if _finished:
+		return
 	if drill:
 		drill.finish_attempt(scoring_team==MatchRules.TEAM_BLUE)
 	if GameManager != null and GameManager.get("is_penalty_shootout") == true:
@@ -976,7 +1152,7 @@ func _on_goal_scored(scoring_team: int) -> void:
 				scorer.trigger_celebration(1.4)
 	if not _is_online and get_tree() != null:
 		Engine.time_scale = 0.35
-		get_tree().create_timer(0.65, true, false, true).timeout.connect(func(): Engine.time_scale = 1.0)
+		get_tree().create_timer(0.65, true, false, true).timeout.connect(apply_game_speed)
 	if ball != null and EventBus.has_signal("match_event"):
 		var kmh: int = int(ball.get("last_goal_speed_kmh"))
 		if kmh > 0:
@@ -1064,7 +1240,7 @@ func _stop_goal_replay() -> void:
 		match_hud.show_replay_controls(false)
 
 func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yellow_card: bool) -> void:
-	if not _is_server or _is_practice:
+	if _finished or not _is_server or _is_practice or _set_piece_timer>0 or is_instance_valid(_restart_taker):
 		return
 	if AudioManager != null and AudioManager.has_method("play_whistle"):
 		AudioManager.play_whistle(true)
@@ -1076,10 +1252,13 @@ func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yel
 	var clamped_spot: Vector3 = Vector3(clampf(spot.x, -half_w + 1.5, half_w - 1.5), BallController.BALL_RADIUS, clampf(spot.z, -half_l + 2.0, half_l - 2.0))
 	if GameManager != null:
 		GameManager.is_match_active = false
+	ball.restart_frozen = true
 	_pending_set_piece = {"type": "FREE_KICK", "team": victim_team, "spot": clamped_spot}
 	_set_piece_timer = 0.85
 
 func _on_set_piece_triggered(piece_type: String, team: int, spot: Vector3) -> void:
+	if _finished or _set_piece_timer>0 or is_instance_valid(_restart_taker):
+		return
 	if GameManager.is_penalty_shootout:
 		_penalty_resolve_timer = 0.1
 		return
@@ -1094,15 +1273,19 @@ func _on_set_piece_triggered(piece_type: String, team: int, spot: Vector3) -> vo
 			GameManager.is_match_active = false
 		_practice_reset_timer = 0.7
 		return
-	var callout: String = "CORNER KICK!" if piece_type == "CORNER" else "GOAL KICK!"
+	var callout: String = {"CORNER":"CORNER KICK!","THROW_IN":"THROW-IN!"}.get(piece_type,"GOAL KICK!")
 	if EventBus.has_signal("match_event"):
 		EventBus.match_event.emit(callout, Color(0.32, 0.95, 0.62))
 	if GameManager != null:
 		GameManager.is_match_active = false
+	ball.restart_frozen = true
 	_pending_set_piece = {"type": piece_type, "team": team, "spot": spot}
 	_set_piece_timer = 0.85
 
 func _execute_pending_set_piece() -> void:
+	if _finished:
+		return
+	_clear_restart()
 	if _pending_set_piece.is_empty():
 		if GameManager != null:
 			GameManager.is_match_active = true
@@ -1113,6 +1296,7 @@ func _execute_pending_set_piece() -> void:
 	_pending_set_piece.clear()
 
 	if ball != null:
+		ball.reset_to_center()
 		ball.set("goal_locked", false)
 		ball.set("owner_player", null)
 		ball.set("velocity", Vector3.ZERO)
@@ -1125,13 +1309,13 @@ func _execute_pending_set_piece() -> void:
 			if p != null and is_instance_valid(p) and str(p.get("role")) == "GK":
 				taker = p
 				break
-	elif (piece_type == "CORNER" or piece_type == "FREE_KICK") and team == MatchRules.TEAM_BLUE and human_player != null and is_instance_valid(human_player):
+	elif (piece_type == "CORNER" or piece_type == "FREE_KICK") and team == MatchRules.TEAM_BLUE and human_player != null and is_instance_valid(human_player) and human_player.role!="GK":
 		taker = human_player
 
 	if taker == null and not team_list.is_empty():
 		var best_d: float = INF
 		for p in team_list:
-			if p != null and is_instance_valid(p):
+			if p != null and is_instance_valid(p) and p.role!="GK":
 				var d: float = p.global_position.distance_squared_to(spot)
 				if d < best_d:
 					best_d = d
@@ -1144,26 +1328,17 @@ func _execute_pending_set_piece() -> void:
 		taker.global_position = Vector3(spot.x - offset_dir.x * 0.9, 0.5, spot.z - offset_dir.z * 0.9)
 		if taker is CharacterBody3D:
 			(taker as CharacterBody3D).velocity = Vector3.ZERO
-		if not _is_online and taker==human_player and team==MatchRules.TEAM_BLUE:
-			var inward := Vector3(-spot.x,0,-spot.z).normalized()
-			if piece_type=="FREE_KICK":
-				inward = Vector3(0,0,-GameManager.get_attack_dir_z(team))
-			taker.position = Vector3(spot.x,0,spot.z)+inward*0.38
-			taker.rotation.y = atan2(inward.x,inward.z)
-			taker._facing_dir = -inward
+		if not _is_online:
+			for player in all_players:
+				player.reset_for_kickoff()
+			for brain in ai_brains:
+				brain.reset_steering()
 			ball.steal_immunity = 0
 			ball.force_claim(taker)
 			_stage_restart(piece_type,spot,taker)
-			if touch_controls != null:
-				touch_controls._last_aim_dir = -inward if piece_type=="FREE_KICK" else inward
-				for mate in blue_players:
-					if mate.has_meta("restart_target"):
-						touch_controls._last_aim_dir = ball.global_position.direction_to(mate.global_position)
-						touch_controls._last_aim_dir.y = 0
-						touch_controls._last_aim_dir = touch_controls._last_aim_dir.normalized()
 
 	if GameManager != null:
-		GameManager.is_match_active = true
+		GameManager.is_match_active = not is_instance_valid(_restart_taker)
 	if AudioManager != null and AudioManager.has_method("play_whistle"):
 		AudioManager.play_whistle(false)
 
@@ -1198,12 +1373,32 @@ func get_blue_possession_pct() -> int:
 	return clampi(roundi(100.0 * blue_possession_time / total), 0, 100)
 
 func _on_match_ended(_score_blue: int, _score_red: int) -> void:
+	if _finished:
+		return
+	_finished = true
+	_stop_goal_replay()
+	_clear_restart()
+	_pending_set_piece.clear()
+	_set_piece_timer = 0
+	_countdown_active = false
+	apply_game_speed()
+	ball.velocity = Vector3.ZERO
+	for p in all_players:
+		p.velocity = Vector3.ZERO
+	for node in [ball,blue_tactics,red_tactics,players_container]:
+		if is_instance_valid(node):
+			node.process_mode = Node.PROCESS_MODE_DISABLED
 	if match_hud != null and match_hud.has_method("set_possession_pct"):
 		match_hud.set_possession_pct(get_blue_possession_pct())
 	if AudioManager != null and AudioManager.has_method("play_whistle"):
 		AudioManager.play_final_whistle()
 
 func _on_play_again() -> void:
+	_finished = false
+	for node in [ball,blue_tactics,red_tactics,players_container]:
+		if is_instance_valid(node):
+			node.process_mode = Node.PROCESS_MODE_INHERIT
+	apply_game_speed()
 	if not _is_online and not _is_practice and not _is_boss_duel:
 		# A new opponent needs a clean squad, stamina, cards and bench.
 		# Settings and career progress live in the autoloads.
