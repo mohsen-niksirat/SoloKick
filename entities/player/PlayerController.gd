@@ -1841,7 +1841,7 @@ func _perform_header(aim_dir: Vector3) -> void:
 	var impulse := Vector3(head_dir.x * horiz_speed, 1.2, head_dir.z * horiz_speed)
 	if not GameManager.is_penalty_shootout:
 		shot_attempts += 1
-	ball_ref.kick(impulse, self, true, 0.0)
+	ball_ref.kick(impulse, self, true, 0.0, true)
 	_header_timer = 0.35
 	if AudioManager:
 		AudioManager.play_kick(1.2)
@@ -1877,7 +1877,7 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 	var is_power_shot: bool = power_mult >= 1.35 or is_volley
 	if not GameManager.is_penalty_shootout:
 		shot_attempts += 1
-	ball_ref.kick(impulse, self, is_power_shot, curve_spin)
+	ball_ref.kick(impulse, self, is_power_shot, curve_spin, true)
 	_football_left = 0
 	_strike_clip = "Shoot_Right"
 	_pro_clip = "Anim_Shot"

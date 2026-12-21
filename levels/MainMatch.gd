@@ -1177,7 +1177,8 @@ func match_summary() -> Dictionary:
 	for player in all_players:
 		shots[player.team] += player.shot_attempts
 		passes[player.team] += player.passes_played
-	return {"shots":shots,"passes":passes,"control":get_blue_possession_pct(),
+	return {"on_target":ball.shot_totals.on_target.duplicate(),"saves":ball.shot_totals.saves.duplicate(),
+		"blocks":ball.shot_totals.blocks.duplicate(),"shots":shots,"passes":passes,"control":get_blue_possession_pct(),
 		"xg":metrics.xg.duplicate(),"size":GameManager.team_size,"seconds":int(GameManager.half_seconds()),
 		"difficulty":GameManager.ai_difficulty,"venue":GameManager.get_stadium_name()}
 
@@ -1209,6 +1210,7 @@ func _on_play_again() -> void:
 		if get_tree().reload_current_scene() == OK:
 			return
 	metrics = Metrics.new()
+	ball.reset_shot_totals()
 	metrics_tick = 0
 	for player in all_players:
 		player.shot_attempts = 0

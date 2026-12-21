@@ -131,12 +131,16 @@ func _history(index := 0) -> void:
 	_text(str(entry.get("venue","")),356,207,18)
 	var control := int(entry.get("control",50))
 	var values := [entry.get("shots",[0,0]),entry.get("passes",[0,0]),[control,100-control],entry.get("xg",[0,0])]
-	for i in 4:
-		var y := 274+i*77
+	var labels := ["Shots","Passes","Possession","Estimated xG"]
+	if entry.has("on_target"):
+		values.append_array([entry.on_target,entry.blocks,entry.saves])
+		labels.append_array(["On target","Defensive blocks","Keeper saves"])
+	for i in values.size():
+		var y := 248+i*(47 if values.size()>4 else 77)
 		var pair: Array = values[i]
 		var fmt := "%.2f" if i==3 else "%d%%" if i==2 else "%d"
 		_text(fmt % pair[0],356,y,22,Color("73d8ff"))
-		_text(["Shots","Passes","Possession","Estimated xG"][i],655,y,20)
+		_text(labels[i],655,y,20)
 		_text(fmt % pair[1],1030,y,22,Color("ff9591"))
 		var share := float(pair[0])/maxf(0.001,pair[0]+pair[1]) if pair[0]+pair[1]>0 else 0.5
 		for side in 2:

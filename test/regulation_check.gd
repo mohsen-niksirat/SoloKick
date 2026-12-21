@@ -71,6 +71,7 @@ func run() -> void:
 		for p in game.all_players:
 			shots[p.team]+=p.shot_attempts
 			passes[p.team]+=p.passes_played
+		print("OUTCOMES ",JSON.stringify(game.ball.shot_totals))
 		print("METRICS ",JSON.stringify(metrics.report()))
 		print("MATCH ",gm.team_size," start ",side," goals ",gm.score_blue,"-",gm.score_red," shots ",shots," passes ",passes," control ",control)
 		print("FINAL half ",gm.current_half," penalties ",gm.penalties_blue,"-",gm.penalties_red," ended ",ended)

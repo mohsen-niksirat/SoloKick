@@ -1,5 +1,11 @@
 # SoloKick · Offline roadmap
 
+## 3.0.1 · Shot outcomes and five-a-side review
+
+Match Maps and new Match History entries show each team's shots on target, defensive blocks and keeper saves. Old history entries keep the four original rows. Only shots and headers can start an attempt. A keeper catch or parry counts as a save when the remaining flight is projected inside the goal. The estimate uses 60 Hz gravity, drag, bounce, roll and spin for up to four seconds and checks ball clearance at the goal plane. A non-keeper opponent taking a moving attempt towards goal counts as a defensive block. Frame rebounds end the tracked attempt. Shootouts are excluded.
+
+[Read the 5v5 trial results](3.0.1-validation.md). Next, compare shooting accuracy under pressure against the current baseline with the same paired starts. Keep the Android sustained session and human reward-rate checks for device testing.
+
 ## 3.0.0 · Offline league and match balance
 
 Season > Match History retains the most recent 20 new league results, including score, penalty outcome, format, difficulty, venue, half duration, attempts, passes, possession and estimated xG. Older saves start with an empty history while keeping career and rival records. Next Match loads a fresh squad, resets the bench and fatigue and alternates opening possession across matchdays. Penalty wins now count as wins for the table, career and win rewards. Shootout kicks stay out of goals for and against.

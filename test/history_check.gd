@@ -17,7 +17,7 @@ func run() -> void:
 	await process_frame
 	for i in 6:
 		profile.record_league_match(2 if i%2==0 else 1,2,4 if i%2==0 else 0,3 if i%2==0 else 0,{
-			"shots":[11,9],"passes":[122,116],"control":53,"xg":[2.142,1.71],
+			"on_target":[6,7],"blocks":[1,3],"saves":[5,4],"shots":[11,9],"passes":[122,116],"control":53,"xg":[2.142,1.71],
 			"venue":"GRAND STADIUM","size":11,"difficulty":1,"seconds":120})
 	hub._history(5)
 	await process_frame

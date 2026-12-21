@@ -16,6 +16,62 @@ var owner_player: Node3D = null
 var intended_receiver: Node3D
 var pass_window := 0.0
 var strike_id := 0
+var shot_totals := {"on_target":[0,0],"blocks":[0,0],"saves":[0,0]}
+var _shot_team := -1
+
+func reset_shot_totals() -> void:
+	_shot_team = -1
+	for key in shot_totals:
+		shot_totals[key] = [0,0]
+
+# Estimate the remaining flight only at an interception. Never advance the live ball.
+func _headed_in() -> bool:
+	var direction: float = GameManager.get_attack_dir_z(_shot_team)
+	var line := _get_pitch_length()*0.5
+	var point := global_position
+	var speed := velocity
+	var spin := curve_spin
+	var dt := 1.0/60.0
+	if point.z*direction>line:
+		return _crossing.z*direction>0 and MatchRules.inside_goal_plane(_crossing)
+	for step in 240:
+		if speed.z*direction<=0.01:
+			return false
+		if point.y<=BALL_RADIUS+0.001 and absf(speed.y)<0.25:
+			speed.y = 0
+			speed = speed.move_toward(Vector3.ZERO,GROUND_FRICTION*dt*maxf(1,speed.length()*0.35))
+		else:
+			speed.y += GRAVITY*dt
+			speed.x *= 1-AIR_DRAG*dt
+			speed.z *= 1-AIR_DRAG*dt
+		if absf(spin)>0.01:
+			var side := Vector3(speed.z,0,-speed.x)
+			if side.length_squared()>9:
+				speed += side.normalized()*spin*9.5*dt
+			spin = move_toward(spin,0,1.4*dt)
+		var next := point+speed*dt
+		if next.z*direction>=line:
+			var hit := point.lerp(next,(direction*line-point.z)/(next.z-point.z))
+			var clearance := BALL_RADIUS+MatchRules.POST_RADIUS
+			return absf(hit.x)<MatchRules.GOAL_WIDTH*0.5-clearance and hit.y<MatchRules.GOAL_HEIGHT-clearance
+		if next.y<BALL_RADIUS:
+			next.y = BALL_RADIUS
+			speed.y = -speed.y*BOUNCE_DAMPING if speed.y< -1.2 else 0.0
+		point = next
+	return false
+
+func _resolve_touch(player: Node3D) -> void:
+	if _shot_team<0:
+		return
+	if is_instance_valid(player) and player.get("team")==1-_shot_team and not GameManager.is_penalty_shootout:
+		if player.get("role")=="GK" and player._is_in_own_penalty_box():
+			if _headed_in():
+				shot_totals.saves[player.team]+=1
+				shot_totals.on_target[_shot_team]+=1
+		elif velocity.length_squared()>4.0 and velocity.z*GameManager.get_attack_dir_z(_shot_team)>0:
+			shot_totals.blocks[player.team]+=1
+	_shot_team = -1
+
 var last_kicker: Node3D = null
 var last_touch_player: Node3D = null
 var all_players_ref: Array = []
@@ -306,6 +362,7 @@ func _move_past_frame(delta: float) -> void:
 		_track_line(start,end,line)
 		global_position = end
 		return
+	_shot_team = -1 # A rebound off the frame is a separate phase.
 	var impact := -velocity.dot(normal)
 	velocity += normal * (1.72*impact)
 	var contact := start+travel*first
@@ -335,6 +392,9 @@ func _check_goal_scored() -> void:
 			point = _crossing
 		_scored_inside = MatchRules.inside_goal_plane(point)
 		_crossing = Vector3.ZERO
+		if _scored_inside and _shot_team==GameManager.get_scoring_team_for_goal_z(signf(global_position.z)) and not GameManager.is_penalty_shootout:
+			shot_totals.on_target[_shot_team]+=1
+		_shot_team = -1
 		if _scored_inside:
 			_record_goal_telemetry()
 			goal_locked = true
@@ -507,7 +567,10 @@ func _update_visuals(delta: float) -> void:
 			_drop_ring.visible = false
 
 
-func kick(impulse: Vector3, kicker: Node3D = null, is_power_shot: bool = false, spin: float = 0.0) -> void:
+func kick(impulse: Vector3, kicker: Node3D = null, is_power_shot: bool = false, spin: float = 0.0, shot: bool = false) -> void:
+	_resolve_touch(kicker)
+	if shot and is_instance_valid(kicker) and not GameManager.is_penalty_shootout:
+		_shot_team = kicker.team
 	strike_id += 1
 	if _mesh: _mesh.position = Vector3.ZERO
 	intended_receiver = null
@@ -551,6 +614,7 @@ func claim(player: Node3D) -> bool:
 		return false
 
 	intended_receiver = null
+	_resolve_touch(player)
 	owner_player = player
 	last_touch_player = player
 	steal_immunity = 0.65
@@ -571,6 +635,7 @@ func force_claim(player: Node3D) -> bool:
 	if owner_player != null and owner_player != player and owner_player.get("is_gk_holding") == true:
 		return false
 	intended_receiver = null
+	_resolve_touch(player)
 	owner_player = player
 	_next_touch = 0.0
 	_since_touch = 0.0
@@ -588,6 +653,7 @@ func release() -> void:
 
 
 func reset_to_center() -> void:
+	_shot_team = -1
 	if _mesh: _mesh.position = Vector3.ZERO
 	intended_receiver = null
 	owner_player = null

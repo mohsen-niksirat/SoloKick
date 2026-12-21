@@ -701,6 +701,12 @@ func _open_map() -> void:
 		map.queue_redraw()
 	)
 	column.add_child(picker)
+	var totals: Dictionary = game.ball.shot_totals
+	var summary := Label.new()
+	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	summary.text = "BLUE   %d  On target  %d     /     %d  Blocks  %d     /     %d  Saves  %d   RED" % [
+		totals.on_target[0],totals.on_target[1],totals.blocks[0],totals.blocks[1],totals.saves[0],totals.saves[1]]
+	column.add_child(summary)
 	column.add_child(map)
 	var close := Button.new()
 	close.text = "BACK TO RESULT"
