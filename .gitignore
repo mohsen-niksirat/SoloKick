@@ -13,6 +13,7 @@ assets/local_training/
 
 # Python backend virtualenvs & local DB
 server/economy_api/__pycache__/
+tools/__pycache__/
 server/economy_api/*.db
 server/economy_api/*.db-wal
 server/economy_api/*.db-shm

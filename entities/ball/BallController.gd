@@ -1,6 +1,14 @@
 class_name BallController
 extends Node3D
 
+signal shot_released(shooter: Node3D, detail: Dictionary)
+var _flight: Dictionary = {}
+
+func _finish_flight(result: String) -> void:
+	if not _flight.is_empty():
+		_flight["outcome"] = result
+		_flight = {}
+
 signal net_contact(point: Vector3, speed: float)
 
 const GRAVITY: float = -18.0
@@ -20,6 +28,7 @@ var shot_totals := {"on_target":[0,0],"blocks":[0,0],"saves":[0,0]}
 var _shot_team := -1
 
 func reset_shot_totals() -> void:
+	_finish_flight("reset")
 	_shot_team = -1
 	for key in shot_totals:
 		shot_totals[key] = [0,0]
@@ -66,10 +75,13 @@ func _resolve_touch(player: Node3D) -> void:
 	if is_instance_valid(player) and player.get("team")==1-_shot_team and not GameManager.is_penalty_shootout:
 		if player.get("role")=="GK" and player._is_in_own_penalty_box():
 			if _headed_in():
+				_finish_flight("save")
 				shot_totals.saves[player.team]+=1
 				shot_totals.on_target[_shot_team]+=1
 		elif velocity.length_squared()>4.0 and velocity.z*GameManager.get_attack_dir_z(_shot_team)>0:
+			_finish_flight("block")
 			shot_totals.blocks[player.team]+=1
+	_finish_flight("touch")
 	_shot_team = -1
 
 var last_kicker: Node3D = null
@@ -368,6 +380,7 @@ func _move_past_frame(delta: float) -> void:
 		_track_line(start,end,line)
 		global_position = end
 		return
+	_finish_flight("frame")
 	_shot_team = -1 # A rebound off the frame is a separate phase.
 	var impact := -velocity.dot(normal)
 	velocity += normal * (1.72*impact)
@@ -399,7 +412,9 @@ func _check_goal_scored() -> void:
 		_scored_inside = MatchRules.inside_goal_plane(point)
 		_crossing = Vector3.ZERO
 		if _scored_inside and _shot_team==GameManager.get_scoring_team_for_goal_z(signf(global_position.z)) and not GameManager.is_penalty_shootout:
+			_finish_flight("goal")
 			shot_totals.on_target[_shot_team]+=1
+		_finish_flight("wide")
 		_shot_team = -1
 		if _scored_inside:
 			_record_goal_telemetry()
@@ -470,6 +485,8 @@ func _update_dribble(delta: float) -> void:
 		# Roll to the outside foot while bracing, taper at sprint speed.
 		reach += 0.065*(1.0-smoothstep(2,7,speed))
 	lead -= player.global_basis.x*shield*reach*control
+	if player.crowd_pressure > 0.01:
+		lead *= 1.0-0.18*player.crowd_pressure
 	var error := lead - offset
 	var urgent := (velocity-player.velocity).length() > 2.0 or error.length()>0.17
 	if speed < 0.08 and velocity.length()<0.08 and error.length()<(0.055 if absf(shield)>0.3 else 0.14):
@@ -482,6 +499,7 @@ func _update_dribble(delta: float) -> void:
 		return
 	_since_touch = 0
 	_next_touch = clampf(0.145-speed*0.007-tight*0.025,0.08,0.145)
+	_next_touch *= 1.0-0.32*player.crowd_pressure
 	# Each contact sets a rolling velocity. The ball remains free between steps.
 	var follow := lerpf(1.018 if close_control else 1.055,0.97,turn*control)
 	velocity = player.velocity * follow + (error*lerpf(13.0,10.0,turn)).limit_length(4.0)
@@ -506,6 +524,7 @@ func _check_throw_in(before: Vector3) -> bool:
 		return false
 	var last_team := int(last_touch_player.team) if is_instance_valid(last_touch_player) else (int(last_kicker.team) if is_instance_valid(last_kicker) else 1)
 	goal_locked = true
+	_finish_flight("wide")
 	_shot_team = -1
 	velocity = Vector3.ZERO
 	release()
@@ -617,6 +636,9 @@ func kick(impulse: Vector3, kicker: Node3D = null, is_power_shot: bool = false, 
 	pickup_cooldown = 0.22
 	curve_spin = clampf(spin, -1.0, 1.0)
 	velocity = impulse
+	if _shot_team >= 0 and shot_released.has_connections():
+		_flight = {"outcome":"unresolved"}
+		shot_released.emit(kicker,_flight)
 	if is_power_shot:
 		_power_flash_timer = 0.45
 		if _mesh != null:
@@ -693,6 +715,7 @@ func release() -> void:
 
 
 func reset_to_center() -> void:
+	_finish_flight("reset")
 	restart_frozen = false
 	_shot_team = -1
 	if _mesh: _mesh.position = Vector3.ZERO

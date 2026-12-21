@@ -20,8 +20,14 @@ func run() -> void:
 	game.ball.owner_player = game.red_players.back()
 	data.sample(game, gm, 13)
 	game.ball.owner_player = null
-	game.ball.last_kicker = player
 	player.shot_attempts += 1
+	game.red_players[1].position = game.ball.position+Vector3.FORWARD
+	game.ball.kick(Vector3.FORWARD*15,player,false,0,true)
+	game.red_players[1].position = Vector3(9,0,9)
+	game.ball.claim(game.red_players[1])
+	if data.contacts.size()!=1 or data.contacts[0].pressure<0.25 or data.contacts[0].outcome!="block":
+		quit(1)
+		return
 	data.sample(game, gm, 14)
 	data.sample(game, gm, 15)
 	gm.is_match_active = false
@@ -39,7 +45,9 @@ func run() -> void:
 	var picker: OptionButton = pop.get_child(0).get_child(0)
 	picker.item_selected.emit(11)
 	await process_frame
-	if picker.item_count!=12:
+	picker.item_selected.emit(12)
+	await process_frame
+	if picker.item_count!=13 or pop.get_child(0).get_child(2).selected != -2:
 		quit(1)
 		return
 	pop.hide()

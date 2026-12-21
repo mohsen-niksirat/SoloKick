@@ -16,6 +16,8 @@ func run():
 		return
 	var gm = root.get_node("GameManager")
 	var ball = load("res://entities/ball/Ball.tscn").instantiate()
+	var records := []
+	ball.shot_released.connect(func(_player, contact): records.append(contact))
 	var shooter = load("res://entities/player/Player.tscn").instantiate()
 	var keeper = load("res://entities/player/Player.tscn").instantiate()
 	keeper.role = "GK"
@@ -34,6 +36,7 @@ func run():
 				var dir = Vector3.BACK*gm.get_attack_dir_z(team)
 				var goal = dir*gm.get_pitch_length()*0.5
 				keeper.position = goal-dir
+				records.clear()
 				ball.reset_shot_totals()
 				for kind in ["catch","parry","wide","high","block","pass","shootout","goal"]:
 					ball.reset_to_center()
@@ -57,6 +60,7 @@ func run():
 						keeper.role = "DEF" if kind=="block" else "GK"
 						check(ball.claim(keeper),"touch "+kind)
 						ball.kick(-dir*10,keeper)
+				check(records.map(func(c): return c.outcome)==["save","save","touch","touch","block","goal"],"per-shot result and exclusions")
 				check(ball.shot_totals.saves[1-team]==2,"saves")
 				check(ball.shot_totals.on_target[team]==3,"target")
 				check(ball.shot_totals.blocks[1-team]==1,"block")

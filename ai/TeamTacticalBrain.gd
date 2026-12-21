@@ -121,6 +121,7 @@ func _on_kickoff_reset() -> void:
 	marker = null
 	threat = null
 	presser_player = null
+	outlets.clear()
 	pass_request_target = null
 	pass_request_timer = 0.0
 	attacking = false
@@ -229,6 +230,7 @@ const LANES := {
 	"ST": Vector2(0,0.43)
 }
 var cover: Node3D
+var outlets := {}
 var support: Node3D
 var rival_style := 0
 var runner: Node3D
@@ -290,6 +292,69 @@ func _assign_unit(ball_pos: Vector3) -> void:
 			if cost < best:
 				best = cost
 				cover = mate
+
+
+	_plan_outlets(carrier,ball_pos)
+
+
+# Only the two closest available midfielders move out of shape under a double press.
+func _plan_outlets(carrier: Node3D, origin: Vector3) -> void:
+	var previous := outlets
+	outlets = {}
+	if not attacking or not carrier or not carrier.is_human or NetworkManager.is_online():
+		return
+	var threats := 0
+	for opponent in opponents:
+		if opponent.global_position.distance_squared_to(origin) < 12.25:
+			threats += 1
+	if threats < 2:
+		return
+	var width := _get_pitch_wid()*0.5-1.4
+	var length := _get_pitch_len()*0.5-2.7
+	var attack := get_attack_dir_z()
+	var reach := 4.8 if teammates.size()==7 else (4.0 if teammates.size()==5 else 6.2)
+	var options: Array[Vector3] = []
+	for side in [-1.0,1.0]:
+		for depth in [-0.65,0.35,-1.05]:
+			var point := origin + Vector3(side*reach,0,depth*reach*attack)
+			point.y = 0
+			if absf(point.x)<=width and absf(point.z)<=length:
+				options.append(point)
+	for slot in (2 if teammates.size()==7 else 1):
+		var best := -INF
+		var helper: Node3D
+		var target := Vector3.ZERO
+		for mate in teammates:
+			if mate == carrier or mate.role != "MID" or mate.is_human or outlets.has(mate):
+				continue
+			for point in options:
+				var travel: float = mate.global_position.distance_to(point)
+				if travel > 11.0:
+					continue
+				var separation := 1.0
+				if slot > 0:
+					var first: Vector3 = outlets.values()[0]
+					separation = 1.0-origin.direction_to(first).dot(origin.direction_to(point))
+					if separation < 0.65:
+						continue
+				var space := 4.0
+				var lane := 2.0
+				for opp in opponents:
+					var q: Vector3 = opp.global_position+opp.velocity*0.2
+					space = minf(space,q.distance_to(point))
+					lane = minf(lane,q.distance_to(Geometry3D.get_closest_point_to_segment(q,origin,point)))
+				if space < 1.1:
+					continue
+				var score := lane*3 + space + separation - travel*0.46
+				if previous.has(mate) and point.distance_to(previous[mate]) < 2:
+					score += 1.3
+				if score > best:
+					best = score
+					helper = mate
+					target = point
+		if not helper:
+			break
+		outlets[helper] = target
 
 
 func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
@@ -384,6 +449,8 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 		depth = minf(depth,pos.z*attack-2.5)
 	if player.has_meta("restart_target"):
 		return player.get_meta("restart_target")
+	if attacking and outlets.has(player) and ball_ref.owner_player != null and ball_ref.owner_player.is_human:
+		return outlets[player]
 	if runs.has(player) and (ball_ref.owner_player == wall or ball_ref.intended_receiver == wall):
 		x = runs[player].x
 		depth = runs[player].z * attack

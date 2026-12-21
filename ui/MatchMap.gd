@@ -50,6 +50,28 @@ func _draw() -> void:
 		draw_arc(pitch.get_center(),18,0,TAU,32,line)
 		for y in [0,164]:
 			draw_rect(Rect2(origin+Vector2(51,y),Vector2(94,33)),line,false,1)
+		if selected == -2:
+			var marked := 0
+			var attempts := 0
+			var blocked := 0
+			for i in data.shots.size():
+				var shot: Array = data.shots[i]
+				if shot[0] != side:
+					continue
+				var contact: Dictionary = data.contacts[i]
+				var tight: bool = contact.pressure >= 0.25
+				var stopped: bool = contact.outcome == "block"
+				attempts += 1
+				marked += int(tight)
+				blocked += int(stopped)
+				var at := origin + pitch.size*Vector2(0.5+shot[3]/width_m,0.5-shot[4]/length_m)
+				draw_circle(at,5,Color.BLACK)
+				draw_circle(at,4,Color("ffc85b") if tight else Color.WHITE)
+				if stopped:
+					draw_arc(at,7,0,TAU,20,Color("ff7065"),2)
+			var line_text := "Pressure %d/%d   Blocked %d" % [marked,attempts,blocked]
+			draw_string(font,origin+Vector2(0,216),line_text,HORIZONTAL_ALIGNMENT_CENTER,196,13,ink)
+			continue
 		var lost := 0
 		for event in data.turnovers:
 			if event[0]!=side:
@@ -67,4 +89,6 @@ func _draw() -> void:
 					draw_circle(pt,3,Color.WHITE)
 		draw_string(font,origin+Vector2(0,216),"Team losses  %d" % lost,HORIZONTAL_ALIGNMENT_CENTER,196,14,ink)
 	var caption := "● Shots    × Lost ball    ↑ Attack    •    xG estimate" if selected<0 else "Player movement   ↑ Attack   •   Team xG estimate"
+	if selected == -2:
+		caption = "Gold = pressure   White = low pressure   Ring = blocked"
 	draw_string(font,Vector2(0,273),caption,HORIZONTAL_ALIGNMENT_CENTER,440,14,Color.WHITE)

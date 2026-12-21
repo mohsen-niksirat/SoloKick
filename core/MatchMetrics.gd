@@ -4,7 +4,7 @@ var maps := {}
 var shots := []
 var turnovers := []
 var xg := [0.0,0.0]
-var counts := {}
+var contacts: Array[Dictionary] = []
 var previous := -1
 var last := Vector3.ZERO
 var half := 0
@@ -30,25 +30,6 @@ func sample(game: Node, gm: Node, tick: int) -> void:
 			var col := clampi(floori(3.0 - p.position.x*dir*6.0/width),0,5)
 			var row := clampi(floori(4.0 + p.position.z*dir*8.0/length),0,7)
 			maps[id][row*6+col] += 1
-	var shooter: Variant = game.ball.last_kicker
-	if is_instance_valid(shooter) and shooter.shot_attempts > counts.get(shooter.net_slot_id,0):
-		counts[shooter.net_slot_id] = shooter.shot_attempts
-		var side: int = shooter.team
-		var dir: float = gm.get_attack_dir_z(side)
-		var x: float = -dir*shooter.position.x
-		var depth: float = dir*shooter.position.z
-		var distance := maxf(0.1,length*0.5-depth)
-		var goal_width := float(preload("res://core/MatchRules.gd").GOAL_WIDTH)
-		var angle := atan2(goal_width*distance,distance*distance+x*x-goal_width*goal_width*0.25)
-		var pressure := 5.0
-		for defender in (game.red_players if side == 0 else game.blue_players):
-			if defender.role != "GK":
-				pressure = minf(pressure,defender.position.distance_to(shooter.position))
-		# Heuristic only. No fitted match data yet.
-		var quality := 1.0/(1.0+exp(0.14*Vector2(x,distance).length()-1.6*angle+0.36*maxf(0,3-pressure)))
-		xg[side] += quality
-		shots.append([side,half,tick,x,depth,pressure,shooter.current_stamina,quality])
-		previous = -1
 	var owner: Variant = game.ball.owner_player
 	if is_instance_valid(owner):
 		if previous >= 0 and previous != owner.team:
@@ -58,4 +39,40 @@ func sample(game: Node, gm: Node, tick: int) -> void:
 		last = owner.position
 
 func report() -> Dictionary:
-	return {"xg":xg,"shots":shots,"turnovers":turnovers,"heat":maps}
+	return {"contacts":contacts,"xg":xg,"shots":shots,"turnovers":turnovers,"heat":maps}
+
+
+func record_shot(game: Node, gm: Node, tick: int, shooter: Node3D, detail: Dictionary) -> void:
+	var side: int = shooter.team
+	var dir: float = gm.get_attack_dir_z(side)
+	var origin: Vector3 = game.ball.global_position
+	var x := -dir*origin.x
+	var depth := dir*origin.z
+	var remaining := maxf(0.1,gm.get_pitch_length()*0.5-depth)
+	var distance := Vector2(x,remaining).length()
+	var width := float(preload("res://core/MatchRules.gd").GOAL_WIDTH)
+	var angle := atan2(width*remaining,remaining*remaining+x*x-width*width*0.25)
+	var nearest := 5.0
+	var pressure := 0.0
+	var flight: Vector3 = game.ball.velocity.slide(Vector3.UP).normalized()
+	for defender in (game.red_players if side == 0 else game.blue_players):
+		var offset: Vector3 = (defender.global_position-origin).slide(Vector3.UP)
+		if defender.role == "GK":
+			detail["keeper_x"] = -dir*defender.global_position.x
+			detail["keeper_depth"] = gm.get_pitch_length()*0.5-dir*defender.global_position.z
+			continue
+		var gap := offset.length()
+		nearest = minf(nearest,gap)
+		var facing := offset.normalized().dot(flight)
+		var weight := lerpf(0.48,1.0,smoothstep(-1.0,0.25,facing))
+		pressure = maxf(pressure,weight*(1.0-smoothstep(0.65,2.6,gap)))
+	# Initial horizontal line only, before spin, bounces and interceptions.
+	if flight.z*dir > 0.01:
+		detail["aim_x"] = x-flight.x*remaining/flight.z
+	detail["pressure"] = pressure
+	detail["distance"] = distance
+	contacts.append(detail)
+	var quality := 1.0/(1.0+exp(0.14*distance-1.6*angle+0.36*maxf(0,3-nearest)))
+	xg[side] += quality
+	shots.append([side,gm.current_half,tick,x,depth,nearest,shooter.current_stamina,quality])
+	previous = -1

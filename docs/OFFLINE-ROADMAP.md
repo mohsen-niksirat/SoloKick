@@ -1,5 +1,21 @@
 # SoloKick · Offline roadmap
 
+## 3.0.8 · Shot map and goalkeeper review
+
+Open the match map from the final result and select Shots under pressure. Gold marks pressure at contact and a red ring marks a later defensive block. The two can overlap. The existing team and player views remain available. [Paired match results](3.0.8-validation.md).
+
+## 3.0.7 · Crowded possession
+
+An incoming pass request no longer also triggers a first-time pass. Under a double press the carrier takes shorter touches. Two midfielders can offer separate outlets in seven-a-side games. Test with test/first_touch_check.gd.
+
+## 3.0.6 · Shielding and support
+
+Offline teammates prioritize a clear requested return and can step across a blocked lane. The receiving window depends on the format. A rear challenge has to clear the planted body.
+
+## 3.0.5 · Starts and reception
+
+Protect center restarts, buffer a pass through the countdown and assist short approaches to loose ground balls while respecting movement away from the ball.
+
 ## 3.0.4 · Shooting under pressure
 
 Offline five-a-side bots now allow for the nearest effective outfield challenge when executing a shot. Corner selection and lane checks happen first. A marker in front affects the strike more than a trailing player. Accuracy also depends on shooting skill and distance. The same attempt keeps its aim through the windup. Finishes within four metres of goal depth, manual aim, practice, shootouts, online sessions and larger formats keep their previous behavior.

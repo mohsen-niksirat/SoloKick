@@ -6,6 +6,7 @@ const DEFAULT_MODEL_PATH: String = "res://assets/models/skins/striker_001.glb"
 static var _shared_shadow_tex: ImageTexture = null
 var _foul_cooldown := 0.0
 var pressure_side := 0.0
+var crowd_pressure := 0.0
 var _cut := Vector3.ZERO
 var _bank := 0.0
 
@@ -1404,6 +1405,7 @@ func reset_for_kickoff() -> void:
 	_skill_dash_timer = 0.0
 	_skill_dash_cooldown = 0.0
 	pressure_side = 0
+	crowd_pressure = 0
 	_bank = 0
 	_cut = Vector3.ZERO
 	gk_hold_timer = 0.0
@@ -1446,7 +1448,29 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 
 	var owns_ball: bool = ball_ref != null and ball_ref.owner_player == self
 	_foul_cooldown = maxf(0,_foul_cooldown-delta)
-	var pressing := _nearest_pressure() if owns_ball and not is_gk_holding else Vector3.ZERO
+	var local_carry := is_human and owns_ball and not is_gk_holding and not NetworkManager.is_online()
+	var pressing := _nearest_pressure() if owns_ball and not is_gk_holding and not local_carry else Vector3.ZERO
+	var crowded := 0.0
+	if local_carry:
+		var nearest := 2.15
+		var nearby := 0
+		var lateral := 0.0
+		for defender in all_players_ref:
+			if not is_instance_valid(defender) or defender.team == team:
+				continue
+			var gap: Vector3 = defender.global_position-global_position
+			var distance := gap.length()
+			if distance < nearest:
+				nearest = distance
+				pressing = gap
+			if distance < 2.65:
+				nearby += 1
+				lateral += global_basis.x.dot(gap.normalized())*(1.0-smoothstep(0.65,2.65,distance))
+		if nearby >= 2:
+			crowded = 1.0 if GameManager.team_size == 7 else 0.7
+			# Opposite pressure cancels: keep the ball central instead of swapping feet.
+			pressing = global_basis.x*clampf(lateral,-0.7,0.7)
+	crowd_pressure = lerpf(crowd_pressure,crowded,1.0-exp(-12*delta)) if local_carry else 0.0
 	var side := global_basis.x.dot(pressing)
 	var shielding := clampf(side*2.0,-1,1)*(1.0-smoothstep(0.85,2.15,pressing.length()))
 	pressure_side = lerpf(pressure_side,shielding,1.0-exp(-14*delta))
@@ -1532,6 +1556,8 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 			target_speed *= 1.12
 
 		if owns_ball and not is_gk_holding:
+			if not wants_sprint and _skill_dash_timer <= 0:
+				target_speed *= 1.0-0.14*crowd_pressure
 			# Plant before pivoting so the next step does not leave the ball behind.
 			var alignment := (-global_basis.z).dot(move_vec.normalized())
 			target_speed *= smoothstep(0.0,0.9,alignment)
@@ -1690,7 +1716,7 @@ func blocks_tackle_from(challenger: Vector3) -> bool:
 	var radius := 0.22
 	if is_human and not NetworkManager.is_online():
 		var planted := 1.0-smoothstep(2.0,6.5,velocity.length())
-		radius += planted*(0.045+absf(pressure_side)*0.065)
+		radius += planted*(0.045+absf(pressure_side)*0.065+crowd_pressure*0.04)
 	return closest.distance_squared_to(global_position)<radius*radius
 
 
@@ -2030,6 +2056,16 @@ func _find_best_teammate(aim_dir: Vector3) -> PlayerController:
 		if alignment <= 0.45:
 			continue
 		var score := alignment * 7.0 - dist / 32.0
+		if crowd_pressure > 0.15 and ball_ref and ball_ref.owner_player == self:
+			var origin := ball_ref.global_position
+			var end := origin + pass_route(p).normalized()*dist
+			for defender in all_players_ref:
+				if not is_instance_valid(defender) or defender.team == team:
+					continue
+				var q: Vector3 = defender.global_position + defender.velocity*0.13
+				if q.distance_to(Geometry3D.get_closest_point_to_segment(q,origin,end)) < 0.85:
+					score -= 2.2*crowd_pressure
+					break
 		if score > best_score:
 			best_score = score
 			best = p

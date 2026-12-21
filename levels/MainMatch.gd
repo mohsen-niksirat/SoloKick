@@ -136,6 +136,10 @@ func _ready() -> void:
 	apply_game_speed()
 	_prepare_kits()
 	_spawn_teams()
+	if not _is_online and not _is_practice:
+		ball.shot_released.connect(func(shooter: Node3D, detail: Dictionary):
+			metrics.record_shot(self,GameManager,metrics_tick,shooter,detail)
+		)
 	if OS.has_feature("thermal_probe") and OS.is_debug_build():
 		human_player.set("is_human", false)
 		human_player = null
@@ -834,6 +838,9 @@ func _apply_human_context(cmd: PlayerCommand, player: Node3D) -> void:
 		touch_controls.set_has_ball(owns_ball)
 	if cmd.kick_pass and not owns_ball:
 		cmd.call_pass = true
+		# Calling for an incoming pass must not also start a return kick.
+		if not _is_online and ball and (ball.owner_player != null or ball.intended_receiver == player):
+			cmd.kick_pass = false
 	if cmd.tackle and owns_ball:
 		cmd.skill_dash = true
 		cmd.tackle = false

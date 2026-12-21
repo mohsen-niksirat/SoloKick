@@ -99,6 +99,57 @@ func run():
 			if b.owner_player == p:
 				break
 		check(b.owner_player==p,"receive requested pass without stick")
+		b.reset_to_center()
+		p.reset_for_kickoff()
+		p.position = Vector3.ZERO
+		passer.position = Vector3(7,0,7)
+		b.position += Vector3.FORWARD*0.40
+		b.kick(Vector3.BACK*1.0,passer)
+		b.intended_receiver = p
+		b.pass_window = 1
+		var late_call := PlayerCommand.new()
+		late_call.kick_pass = true
+		game._apply_human_context(late_call,p)
+		check(not late_call.kick_pass and late_call.call_pass,"call does not kick incoming pass")
+		p.apply_command(late_call,dt)
+		marker.position = Vector3(1.15,0,0)
+		tactic.opponents[2].position = Vector3(-1.15,0,0)
+		var mids := 0
+		for mate in tactic.teammates:
+			if mate.role=="MID":
+				mate.position = Vector3(-5 if mids==0 else 5,0,3)
+				mids += 1
+		tactic._assign_unit(b.position)
+		if size==7:
+			check(tactic.outlets.size()==2,"two supporting midfielders")
+			if tactic.outlets.size()==2:
+				var spots = tactic.outlets.values()
+				check(spots[0].x*spots[1].x<0,"support on both sides")
+		var carry := PlayerCommand.new()
+		carry.move_dir = Vector2.UP*0.38
+		var held_crowd := 0
+		for tick in 36:
+			p.apply_command(carry,dt)
+			b._physics_process(dt)
+			if b.owner_player==p:
+				held_crowd+=1
+		check(held_crowd==36 and p.position.z < -0.3,str("crowd carry ",held_crowd))
+		check(p.crowd_pressure>0.5 and absf(p.pressure_side)<0.1,"balanced double press")
+		for mate in game.all_players:
+			if mate != p:
+				mate.position = Vector3(7,0,7)
+		tactic._assign_unit(b.position)
+		check(tactic.outlets.is_empty(),"restore formation")
+		if size == 7:
+			var partners = tactic.teammates.filter(func(m): return m.role == "MID")
+			partners[0].position = p.position+Vector3.FORWARD*6
+			partners[1].position = p.position+Vector3(3,0,-5)
+			marker.position = p.position+Vector3.FORWARD*3
+			check(p.find_best_pass_target(Vector3.FORWARD)==partners[1],"prefer clear outlet in aim cone")
+			marker.position = Vector3(7,0,7)
+			check(p.find_best_pass_target(Vector3.FORWARD)==partners[0],"use direct pass when clear")
+			for partner in partners:
+				partner.position = Vector3(7,0,7)
 		passer.position = Vector3(7,0,7)
 		for direction in [Vector3.RIGHT,Vector3.BACK,Vector3.FORWARD]:
 			b.reset_to_center()
