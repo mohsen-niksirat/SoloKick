@@ -1413,7 +1413,14 @@ func reset_for_kickoff() -> void:
 	_prev_pos = global_position
 
 
-func apply_command(cmd: PlayerCommand, delta: float) -> void:
+var _pending_command: PlayerCommand
+var _pending_tackle := false
+var _pending_distribution := false
+var contact_distance := 0.0
+
+func apply_command(cmd: PlayerCommand, delta: float, staged := false) -> void:
+	_pending_tackle = false
+	_pending_distribution = false
 	if cmd == null:
 		return
 	if stats == null:
@@ -1497,8 +1504,11 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		else:
 			gk_hold_timer = maxf(0.0, gk_hold_timer - delta)
 			if gk_hold_timer <= 0.0:
-				_perform_pass(Vector3(0.0, 0.0, GameManager.get_attack_dir_z(team)))
-				owns_ball = false
+				if staged:
+					_pending_distribution = true
+				else:
+					_perform_pass(Vector3(0.0, 0.0, GameManager.get_attack_dir_z(team)))
+					owns_ball = false
 
 	# Movement, GK dive, or active tackle lunge
 	if _gk_dive_timer > 0.0:
@@ -1512,7 +1522,10 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 		_tackle_timer = maxf(0.0, _tackle_timer - delta)
 		var lunge_speed: float = stats.get_max_speed() * 1.65
 		velocity = Vector3(_tackle_dir.x * lunge_speed, 0.0, _tackle_dir.z * lunge_speed)
-		_try_steal_ball()
+		if staged:
+			_pending_tackle = true
+		else:
+			_try_steal_ball()
 		if _visuals != null:
 			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 and _football_left<=0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
@@ -1583,10 +1596,29 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 	var lean := -global_basis.x.dot(velocity.limit_length(8))*0.035-pressure_side*0.115
 	_bank = lerpf(_bank,lean,1-exp(-12*delta))
 	_apply_player_separation(delta)
+	if staged:
+		_pending_command = cmd
+		return
+	commit_motion(delta)
+	_resolve_command(cmd,delta)
+
+
+func commit_motion(delta: float) -> void:
 	move_and_slide()
 	_clamp_to_pitch()
 	_update_facing(delta)
 
+func commit_contact(delta: float) -> void:
+	if _pending_distribution and ball_ref.owner_player == self:
+		_perform_pass(Vector3(0,0,GameManager.get_attack_dir_z(team)))
+	if _pending_tackle:
+		_try_steal_ball()
+	_resolve_command(_pending_command,delta)
+	_pending_command = null
+
+
+func _resolve_command(cmd: PlayerCommand, delta: float) -> void:
+	var owns_ball: bool = ball_ref != null and ball_ref.owner_player == self
 	# Auto-pickup loose ball (with GK catch/parry in own penalty box)
 	if ball_ref != null and ball_ref.owner_player == null and not ball_ref.goal_locked and not (ball_ref.last_kicker == self and ball_ref.pickup_cooldown > 0.0):
 		var to_ball := ball_ref.global_position - global_position
@@ -1627,8 +1659,11 @@ func apply_command(cmd: PlayerCommand, delta: float) -> void:
 					ball_ref.steal_immunity = 2.2
 					if ball_speed > 10.0:
 						EventBus.match_event.emit("GREAT SAVE!", Color(0.2, 0.9, 1.0))
-		elif horiz_dist < 0.75 and ball_ref.global_position.y < 0.4 and touch_boot():
-			if ball_ref.claim(self):
+		elif horiz_dist < 0.75 and ball_ref.global_position.y < 0.4:
+			var contact := touch_boot()
+			if ball_ref.intended_receiver == self:
+				ball_ref.record_trap(self,contact)
+			if contact and ball_ref.claim(self):
 				owns_ball = true
 
 	# Buffer the requested action through the backswing. Recheck possession

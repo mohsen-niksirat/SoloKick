@@ -5,6 +5,15 @@ var shots := []
 var turnovers := []
 var xg := [0.0,0.0]
 var contacts: Array[Dictionary] = []
+var receptions := {}
+
+func record_reception(receiver: Node3D, event: String) -> void:
+	var slot: int = receiver.net_slot_id
+	if not receptions.has(slot):
+		receptions[slot] = {"team":receiver.team,"role":receiver.get_meta("sub_role",receiver.role),
+			"targeted":0,"reached":0,"first":0,"controlled":0,"cut":0}
+	receptions[slot][event] += 1
+
 var previous := -1
 var last := Vector3.ZERO
 var half := 0
@@ -39,7 +48,7 @@ func sample(game: Node, gm: Node, tick: int) -> void:
 		last = owner.position
 
 func report() -> Dictionary:
-	return {"contacts":contacts,"xg":xg,"shots":shots,"turnovers":turnovers,"heat":maps}
+	return {"receptions":receptions,"contacts":contacts,"xg":xg,"shots":shots,"turnovers":turnovers,"heat":maps}
 
 
 func record_shot(game: Node, gm: Node, tick: int, shooter: Node3D, detail: Dictionary) -> void:

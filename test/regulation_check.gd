@@ -18,6 +18,10 @@ func run() -> void:
 	print("Half seconds ",gm.offline_half_seconds)
 	gm.team_size = int(OS.get_environment("SK_SIZE")) if OS.has_environment("SK_SIZE") else 5
 	root.get_node("EventBus").match_ended.connect(func(_a,_b): ended=true)
+	var batch := OS.get_environment("SK_BATCH")=="1"
+	var trial := OS.get_environment("SK_VARIANT")
+	var regulation_only := batch or trial != ""
+	print("Variant ",trial," batch ",batch)
 	for side in 2:
 		ended = false
 		var match_seed := int(OS.get_environment("SK_SEED")) if OS.has_environment("SK_SEED") else 290
@@ -32,9 +36,20 @@ func run() -> void:
 		game.ai_brains.sort_custom(func(a,b): return a.slot_index<b.slot_index)
 		human.apply_appearance({"height_scale":1.0,"build_scale":1.0})
 		game.human_player = null
+		if trial == "order":
+			# Reverse which team acts first, retaining role order within each team.
+			game.ai_brains.sort_custom(func(a,b): return (a.slot_index+gm.team_size)%(2*gm.team_size)<(b.slot_index+gm.team_size)%(2*gm.team_size))
+		if trial == "kits":
+			for actor in game.all_players:
+				actor.kit_materials = game.team_materials[1-actor.team]
+				actor._apply_team_color_to_model()
 		game.red_tactics.rival_style = 0
 		for p in game.all_players:
 			p.stats = PlayerStats.new()
+			if batch:
+				# CPU trials keep command execution, boot checks and 60 Hz ball physics.
+				p.set_physics_process(false)
+				p._visuals.process_mode = Node.PROCESS_MODE_DISABLED
 		await physics_frame
 		game._opening_team = side
 		game._kickoff_team = side
@@ -50,10 +65,15 @@ func run() -> void:
 				game.slot_to_brain[slot + gm.team_size]._decision_timer = phase
 		var metrics: Variant = game.metrics
 		var control := [0,0]
+		var entries := [0,0]
+		var danger := [0,0]
+		var last_zone := [0,0]
 		var previous := 1
 		var half_seen := false
 		for tick in 48000:
 			await physics_frame
+			if regulation_only and gm.current_half>2:
+				ended = true
 			if ended:
 				break
 			if previous!=gm.current_half and gm.current_half==2:
@@ -65,7 +85,17 @@ func run() -> void:
 					return
 				print("Half ",side," ",gm.score_blue,"-",gm.score_red)
 			if gm.is_match_active and game.ball.owner_player!=null:
-				control[game.ball.owner_player.team]+=1
+				var side_id: int = game.ball.owner_player.team
+				control[side_id]+=1
+				var left: float = gm.get_pitch_length()*0.5-game.ball.position.z*gm.get_attack_dir_z(side_id)
+				var zone := 2 if left<13 and absf(game.ball.position.x)<7 else (1 if left<gm.get_pitch_length()/3.0 else 0)
+				if zone>=1 and last_zone[side_id]==0:
+					entries[side_id]+=1
+				if zone==2 and last_zone[side_id]<2:
+					danger[side_id]+=1
+				last_zone[side_id]=zone
+				last_zone[1-side_id]=0
+		print("ZONES ",entries," danger ",danger)
 		var shots := [0,0]
 		var passes := [0,0]
 		for p in game.all_players:
@@ -79,7 +109,7 @@ func run() -> void:
 			print("FAIL incomplete shot report")
 			quit(1)
 			return
-		if not ended or not half_seen or control.min()<=0 or shots[0]+shots[1]==0:
+		if not ended or not half_seen or control.min()<=0 or (not regulation_only and shots[0]+shots[1]==0):
 			quit(1)
 			return
 	quit(0)

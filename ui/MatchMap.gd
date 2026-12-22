@@ -18,8 +18,39 @@ func setup(source: RefCounted, game: Node) -> void:
 	custom_minimum_size = Vector2(440,284)
 	mouse_filter = MOUSE_FILTER_IGNORE
 
+func _touch_table(font: Font) -> void:
+	var muted := Color("a4b5c7")
+	var white := Color("edf6ff")
+	for side in 2:
+		var base := side*222
+		var ink := Color("73d8ff") if side==0 else Color("ff9591")
+		draw_string(font,Vector2(base+5,17),"BLUE" if side==0 else "RED",HORIZONTAL_ALIGNMENT_LEFT,55,14,ink)
+		for col in 3:
+			draw_string(font,Vector2(base+43+col*57,17),["First","Won","Cut"][col],HORIZONTAL_ALIGNMENT_CENTER,56,13,muted)
+		for row in size_per_team:
+			var slot := side*size_per_team+row
+			var y := 24+row*19
+			var entry: Dictionary = data.receptions.get(slot,{})
+			if row%2==0:
+				draw_rect(Rect2(base+2,y,214,19),Color(ink,0.08))
+			draw_string(font,Vector2(base+6,y+14),roles[slot],HORIZONTAL_ALIGNMENT_LEFT,37,12,ink)
+			var values := ["–","–","–"]
+			if not entry.is_empty():
+				if entry.reached>0:
+					values[0] = "%d/%d" % [entry.first,entry.reached]
+				values[1] = "%d/%d" % [entry.controlled,entry.targeted]
+				values[2] = str(entry.cut)
+			for col in 3:
+				draw_string(font,Vector2(base+43+col*57,y+14),values[col],HORIZONTAL_ALIGNMENT_CENTER,56,13,white if values[col]!="–" else muted)
+	draw_string(font,Vector2(0,254),"First: instant traps / ground balls in reach",HORIZONTAL_ALIGNMENT_CENTER,440,13,white)
+	draw_string(font,Vector2(0,273),"Won: controlled / targeted    •    Cut: intercepted",HORIZONTAL_ALIGNMENT_CENTER,440,13,white)
+
+
 func _draw() -> void:
 	var font := get_theme_default_font()
+	if selected == -3:
+		_touch_table(font)
+		return
 	for side in 2:
 		var origin := Vector2(12+side*221,33)
 		var pitch := Rect2(origin,Vector2(196,197))

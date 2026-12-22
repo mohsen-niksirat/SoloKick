@@ -21,7 +21,35 @@ const GOAL_NET_DEPTH: float = 2.0
 
 var velocity: Vector3 = Vector3.ZERO
 var owner_player: Node3D = null
-var intended_receiver: Node3D
+signal reception_event(receiver: Node3D, event: String)
+var _first_attempt := false
+var _tracked_pass := false
+var intended_receiver: Node3D:
+	set(value):
+		if value == intended_receiver:
+			return
+		intended_receiver = value
+		_first_attempt = false
+		_tracked_pass = value is PlayerController and last_kicker is PlayerController and last_kicker.team == value.team and value != last_kicker
+		if _tracked_pass:
+			reception_event.emit(value,"targeted")
+
+func record_trap(player: Node3D, contact: bool) -> void:
+	if not _tracked_pass or player != intended_receiver or _first_attempt:
+		return
+	_first_attempt = true
+	reception_event.emit(player,"reached")
+	if contact:
+		reception_event.emit(player,"first")
+
+func _record_receiver(player: Node3D) -> void:
+	if not _tracked_pass or not is_instance_valid(intended_receiver):
+		return
+	if player == intended_receiver:
+		reception_event.emit(player,"controlled")
+	elif player is PlayerController and player.team != intended_receiver.team:
+		reception_event.emit(intended_receiver,"cut")
+
 var pass_window := 0.0
 var strike_id := 0
 var shot_totals := {"on_target":[0,0],"blocks":[0,0],"saves":[0,0]}
@@ -673,6 +701,7 @@ func claim(player: Node3D) -> bool:
 
 	# A received teammate pass gets one settling window, never renewed by dribble touches.
 	var reception: bool = owner_player == null and player is PlayerController and player.is_human and player.role != "GK" and last_touch_player == last_kicker and last_kicker is PlayerController and last_kicker != player and last_kicker.team == player.team and not NetworkManager.is_online()
+	_record_receiver(player)
 	intended_receiver = null
 	_resolve_touch(player)
 	owner_player = player
@@ -696,6 +725,7 @@ func force_claim(player: Node3D) -> bool:
 		return false
 	if owner_player != null and owner_player != player and owner_player.get("is_gk_holding") == true:
 		return false
+	_record_receiver(player)
 	intended_receiver = null
 	_resolve_touch(player)
 	owner_player = player

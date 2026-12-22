@@ -1,5 +1,25 @@
 # SoloKick · Offline roadmap
 
+## 3.0.11 · Simultaneous challenges and pivot passes
+
+Offline team matches collect commands before movement. All participants evaluate separation against the same positions, move, then attempt contact in increasing horizontal distance from the ball. A failed boot check leaves the ball available. Exact opposing distance ties alternate priority by physics tick. Online backfills and isolated practice retain the direct command path.
+
+The central defensive midfielder's passing lane now includes a travel-time check against the opponent's projected position and available running reach. This affects team pass selection. Human-directed kicks still use the existing pass assist.
+
+[Order tests and paired games](3.0.11-validation.md).
+
+## 3.0.10 · First touch by position
+
+Open the result map and choose First touch by position. The two team columns compare the corresponding roles. First counts successful boot contacts on the first eligible ground-ball check divided by targeted passes entering that check. Won counts eventual possession by the requested receiver during the active pass window divided by targeted passes. Cut counts opponent claims in the window. Expired passes and loose balls can go unclaimed. A keeper catch or aerial delivery can count toward Won without entering the ground-ball check. The labels describe observed contact, not player ability in isolation.
+
+[Animated trial design and findings](3.0.10-validation.md).
+
+## 3.0.9 · Chance creation in 7v7 and 11v11
+
+Both sides now build around separate near-post, opposite-side and cutback targets on wide attacks. The holding midfielder protects the space in front of the center backs during advanced attacks. The ball carrier considers open central options before recycling. Goalkeeper skill and manual shot direction are unchanged.
+
+Run test/chance_creation_check.gd to verify mirrored positioning in both halves, blockers and central passing lanes. [Android and paired game results](3.0.9-validation.md).
+
 ## 3.0.8 · Shot map and goalkeeper review
 
 Open the match map from the final result and select Shots under pressure. Gold marks pressure at contact and a red ring marks a later defensive block. The two can overlap. The existing team and player views remain available. [Paired match results](3.0.8-validation.md).

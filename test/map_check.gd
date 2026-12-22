@@ -34,6 +34,29 @@ func run() -> void:
 	if data.maps.size()!=22 or data.turnovers.size()!=1 or data.shots.size()!=1 or data.xg[0]<=0 or data.xg[1]!=0:
 		quit(1)
 		return
+	var ball = game.ball
+	var passer = game.blue_players[1]
+	var slot: int = player.net_slot_id
+	for attempt in 4:
+		ball.reset_to_center()
+		ball.kick(Vector3.FORWARD*8,passer)
+		ball.intended_receiver = player
+		if attempt == 0:
+			ball.claim(game.red_players[1])
+		elif attempt == 1:
+			ball.record_trap(player,false)
+			ball.record_trap(player,true)
+			ball.claim(player)
+		elif attempt == 2:
+			ball.record_trap(player,true)
+			ball.claim(player)
+		else:
+			ball.reset_to_center()
+	var row: Dictionary = data.receptions[slot]
+	if row.targeted!=4 or row.cut!=1 or row.reached!=2 or row.first!=1 or row.controlled!=2:
+		print("FAIL reception accounting ",row)
+		quit(1)
+		return
 	game.match_hud._on_match_ended(1,0)
 	var button: Button = game.match_hud._report_button
 	if button == null:
@@ -47,7 +70,12 @@ func run() -> void:
 	await process_frame
 	picker.item_selected.emit(12)
 	await process_frame
-	if picker.item_count!=13 or pop.get_child(0).get_child(2).selected != -2:
+	if picker.item_count!=14 or pop.get_child(0).get_child(2).selected != -2:
+		quit(1)
+		return
+	picker.item_selected.emit(13)
+	await process_frame
+	if pop.get_child(0).get_child(2).selected != -3:
 		quit(1)
 		return
 	pop.hide()

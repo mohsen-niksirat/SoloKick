@@ -711,8 +711,9 @@ func _open_map() -> void:
 	for i in map.size_per_team:
 		picker.add_item("Slot %d   %s" % [i+1,map.roles[i]])
 	picker.add_item("Shots under pressure")
+	picker.add_item("First touch by position")
 	picker.item_selected.connect(func(index: int):
-		map.selected = -2 if index == map.size_per_team+1 else index-1
+		map.selected = map.size_per_team-index-1 if index > map.size_per_team else index-1
 		map.queue_redraw()
 	)
 	column.add_child(picker)

@@ -539,6 +539,12 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		var gain := to_mate.z * tactical_brain.get_attack_dir_z()
 		var through := not small and mate == tactical_brain.runner and gain > 3.0 and gain < 18.0
 		var forward_lane: bool = through or (gain > 4.5 and (player_ref.role != "FWD" or gain > 8.0))
+		if not small and not NetworkManager.is_online() and not shooting_lane:
+			var inside := absf(mate.position.x)<4.5 and goal_depth-gain < 13 and goal_depth-gain > 2
+			if inside and absf(my_pos.x)>5 and gain > -4 and to_mate.length()<15:
+				forward_lane = true
+			elif player_ref.role == "MID" and gain>3 and gain<16 and not _is_opponent_close(1.2):
+				forward_lane = true
 		var recycle := _is_opponent_close(2.7) and gain > -5.0
 		var square := small and goal_depth < 8.0 and absf(my_pos.x) > 4.0 and absf(mate.global_position.x) < 4.0 and gain > -3.0
 		if not small and goal_depth < 11.0 and absf(my_pos.x) > 4.0:

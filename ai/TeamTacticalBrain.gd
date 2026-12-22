@@ -266,6 +266,7 @@ func _assign_unit(ball_pos: Vector3) -> void:
 	runner = null
 	var best := INF
 	var best_run := -INF
+	var large_offline := teammates.size() >= 7 and not online
 	var attack := get_attack_dir_z()
 	for mate in teammates:
 		if mate.is_human or mate.role == "GK" or mate == carrier:
@@ -276,6 +277,8 @@ func _assign_unit(ball_pos: Vector3) -> void:
 		if attacking:
 			if mate.role == "FWD":
 				var run_score := progress - absf(offset.x) * 0.23
+				if large_offline and mate.get_meta("sub_role","") == "ST":
+					run_score += 4.0
 				if teammates.size() >= 7:
 					run_score -= maxf(0.0, progress - 13.0) * 1.6
 					run_score -= maxf(0.0, 35.0 - mate.current_stamina) * 0.12
@@ -283,6 +286,9 @@ func _assign_unit(ball_pos: Vector3) -> void:
 					runner = mate
 					best_run = run_score
 			elif mate.role == "MID":
+				# Leave the holding midfielder behind advanced attacks as a counter screen.
+				if large_offline and mate.get_meta("sub_role","") == "CDM" and ball_pos.z*attack > _get_pitch_len()/6.0:
+					continue
 				cost -= 2.0 if mate == old_support else 0.0
 				if cost < best:
 					best = cost
@@ -431,6 +437,29 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 			depth = minf(depth, half_l * 0.08)
 	elif not attacking and role == "CDM":
 		x *= 0.55
+	# Coordinate the near post, far post and edge of the box in attack-relative space.
+	if attacking and teammates.size() >= 7 and not NetworkManager.is_online():
+		var up := pos.z*attack
+		var gap := half_l-up
+		var wide := absf(pos.x)>4.5
+		var flank := signf(pos.x) if wide else attack
+		if gap < 19.0 and wide:
+			if role == "ST":
+				x = flank*1.65
+				depth = half_l-clampf(gap-3.5,4.5,10.5)
+			elif role in ["LW","RW"] and lane.x*attack*flank > 0:
+				x = -flank*3.2
+				depth = half_l-clampf(gap-2.0,5.2,11.5)
+			elif player.role=="MID" and player!=support and role!="CDM":
+				x = -flank*(2.8 if teammates.size()==7 else 1.2)
+				depth = half_l-clampf(gap+0.7,9.5,15.0)
+		elif gap >= 19.0 and role=="ST":
+			# Stay within a progressive pass instead of drifting behind the back line.
+			x = -flank*(3.2 if teammates.size()==7 else 4.0)
+			depth = minf(half_l-6,up+minf(16.0,half_l*0.40))
+		if role == "CDM" and player!=support:
+			depth = minf(up-6.0,half_l*0.28)
+			x = pos.x*0.32
 	if attacking and player.has_meta("instruction"):
 		match int(player.get_meta("instruction")):
 			1:
@@ -439,7 +468,7 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 				depth = maxf(depth+3.0,pos.z*attack+3.5)
 			3:
 				x = (-attack*signf(lane.x) if lane.x!=0 else (-signf(pos.x) if pos.x!=0 else attack))*half_w*0.82
-	if teammates.size() >= 7 and attacking and player == runner and absf(pos.x) <= 4:
+	if teammates.size() >= 7 and attacking and player == runner and absf(pos.x) <= 4 and (NetworkManager.is_online() or not player.get_meta("instruction",0)):
 		var channel := -attack if absf(pos.x)<0.5 else -signf(pos.x)
 		x = channel * (3.0 if teammates.size()==7 else 4.2)
 		depth = clampf(depth, pos.z*attack+4.0, pos.z*attack+12.0)
@@ -481,6 +510,32 @@ func combination_score(carrier: Node3D, mate: Node3D) -> float:
 	return 0.0
 
 
+func _pivot_lane_open(start: Vector3, end: Vector3) -> bool:
+	# Compare travel times along the ground pass, including rolling resistance.
+	start.y = 0
+	end.y = 0
+	var route := end-start
+	var length := route.length()
+	if length < 1.5:
+		return false
+	var axis := route/length
+	var pace := clampf(5.0+length*0.97,7.0,35.0)
+	for opponent in opponents:
+		if opponent.role == "GK":
+			continue
+		var rel: Vector3 = (opponent.global_position-start).slide(Vector3.UP)
+		var along := rel.dot(axis)
+		if along < 0.4 or along > length+2.5:
+			continue
+		var travel := clampf(along,0.0,length)
+		var arrival := -log(maxf(0.05,1.0-0.91*travel/pace))/0.91
+		var drift: Vector3 = opponent.velocity.slide(Vector3.UP)*minf(arrival,0.20)
+		var reach: float = 0.60+maxf(0.0,arrival-0.24)*opponent.stats.get_max_speed()*0.70
+		if (rel+drift).distance_to(axis*travel) < reach:
+			return false
+	return true
+
+
 func get_best_pass_target(carrier: Node3D) -> Node3D:
 	var best_mate: Node3D
 	var best_score := -INF
@@ -488,12 +543,17 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 		if mate == carrier or mate.role == "GK":
 			continue
 		var start := carrier.global_position
+		var pivot: bool = mate.get_meta("sub_role","")=="CDM" and not NetworkManager.is_online()
+		if pivot and ball_ref and ball_ref.owner_player==carrier:
+			start = ball_ref.global_position.slide(Vector3.UP)
 		# Evaluate exactly the same lead used by PlayerController.pass_route.
 		var travel := clampf(start.distance_to(mate.global_position)/15.0,0.22,1.05)
 		var end: Vector3 = mate.global_position + (mate.velocity*travel*0.65).limit_length(3.0)
 		var dist := start.distance_to(end)
 		var called: bool = mate == pass_request_target and not NetworkManager.is_online()
 		if dist < (1.55 if called else 2.3) or dist > (30.0 if called else 26.0):
+			continue
+		if pivot and not _pivot_lane_open(start,end):
 			continue
 		var space := 6.0
 		var lane := 3.0
@@ -520,6 +580,14 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 				score -= 2.5
 		if teammates.size() >= 7:
 			var goal_gap := _get_pitch_len()*0.5-end.z*get_attack_dir_z()
+			if not NetworkManager.is_online():
+				# Reward a central finish from wide play only after checking the passing lane.
+				var central := absf(end.x)<4.5 and goal_gap>2.0 and goal_gap<13.0
+				if central and absf(start.x)>5 and progress > -4 and dist < 15:
+					score += 6.5
+				if progress>3 and progress<16 and lane>1.1 and space>1.8:
+					score += 2.2
+				score -= maxf(0.0,dist-16.0)*0.65
 			if progress > 1.5 and goal_gap < 14 and absf(end.x)<7:
 				score += 3.5
 			if mate == runner and progress > 3 and lane > 1.45 and space > 2.4:

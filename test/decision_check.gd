@@ -68,7 +68,11 @@ func run() -> void:
 				for wing in [-1,1]:
 					game.ball.position = origin + Vector3.RIGHT * wing * 7
 					var run_target: Vector3 = group.get_formation_anchor(from)
-					check(run_target.x * wing < 0 and absf(run_target.x) < 3.5, "far-post run from either wing")
+					check(run_target.x * wing > 0 and absf(run_target.x) < 2.0, "striker attacks near post")
+					var away_slot := 4 if n == 7 else (9 if wing*gm.get_attack_dir_z(side)>0 else 8)
+					var far_target: Vector3 = group.get_formation_anchor(squad[away_slot])
+					check(far_target.x * wing < 0 and absf(far_target.x) < 3.5, "opposite channel from either wing")
+					check(absf(goal.z - far_target.z) < (11.0 if n==7 else 8.0), "second runner enters finishing range")
 					check(absf(goal.z - run_target.z) < 8.0, "runner enters finishing range")
 				game.ball.position = old_ball
 				group.runner = null

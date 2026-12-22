@@ -137,6 +137,10 @@ func _ready() -> void:
 	_prepare_kits()
 	_spawn_teams()
 	if not _is_online and not _is_practice:
+		ball.reception_event.connect(func(receiver: Node3D, event: String):
+			if not GameManager.is_penalty_shootout:
+				metrics.record_reception(receiver,event)
+		)
 		ball.shot_released.connect(func(shooter: Node3D, detail: Dictionary):
 			metrics.record_shot(self,GameManager,metrics_tick,shooter,detail)
 		)
@@ -759,7 +763,10 @@ func _physics_process(delta: float) -> void:
 			if human_player.has_method("apply_command"):
 				var prior_shots: int = human_player.shot_attempts
 				var prior_passes: int = human_player.passes_played
-				human_player.apply_command(human_cmd, delta)
+				if _is_practice:
+					human_player.apply_command(human_cmd,delta)
+				else:
+					_step_bots(ai_brains,delta,human_cmd)
 				if prior_shots != human_player.shot_attempts or prior_passes != human_player.passes_played:
 					human_shots += human_player.shot_attempts - prior_shots
 					human_passes += human_player.passes_played - prior_passes
@@ -770,7 +777,8 @@ func _physics_process(delta: float) -> void:
 				if drill and GameManager.drill==2 and not drill.attempt and human_player.shot_attempts>drill.baseline:
 					drill.tick(0)
 
-		_step_bots(ai_brains,delta)
+		if _is_practice or not is_instance_valid(human_player) or touch_controls == null:
+			_step_bots(ai_brains,delta)
 	else:
 		# Online authoritative server/host
 		_backfills.clear()
@@ -794,12 +802,43 @@ func _physics_process(delta: float) -> void:
 		_step_bots(_backfills,delta)
 		_tick_server_snapshot(delta)
 
-# Compute every intent before moving a bot. Alternate the order of contested
-# touches so the first slot does not consistently win same-tick challenges.
-func _step_bots(brains: Array, delta: float) -> void:
+var _participants: Array[PlayerController] = []
+var _tie_team := 0
+
+func _nearer_contact(a: PlayerController, b: PlayerController) -> bool:
+	if a.contact_distance != b.contact_distance:
+		return a.contact_distance < b.contact_distance
+	if a.team != b.team:
+		return a.team == _tie_team
+	return a.net_slot_id < b.net_slot_id
+
+func _commit_players(players: Array, delta: float) -> void:
+	# Separation and steering have read the same pre-move transforms.
+	for actor in players:
+		actor.commit_motion(delta)
+		var offset: Vector3 = actor.global_position-ball.global_position
+		actor.contact_distance = offset.x*offset.x + offset.z*offset.z
+	players.sort_custom(_nearer_contact)
+	for actor in players:
+		actor.commit_contact(delta)
+	_tie_team = 1-_tie_team
+
+
+func _step_bots(brains: Array, delta: float, local_cmd: PlayerCommand = null) -> void:
 	_bot_commands.resize(brains.size())
 	for i in brains.size():
 		_bot_commands[i] = brains[i].compute_command(delta)
+	if not _is_online and not _is_practice:
+		_participants.clear()
+		if local_cmd != null:
+			human_player.apply_command(local_cmd,delta,true)
+			_participants.append(human_player)
+		for i in brains.size():
+			var actor: PlayerController = brains[i].player_ref
+			actor.apply_command(_bot_commands[i],delta,true)
+			_participants.append(actor)
+		_commit_players(_participants,delta)
+		return
 	for i in brains.size():
 		var index := brains.size()-1-i if _reverse_order else i
 		brains[index].player_ref.apply_command(_bot_commands[index],delta)
