@@ -47,14 +47,32 @@ func _prepare_center_pass() -> void:
 	var p := _center_player
 	if _is_online or _is_practice or not is_instance_valid(p):
 		return
+	_restart_option = null
 	var nearest := INF
+	var attack := float(GameManager.get_attack_dir_z(p.team))
+	var partner: PlayerController
 	for mate in all_players:
 		if mate == p or mate.team != p.team or mate.role == "GK":
 			continue
+		if GameManager.team_size == 7:
+			# Keep the user's position and mirror the triangle in team coordinates.
+			if mate.is_human:
+				continue
+			if mate.get_meta("sub_role","") in ["LM","RM"]:
+				if not partner or mate.position.x * attack > partner.position.x * attack:
+					_restart_option = partner
+					partner = mate
+				else:
+					_restart_option = mate
+				continue
 		var distance: float = p.position.distance_squared_to(mate.position)
-		if distance < nearest:
+		if not partner and distance < nearest:
 			nearest = distance
 			_restart_option = mate
+	if partner:
+		if _restart_option:
+			_restart_option.position = Vector3(-signf(partner.position.x)*5.0,0,-attack*4.5)
+		_restart_option = partner
 	if not _restart_option:
 		return
 	var side := -1.0 if _restart_option.position.x < 0 else 1.0

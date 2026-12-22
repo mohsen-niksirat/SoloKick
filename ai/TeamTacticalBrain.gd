@@ -126,6 +126,7 @@ func _on_kickoff_reset() -> void:
 	pass_request_timer = 0.0
 	attacking = false
 	_transition = 0.0
+	_support_shift = 0.0
 	cover = null
 	support = null
 	runner = null
@@ -232,6 +233,7 @@ const LANES := {
 var cover: Node3D
 var outlets := {}
 var support: Node3D
+var _support_shift := 0.0
 var rival_style := 0
 var runner: Node3D
 var attacking := false
@@ -301,6 +303,39 @@ func _assign_unit(ball_pos: Vector3) -> void:
 
 
 	_plan_outlets(carrier,ball_pos)
+	var previous_shift := _support_shift if support == old_support else 0.0
+	_support_shift = 0.0
+	# In 11s keep the CPU build-up intact while offering the user a clear return.
+	if not large_offline or not attacking or not carrier or (teammates.size() == 11 and not carrier.is_human):
+		return
+	if support and not outlets.has(support) and not support.get_meta("instruction",0):
+		_support_shift = _find_support_shift(ball_pos, get_formation_anchor(support), previous_shift)
+
+
+# Search once per tactical update. Stay on the same flank and keep a return angle.
+func _find_support_shift(origin: Vector3, anchor: Vector3, previous: float) -> float:
+	origin.y = 0
+	anchor.y = 0
+	if _pivot_lane_open(origin,anchor):
+		return 0.0
+	var attack := get_attack_dir_z()
+	var best := -INF
+	var shift := 0.0
+	for offset in [-3.0, 2.0, -5.0]:
+		var target := anchor + Vector3(0,0,attack*offset)
+		if absf(target.z) > _get_pitch_len()*0.5-2 or not _pivot_lane_open(origin,target):
+			continue
+		var gap := 4.0
+		for mate in teammates:
+			if mate != support:
+				gap = minf(gap,target.distance_to(mate.global_position))
+		if gap < 2.2:
+			continue
+		var score := gap - 0.35*absf(offset) + (0.8 if offset == previous else 0.0)
+		if score > best:
+			best = score
+			shift = offset
+	return shift
 
 
 # Only the two closest available midfielders move out of shape under a double press.
@@ -413,7 +448,7 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 		if teammates.size() >= 7:
 			# Keep the pivot within a short return pass on a wide pitch.
 			x = pos.x + (side if side else attack) * clampf(half_w * 0.37, 5.0, 7.5)
-			depth = pos.z * attack - (4.0 if teammates.size() == 11 else 2.5)
+			depth = pos.z * attack - (4.0 if teammates.size() == 11 else 2.5) + _support_shift
 	elif attacking and player == runner:
 		depth = maxf(depth, pos.z * attack + half_l * 0.34)
 		x *= 0.72
@@ -581,6 +616,8 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 		if teammates.size() >= 7:
 			var goal_gap := _get_pitch_len()*0.5-end.z*get_attack_dir_z()
 			if not NetworkManager.is_online():
+				if teammates.size() == 7 and mate.role == "MID" and dist > 6.0 and not _pivot_lane_open(start,end):
+					score -= 4.0
 				# Reward a central finish from wide play only after checking the passing lane.
 				var central := absf(end.x)<4.5 and goal_gap>2.0 and goal_gap<13.0
 				if central and absf(start.x)>5 and progress > -4 and dist < 15:

@@ -1,5 +1,11 @@
 # SoloKick · Offline roadmap
 
+## 3.0.12 · Kickoff and midfield support
+
+Seven-a-side starts with a short receiver and a second outlet on the opposite flank. The support midfielder checks passing lanes and moves out of cover. In eleven-a-side this adjustment applies only when the human carries the ball. Both autonomous eleven-a-side variants increased the shot gap in paired tests.
+
+[Match comparisons and limits](3.0.12-validation.md). Next compare multiple seeds and human possessions before changing autonomous eleven-a-side buildup.
+
 ## 3.0.11 · Simultaneous challenges and pivot passes
 
 Offline team matches collect commands before movement. All participants evaluate separation against the same positions, move, then attempt contact in increasing horizontal distance from the ball. A failed boot check leaves the ball available. Exact opposing distance ties alternate priority by physics tick. Online backfills and isolated practice retain the direct command path.
