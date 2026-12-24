@@ -153,6 +153,43 @@ func find_best_pass_target(aim_dir: Vector3) -> Node3D:
 	return _find_best_teammate(pass_dir)
 
 
+const DistanceKit = preload("res://entities/player/DistanceKit.gd")
+var _proxy: DistanceKit
+var _simplified := false
+
+func set_distant(enabled: bool) -> void:
+	if enabled == _simplified:
+		return
+	if enabled and not _proxy:
+		_proxy = DistanceKit.new()
+		_visuals.add_child(_proxy)
+		_proxy.setup(self)
+	_simplified = enabled
+	_proxy.visible = enabled
+	_model_root.visible = not enabled
+	_anim_player.active = not enabled
+	if _boot:
+		_boot.active = not enabled
+	if enabled:
+		_proxy.elapsed = 1.0
+
+func _process(delta: float) -> void:
+	if not _model_root or not _anim_player or not ball_ref:
+		return
+	var level := GameManager.graphics_level
+	var use_proxy := level <= GameManager.Graphics.LOW and not is_human and not GameManager.replay_active and _celebrate_timer <= 0 and _gk_dive_timer <= 0 and not is_gk_holding
+	if use_proxy:
+		var cam := get_viewport().get_camera_3d()
+		var limit := (7.0 if level == GameManager.Graphics.LITE else 16.0) + (0.0 if _simplified else 2.0)
+		var reach := 2.3 if _simplified else 3.5
+		use_proxy = cam != null and global_position.distance_squared_to(cam.global_position)>limit*limit and global_position.distance_squared_to(ball_ref.global_position)>reach*reach
+	set_distant(use_proxy)
+	if _simplified:
+		_proxy.elapsed += delta
+		if _proxy.elapsed >= 0.065:
+			_proxy.elapsed = 0
+			_proxy.pose(_boot.phase if _boot else _run_phase,velocity.length())
+
 func _physics_process(delta: float) -> void:
 	if is_remote_client:
 		global_position = global_position.lerp(_net_target_pos, clampf(18.0 * delta, 0.0, 1.0))
@@ -830,7 +867,15 @@ func _build_beard_on(beard_root: Node, style: String, hair_col: Color, is_skelet
 		beard_root.add_child(beard)
 
 
+func _clear_distance_kit() -> void:
+	if _proxy:
+		set_distant(false)
+		_proxy.hide()
+		_proxy.queue_free()
+		_proxy = null
+
 func _clear_glb_model() -> void:
+	_clear_distance_kit()
 	if _visuals != null:
 		var existing := _visuals.get_node_or_null("CustomModel")
 		if existing != null:
@@ -867,6 +912,7 @@ func _setup_glb_model(model_path: String) -> bool:
 	if _loaded_model_path == model_path and _model_root != null and is_instance_valid(_model_root):
 		return true
 
+	_clear_distance_kit()
 	var existing := _visuals.get_node_or_null("CustomModel")
 	if existing != null:
 		_visuals.remove_child(existing)
@@ -1083,6 +1129,9 @@ func _setup_skeleton_attachments() -> void:
 		name_label.rotation = num_lbl.rotation
 		name_label.position = num_lbl.position + Vector3.UP * 0.14
 		_spine_attach.add_child(name_label)
+		for lettering in [name_label,num_lbl]:
+			lettering.add_to_group("kit_lettering")
+			lettering.visible = GameManager.graphics_level > GameManager.Graphics.LITE
 		if _loaded_model_path.contains("king_football"):
 			# Convert model-space lettering to the bind pose of this rig's single spine.
 			var offset := _skeleton.get_bone_global_rest(spine_idx).affine_inverse()
@@ -1418,7 +1467,7 @@ var _pending_tackle := false
 var _pending_distribution := false
 var contact_distance := 0.0
 
-func apply_command(cmd: PlayerCommand, delta: float, staged := false) -> void:
+func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot := false) -> void:
 	_pending_tackle = false
 	_pending_distribution = false
 	if cmd == null:
@@ -1595,7 +1644,8 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false) -> void:
 
 	var lean := -global_basis.x.dot(velocity.limit_length(8))*0.035-pressure_side*0.115
 	_bank = lerpf(_bank,lean,1-exp(-12*delta))
-	_apply_player_separation(delta)
+	if not snapshot or not close_players.is_empty():
+		_apply_player_separation(delta,snapshot)
 	if staged:
 		_pending_command = cmd
 		return
@@ -1603,9 +1653,17 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false) -> void:
 	_resolve_command(cmd,delta)
 
 
-func commit_motion(delta: float) -> void:
-	move_and_slide()
-	_clamp_to_pitch()
+func commit_motion(delta: float, flat_bounds := Vector2.ZERO) -> void:
+	# Offline team pitches only have layer-1 obstacles on the perimeter.
+	# Player-player contact uses the shared separation snapshot on layer 2.
+	var start := global_position
+	var end := start + velocity * delta
+	if start.y == 0 and end.y == 0 and maxf(absf(start.x),absf(end.x)) < flat_bounds.x and maxf(absf(start.z),absf(end.z)) < flat_bounds.y:
+		if start != end:
+			global_position = end
+	else:
+		move_and_slide()
+		_clamp_to_pitch()
 	_update_facing(delta)
 
 func commit_contact(delta: float) -> void:
@@ -1755,9 +1813,12 @@ func blocks_tackle_from(challenger: Vector3) -> bool:
 	return closest.distance_squared_to(global_position)<radius*radius
 
 
-func _apply_player_separation(delta: float) -> void:
+var close_players: Array[PlayerController] = []
+
+func _apply_player_separation(delta: float, snapshot := false) -> void:
 	var sep := Vector3.ZERO
-	for node in all_players_ref:
+	var candidates: Array = close_players if snapshot else all_players_ref
+	for node in candidates:
 		if node == self or not is_instance_valid(node) or not (node is PlayerController):
 			continue
 		var other: PlayerController = node as PlayerController
@@ -1794,9 +1855,9 @@ func _get_pitch_width() -> float:
 func _clamp_to_pitch() -> void:
 	var half_w: float = _get_pitch_width() * 0.5 - 0.5
 	var half_l: float = _get_pitch_length() * 0.5 - 0.55
-	global_position.x = clampf(global_position.x, -half_w, half_w)
-	global_position.z = clampf(global_position.z, -half_l, half_l)
-	global_position.y = 0.0
+	var pos := global_position
+	if pos.y != 0 or absf(pos.x) > half_w or absf(pos.z) > half_l:
+		global_position = Vector3(clampf(pos.x,-half_w,half_w),0,clampf(pos.z,-half_l,half_l))
 
 
 func ignite_on_fire(duration: float = 12.0) -> void:
@@ -1911,8 +1972,10 @@ func trigger_gk_dive(target_x: float, height: float = 0.8) -> void:
 
 
 func _is_in_own_penalty_box() -> bool:
-	var own_goal_z: float = -GameManager.get_attack_dir_z(team) * _get_pitch_length() * 0.5
-	return absf(global_position.x) < 6.0 and absf(global_position.z - own_goal_z) < 6.0
+	var length := _get_pitch_length()
+	var box: Vector2 = MatchRules.markings(length).box
+	var depth := length*0.5 + global_position.z*GameManager.get_attack_dir_z(team)
+	return absf(global_position.x) <= box.x*0.5 and depth >= 0.0 and depth <= box.y
 
 
 func _perform_cross(aim_dir: Vector3, curve_spin: float = 0.0) -> void:

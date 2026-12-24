@@ -162,7 +162,7 @@ func _ready() -> void:
 		ball.shot_released.connect(func(shooter: Node3D, detail: Dictionary):
 			metrics.record_shot(self,GameManager,metrics_tick,shooter,detail)
 		)
-	if OS.has_feature("thermal_probe") and OS.is_debug_build():
+	if OS.is_debug_build() and (OS.has_feature("thermal_probe") or OS.has_feature("performance_probe") or ("--sk-perf" in OS.get_cmdline_user_args() and "sk29-" in OS.get_user_data_dir())):
 		human_player.set("is_human", false)
 		human_player = null
 	if _is_server:
@@ -436,6 +436,7 @@ func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
 		_restart_option.position = target
 		_restart_option.set_meta("restart_target",target)
 	var mark := Vector3(spot.x,0,spot.z)
+	var min_depth := maxf(float(MatchRules.markings(2*length).box.y)+0.5,length+spot.z*attack+6.5)
 	var occupied: Array[Vector3] = [target]
 	for p in all_players:
 		p.velocity = Vector3.ZERO
@@ -444,10 +445,7 @@ func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
 		var opponent: bool = p.team!=team
 		var gap := 2.0 if kind=="THROW_IN" else (minf(9.15,width*0.52) if opponent else 3.0)
 		var pos: Vector3 = p.position
-		if kind=="GOAL_KICK" and opponent:
-			var depth := (pos.z-spot.z)*attack
-			if depth<6.5:
-				pos.z = spot.z+attack*6.5
+		var keep_out := kind=="GOAL_KICK" and opponent
 		if pos.distance_to(mark)<gap:
 			var away := (pos-mark).normalized()
 			if kind=="THROW_IN" or kind=="CORNER":
@@ -456,6 +454,8 @@ func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
 				away = Vector3(0,0,attack)
 			pos = mark+away*gap
 		for i in 16:
+			if keep_out and length+pos.z*attack < min_depth:
+				pos.z = attack*(min_depth-length)
 			pos.x = clampf(pos.x,0.7-width,width-0.7)
 			pos.z = clampf(pos.z,0.7-length,length-0.7)
 			var clear := true
@@ -832,8 +832,9 @@ func _nearer_contact(a: PlayerController, b: PlayerController) -> bool:
 
 func _commit_players(players: Array, delta: float) -> void:
 	# Separation and steering have read the same pre-move transforms.
+	var flat_bounds := Vector2(GameManager.get_pitch_width(),GameManager.get_pitch_length()) * 0.5 - Vector2.ONE
 	for actor in players:
-		actor.commit_motion(delta)
+		actor.commit_motion(delta,flat_bounds)
 		var offset: Vector3 = actor.global_position-ball.global_position
 		actor.contact_distance = offset.x*offset.x + offset.z*offset.z
 	players.sort_custom(_nearer_contact)
@@ -842,18 +843,36 @@ func _commit_players(players: Array, delta: float) -> void:
 	_tie_team = 1-_tie_team
 
 
+var _positions := PackedVector2Array()
+
+func _collect_neighbours() -> void:
+	# Preserve roster order in each list and evaluate both directions on one snapshot.
+	_positions.resize(all_players.size())
+	for i in all_players.size():
+		var actor: PlayerController = all_players[i]
+		var pos := actor.global_position
+		_positions[i] = Vector2(pos.x,pos.z)
+		actor.close_players.clear()
+		for j in i:
+			if _positions[j].distance_squared_to(_positions[i]) < 0.85*0.85:
+				var other: PlayerController = all_players[j]
+				actor.close_players.append(other)
+				other.close_players.append(actor)
+
+
 func _step_bots(brains: Array, delta: float, local_cmd: PlayerCommand = null) -> void:
 	_bot_commands.resize(brains.size())
 	for i in brains.size():
 		_bot_commands[i] = brains[i].compute_command(delta)
 	if not _is_online and not _is_practice:
+		_collect_neighbours()
 		_participants.clear()
 		if local_cmd != null:
-			human_player.apply_command(local_cmd,delta,true)
+			human_player.apply_command(local_cmd,delta,true,true)
 			_participants.append(human_player)
 		for i in brains.size():
 			var actor: PlayerController = brains[i].player_ref
-			actor.apply_command(_bot_commands[i],delta,true)
+			actor.apply_command(_bot_commands[i],delta,true,true)
 			_participants.append(actor)
 		_commit_players(_participants,delta)
 		return
@@ -1016,7 +1035,8 @@ func _reset_positions_for_kickoff() -> void:
 	_pending_set_piece.clear()
 	_set_piece_timer = 0
 	var cur_frame: int = Engine.get_physics_frames()
-	if cur_frame == _last_kickoff_frame:
+	# A goal ending in this frame is a distinct reset, even after a previous countdown.
+	if cur_frame == _last_kickoff_frame and not _goal_celebration_active:
 		return
 	_last_kickoff_frame = cur_frame
 	if _kickoff_half != GameManager.current_half:
@@ -1052,10 +1072,10 @@ func _reset_positions_for_kickoff() -> void:
 				target_pos = Vector3(0.0, 0.0, (0.85 if _is_online else 0.38) * team_side)
 				_center_player = p
 			elif not _is_practice and p_team != _kickoff_team:
-				# Push scoring team players cleanly outside the center circle (>= 3.8m)
+				var clearance: float = MatchRules.markings(GameManager.get_pitch_length()).circle + 0.35
 				var flat_dist: float = Vector2(target_pos.x, target_pos.z).length()
-				if flat_dist < 3.8:
-					var push_z: float = (half_sign if p_team == MatchRules.TEAM_BLUE else -half_sign) * 4.2
+				if flat_dist < clearance:
+					var push_z: float = (half_sign if p_team == MatchRules.TEAM_BLUE else -half_sign) * clearance
 					target_pos.z = push_z
 			p.global_position = target_pos
 			if p is PlayerController:
@@ -1094,7 +1114,7 @@ func _setup_penalty_round() -> void:
 	var is_blue_turn: bool = (kicker_team == MatchRules.TEAM_BLUE)
 	var direction := float(GameManager.get_attack_dir_z(kicker_team))
 	var half_length := float(GameManager.get_pitch_length())*0.5
-	var spot_z := direction*(half_length-minf(11,half_length*0.385))
+	var spot_z := direction*(half_length-float(MatchRules.markings(half_length*2).spot))
 	ball.reset_to_center()
 	ball.position.z = spot_z
 	if touch_controls!=null:

@@ -25,6 +25,9 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 
+	if OS.is_debug_build() and (OS.has_feature("performance_probe") or ("--sk-perf" in OS.get_cmdline_user_args() and "sk29-" in OS.get_user_data_dir())):
+		call_deferred("_start_performance_probe")
+		return
 	if OS.has_feature("thermal_probe") and OS.is_debug_build():
 		call_deferred("_start_thermal_probe")
 		return
@@ -37,6 +40,10 @@ func _ready() -> void:
 			call_deferred("_start_dedicated_server_match")
 		else:
 			push_error("[NetworkManager] Failed to start dedicated server: %s" % error_string(err))
+
+
+func _start_performance_probe() -> void:
+	await preload("res://core/PerformanceProbe.gd").run(get_tree())
 
 
 func _start_thermal_probe() -> void:

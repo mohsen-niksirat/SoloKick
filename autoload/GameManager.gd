@@ -56,6 +56,7 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	_track_render_rate()
 	if NetworkManager != null and NetworkManager.is_online() and not NetworkManager.is_server_authority():
 		return
 
@@ -372,16 +373,64 @@ func get_stadium_name() -> String:
 			return "STREET CAGE"
 
 
-func apply_performance_mode(enabled: bool) -> void:
-	Engine.max_fps = 30 if enabled else 60
-	var vp: Viewport = get_viewport()
-	if vp != null:
-		vp.scaling_3d_scale = 0.75 if enabled else 1.0
-	var tree: SceneTree = get_tree()
-	if tree != null:
-		for light in tree.get_nodes_in_group("perf_lights"):
-			if light is DirectionalLight3D:
-				(light as DirectionalLight3D).shadow_enabled = not enabled
-		for env_node in tree.get_nodes_in_group("perf_envs"):
-			if env_node is WorldEnvironment and (env_node as WorldEnvironment).environment != null:
-				(env_node as WorldEnvironment).environment.glow_enabled = not enabled
+enum Graphics { AUTO, LITE, LOW, MEDIUM, HIGH }
+const QUALITY_NAMES := ["AUTO","LITE","LOW","MEDIUM","HIGH"]
+var graphics_mode := -1
+var graphics_level := Graphics.HIGH
+var _sample_start := 0
+var _sample_frames := 0
+var _slow_windows := 0
+
+func graphics_label() -> String:
+	var prefix := "AUTO / " if graphics_mode == Graphics.AUTO else ""
+	return prefix + QUALITY_NAMES[graphics_level] + " (%d)" % Engine.max_fps
+
+func apply_graphics(mode: int) -> void:
+	if graphics_mode == mode:
+		return
+	graphics_mode = mode
+	_sample_start = 0
+	_slow_windows = 0
+	_set_quality(Graphics.HIGH if mode == Graphics.AUTO else mode)
+
+func _set_quality(level: int) -> void:
+	graphics_level = level
+	Engine.max_fps = 30 if level <= Graphics.LOW else 60
+	# ANGLE adds an intermediate framebuffer when scaling. Avoid it at 720p on Windows.
+	var native := OS.get_name() == "Windows" and get_window().size.y <= 720
+	get_viewport().scaling_3d_scale = 1.0 if native else float([1.0,0.55,0.72,0.85,1.0][level])
+	get_tree().call_group("kit_lettering","set_visible",level > Graphics.LITE)
+	get_tree().call_group("quality_pitches","apply_quality",level)
+	for container in get_tree().get_nodes_in_group("quality_previews"):
+		var view := container.get_child(0) as SubViewport
+		if view:
+			apply_preview_quality(container,view)
+
+func apply_preview_quality(container: SubViewportContainer, view: SubViewport) -> void:
+	container.stretch_shrink = 2 if graphics_level <= Graphics.LOW else 1
+	view.msaa_3d = Viewport.MSAA_2X if graphics_level == Graphics.HIGH else Viewport.MSAA_DISABLED
+
+func _track_render_rate() -> void:
+	if graphics_mode != Graphics.AUTO or graphics_level == Graphics.LITE or DisplayServer.get_name() == "headless":
+		return
+	if not is_match_active or replay_active or get_tree().paused:
+		_sample_start = 0
+		return
+	var now := Time.get_ticks_msec()
+	if not _sample_start:
+		_sample_start = now
+		_sample_frames = 0
+		return
+	_sample_frames += 1
+	if now - _sample_start >= 2000:
+		_sample_fps(_sample_frames * 1000.0 / (now - _sample_start))
+		_sample_start = 0
+
+func _sample_fps(fps: float) -> void:
+	if graphics_mode != Graphics.AUTO or graphics_level <= Graphics.LITE:
+		return
+	var threshold := 25.0 if graphics_level == Graphics.LOW else 34.0
+	_slow_windows = _slow_windows + 1 if fps < threshold else 0
+	if _slow_windows >= 2:
+		_slow_windows = 0
+		_set_quality(Graphics.LITE if fps < 15.0 else graphics_level - 1)

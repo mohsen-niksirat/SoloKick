@@ -154,6 +154,9 @@ func _process(delta: float) -> bool:
 				return true
 
 		7, 11:
+			# Match the 5v5 input path. Players hold position during protected kickoff.
+			if scene._restart_kind == "KICKOFF" and scene._restart_taker == scene.human_player:
+				scene.touch_controls.set("_queued_pass",true)
 			if scene._countdown_active:
 				t = 0.0
 				return false

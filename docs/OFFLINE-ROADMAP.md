@@ -1,5 +1,9 @@
 # SoloKick · Offline roadmap
 
+## 3.0.13 · Offline performance and device profiles
+
+[Hardware profiles, baseline and validation plan](PERFORMANCE-PLAN.md).
+
 ## 3.0.12 · Kickoff and midfield support
 
 Seven-a-side starts with a short receiver and a second outlet on the opposite flank. The support midfielder checks passing lanes and moves out of cover. In eleven-a-side this adjustment applies only when the human carries the ball. Both autonomous eleven-a-side variants increased the shot gap in paired tests.

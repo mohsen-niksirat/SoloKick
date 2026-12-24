@@ -150,7 +150,7 @@ func _default_settings() -> Dictionary:
 	return {
 		"sfx_enabled": true,
 		"haptics_enabled": true,
-		"performance_mode": false,
+		"graphics_mode": 0,
 		"default_camera": 0,
 		"game_speed": 95,
 		"touch_layout": {
@@ -168,7 +168,8 @@ func _normalize_settings(raw: Variant) -> Dictionary:
 	var d: Dictionary = raw
 	base["sfx_enabled"] = bool(d.get("sfx_enabled", true))
 	base["haptics_enabled"] = bool(d.get("haptics_enabled", true))
-	base["performance_mode"] = bool(d.get("performance_mode", false))
+	var legacy := 2 if bool(d.get("performance_mode", false)) else 0
+	base["graphics_mode"] = clampi(int(d.get("graphics_mode",legacy)),0,4)
 	base["game_speed"] = clampi(roundi(float(d.get("game_speed",95))/5.0)*5,80,110)
 	base["default_camera"] = clampi(int(d.get("default_camera", 0)), 0, 3)
 	var tl_raw: Variant = d.get("touch_layout", {})
@@ -201,7 +202,7 @@ func _apply_settings() -> void:
 	if AudioManager != null:
 		AudioManager.set_sfx_enabled(bool(settings.get("sfx_enabled", true)))
 	if GameManager != null:
-		GameManager.apply_performance_mode(bool(settings.get("performance_mode", false)))
+		GameManager.apply_graphics(int(settings.get("graphics_mode",0)))
 		GameManager.selected_camera_mode = clampi(int(settings.get("default_camera", 0)), 0, 3)
 
 
@@ -213,6 +214,8 @@ func update_settings(patch: Dictionary) -> void:
 	var merged: Dictionary = _normalize_settings(settings)
 	for k in patch.keys():
 		merged[k] = patch[k]
+	if patch.has("performance_mode") and not patch.has("graphics_mode"):
+		merged["graphics_mode"] = 2 if patch.performance_mode else 4
 	settings = _normalize_settings(merged)
 	save_profiles()
 	_apply_settings()

@@ -128,7 +128,14 @@ func _process_modification() -> void:
 			_aim(rig_keeper,arm[0],arm[1],rig_keeper.to_local(elbow),0.9)
 			_aim(rig_keeper,arm[1],arm[2],rig_keeper.to_local(glove),0.98)
 	elif enabled_pose:
-		_balance(get_skeleton())
+		# Keep base locomotion, gloves and foot IK. Only omit the extra arm layer at distance.
+		var detailed := true
+		if GameManager.graphics_level <= GameManager.Graphics.LOW and is_instance_valid(_player) and not _player.is_human:
+			var camera := get_viewport().get_camera_3d()
+			var radius := 12.0 if GameManager.graphics_level == GameManager.Graphics.LITE else 20.0
+			detailed = not camera or camera.global_position.distance_squared_to(_player.global_position) < radius*radius
+		if detailed:
+			_balance(skeleton)
 	if weight <= 0 or chains.is_empty():
 		return
 	var rig := get_skeleton()

@@ -61,6 +61,7 @@ func start(game: Node, samples: Array, interval: float) -> void:
 		var p: Variant = game.all_players[i]
 		if p == game.ball.last_touch_player:
 			focus = i
+		p.set_distant(false)
 		if p._anim_player:
 			p._anim_player.pause()
 

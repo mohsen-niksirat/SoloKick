@@ -1,13 +1,9 @@
 extends Node3D
 
-const LINE_WIDTH: float = 0.14
 const LINE_Y: float = 0.015
 const WALL_HEIGHT: float = 4.0
 const WALL_THICKNESS: float = 0.25
 const POST_RADIUS: float = MatchRules.POST_RADIUS
-const PENALTY_BOX_WIDTH: float = 11.0
-const PENALTY_BOX_DEPTH: float = 6.0
-const CENTER_CIRCLE_RADIUS: float = 4.0
 
 var _mat_turf_light: Material
 var _mat_turf_dark: StandardMaterial3D
@@ -59,8 +55,29 @@ func _ready() -> void:
 			match_ball.net_contact.connect(_on_net_contact)
 	_build_weather()
 	_disable_shadows_recursive(self)
+	add_to_group("quality_pitches")
+	apply_quality(GameManager.graphics_level)
 	if not preview and EventBus != null and not EventBus.goal_scored.is_connected(_on_goal_fireworks):
 		EventBus.goal_scored.connect(_on_goal_fireworks)
+
+
+func apply_quality(level: int) -> void:
+	var lite := level == GameManager.Graphics.LITE
+	var high := level == GameManager.Graphics.HIGH
+	$SunLight.shadow_enabled = high and not preview and GameManager.team_size < 11
+	$WorldEnvironment.environment.glow_enabled = high and GameManager.stadium_time_mode == 2
+	$PitchGround/PBRTurf.material_override = _mat_turf_dark if lite else _mat_turf_light
+	$VenueTrim.visible = not lite
+	var stands := get_node_or_null("StadiumAtmosphere") as Node3D
+	if stands:
+		stands.visible = not lite
+	for child in get_children():
+		if child is CPUParticles3D:
+			child.visible = not lite
+			if child.name in [&"RainParticles",&"SnowParticles"]:
+				child.emitting = not lite
+			elif lite:
+				child.emitting = false
 
 
 func _disable_shadows_recursive(node: Node) -> void:
@@ -261,6 +278,8 @@ func _make_firework_emitter(emitter_name: String, pos: Vector3) -> CPUParticles3
 
 
 func _on_goal_fireworks(scoring_team: int) -> void:
+	if GameManager.graphics_level == GameManager.Graphics.LITE:
+		return
 	_crowd_cheer_timer = 2.6
 	_crowd_cheer_phase = 0.0
 	var attack_z: float = GameManager.get_attack_dir_z(scoring_team) if GameManager != null else (-1.0 if scoring_team == MatchRules.TEAM_BLUE else 1.0)
@@ -458,7 +477,7 @@ func _build_stadium_atmosphere() -> void:
 
 func _build_lighting() -> void:
 	var time_mode: int = GameManager.stadium_time_mode if GameManager != null else 0
-	var perf_mode: bool = ProfileManager != null and bool(ProfileManager.settings.get("performance_mode", false))
+	var perf_mode := GameManager.graphics_level != GameManager.Graphics.HIGH
 	var is_11v11: bool = GameManager != null and GameManager.team_size >= 11
 
 	var sun := DirectionalLight3D.new()
@@ -467,8 +486,7 @@ func _build_lighting() -> void:
 	sun.directional_shadow_max_distance = 55.0
 	sun.shadow_blur = 1.5
 	sun.shadow_enabled = (not perf_mode) and (not is_11v11)
-	if not preview:
-		sun.add_to_group("perf_lights")
+
 
 	var sky_mat := ProceduralSkyMaterial.new()
 	var env := Environment.new()
@@ -526,8 +544,7 @@ func _build_lighting() -> void:
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
 	world_env.environment = env
-	if not preview:
-		world_env.add_to_group("perf_envs")
+
 	add_child(world_env)
 
 
@@ -621,54 +638,12 @@ func _build_ground() -> void:
 
 
 func _build_markings() -> void:
-	var markings := Node3D.new()
-	markings.name = "PitchMarkings"
-	add_child(markings)
-
-	var half_w: float = _pitch_w * 0.5
-	var half_l: float = _pitch_l * 0.5
-
-	# Touchlines (left & right)
-	markings.add_child(_make_line(Vector3(-half_w, LINE_Y, 0.0), Vector2(LINE_WIDTH, _pitch_l)))
-	markings.add_child(_make_line(Vector3(half_w, LINE_Y, 0.0), Vector2(LINE_WIDTH, _pitch_l)))
-
-	# Goal lines (top & bottom)
-	markings.add_child(_make_line(Vector3(0.0, LINE_Y, -half_l), Vector2(_pitch_w, LINE_WIDTH)))
-	markings.add_child(_make_line(Vector3(0.0, LINE_Y, half_l), Vector2(_pitch_w, LINE_WIDTH)))
-
-	# Halfway line
-	markings.add_child(_make_line(Vector3(0.0, LINE_Y, 0.0), Vector2(_pitch_w, LINE_WIDTH)))
-
-	# Center spot
-	markings.add_child(_make_line(Vector3(0.0, LINE_Y, 0.0), Vector2(0.35, 0.35)))
-
-	# Center circle (procedural quad ring)
-	var segments: int = 32
-	for i in range(segments):
-		var a0: float = TAU * float(i) / float(segments)
-		var a1: float = TAU * float(i + 1) / float(segments)
-		var mid_a: float = (a0 + a1) * 0.5
-		var seg_len: float = 2.0 * CENTER_CIRCLE_RADIUS * sin(PI / float(segments)) + LINE_WIDTH * 0.35
-		var seg := _make_line(
-			Vector3(cos(mid_a) * CENTER_CIRCLE_RADIUS, LINE_Y, sin(mid_a) * CENTER_CIRCLE_RADIUS),
-			Vector2(LINE_WIDTH, seg_len)
-		)
-		seg.rotation.y = -mid_a
-		markings.add_child(seg)
-
-	# Penalty boxes at both ends
-	for dir in [-1.0, 1.0]:
-		var goal_z: float = dir * half_l
-		var box_edge_z: float = goal_z - dir * PENALTY_BOX_DEPTH
-		var box_mid_z: float = (goal_z + box_edge_z) * 0.5
-		var half_bw: float = PENALTY_BOX_WIDTH * 0.5
-
-		markings.add_child(_make_line(Vector3(0,LINE_Y,goal_z-dir*4.5),Vector2(0.26,0.26)))
-		# Front edge of penalty box
-		markings.add_child(_make_line(Vector3(0.0, LINE_Y, box_edge_z), Vector2(PENALTY_BOX_WIDTH, LINE_WIDTH)))
-		# Side edges
-		markings.add_child(_make_line(Vector3(-half_bw, LINE_Y, box_mid_z), Vector2(LINE_WIDTH, PENALTY_BOX_DEPTH)))
-		markings.add_child(_make_line(Vector3(half_bw, LINE_Y, box_mid_z), Vector2(LINE_WIDTH, PENALTY_BOX_DEPTH)))
+	var lines := MeshInstance3D.new()
+	lines.name = "PitchMarkings"
+	lines.mesh = preload("res://levels/PitchLines.gd").new().build(_pitch_w,_pitch_l)
+	lines.position.y = LINE_Y
+	lines.material_override = _mat_line
+	add_child(lines)
 
 
 func _build_cage_walls() -> void:
@@ -739,10 +714,6 @@ func _make_quad(size: Vector2, pos: Vector3, mat: Material) -> MeshInstance3D:
 	mi.material_override = mat
 	mi.position = pos
 	return mi
-
-
-func _make_line(pos: Vector3, size: Vector2) -> MeshInstance3D:
-	return _make_quad(size, pos, _mat_line)
 
 
 func _add_wall_segment(parent: StaticBody3D, pos: Vector3, size: Vector3) -> void:

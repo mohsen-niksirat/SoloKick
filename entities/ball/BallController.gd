@@ -464,7 +464,7 @@ func _check_goal_scored() -> void:
 			var corner_spot := Vector3(x_sign * (_get_pitch_width() * 0.5 - 0.6), BALL_RADIUS, z_sign * (half_l - 0.6))
 			EventBus.set_piece_triggered.emit("CORNER", attacking_team, corner_spot)
 		else:
-			var gk_spot := Vector3(0.0, BALL_RADIUS, z_sign * (half_l - 3.5))
+			var gk_spot := Vector3(0.0, BALL_RADIUS, z_sign * (half_l - MatchRules.markings(half_l*2).goal_area.y + 0.25))
 			EventBus.set_piece_triggered.emit("GOAL_KICK", defending_team, gk_spot)
 
 

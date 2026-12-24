@@ -571,8 +571,8 @@ func _setup_match_setup_modal() -> void:
 	vpc.stretch = true
 	_ms_view = SubViewport.new()
 	_ms_view.own_world_3d = true
-	if not bool(ProfileManager.settings.get("performance_mode",false)):
-		_ms_view.msaa_3d = Viewport.MSAA_2X
+	vpc.add_to_group("quality_previews")
+	GameManager.apply_preview_quality(vpc,_ms_view)
 	_ms_view.size = Vector2i(650,370)
 	vpc.add_child(_ms_view)
 	_ms_preview_card.add_child(vpc)
@@ -887,8 +887,8 @@ func _setup_settings_modal() -> void:
 	_perf_btn.custom_minimum_size = Vector2(0, 42)
 	_perf_btn.focus_mode = Control.FOCUS_NONE
 	_perf_btn.pressed.connect(func():
-		var cur: bool = bool(_get_setting("performance_mode", false))
-		_patch_setting({"performance_mode": not cur})
+		var cur := GameManager.graphics_mode
+		_patch_setting({"graphics_mode": (cur+1)%GameManager.QUALITY_NAMES.size()})
 	)
 	vbox.add_child(_perf_btn)
 
@@ -1012,7 +1012,7 @@ func _refresh_settings_ui() -> void:
 	if _haptics_btn != null:
 		_haptics_btn.text = "VIBRATION (HAPTICS): %s" % ("ON" if bool(_get_setting("haptics_enabled", true)) else "OFF")
 	if _perf_btn != null:
-		_perf_btn.text = "GRAPHICS: %s" % ("PERFORMANCE (30 FPS)" if bool(_get_setting("performance_mode", false)) else "HIGH (60 FPS)")
+		_perf_btn.text = "GRAPHICS: " + GameManager.graphics_label()
 	if _cam_btn != null:
 		var cid: int = clampi(int(_get_setting("default_camera", 0)), 0, 3)
 		_cam_btn.text = "DEFAULT CAMERA: %s" % cam_names[cid]

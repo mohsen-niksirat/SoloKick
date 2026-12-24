@@ -78,9 +78,13 @@ func _draw() -> void:
 		var line := Color(1,1,1,0.55)
 		draw_rect(pitch,line,false,1)
 		draw_line(origin+Vector2(0,98),origin+Vector2(196,98),line)
-		draw_arc(pitch.get_center(),18,0,TAU,32,line)
-		for y in [0,164]:
-			draw_rect(Rect2(origin+Vector2(51,y),Vector2(94,33)),line,false,1)
+		var m := MatchRules.markings(length_m)
+		var scale_m := pitch.size/Vector2(width_m,length_m)
+		draw_arc(pitch.get_center(),m.circle*minf(scale_m.x,scale_m.y),0,TAU,32,line)
+		for box in [m.box,m.goal_area]:
+			var extent: Vector2 = box*scale_m
+			for y in [0.0,pitch.size.y-extent.y]:
+				draw_rect(Rect2(origin+Vector2((pitch.size.x-extent.x)*0.5,y),extent),line,false,1)
 		if selected == -2:
 			var marked := 0
 			var attempts := 0

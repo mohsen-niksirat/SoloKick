@@ -47,6 +47,7 @@ var _p_speed_btn: Button
 var _p_perf_btn: Button = null
 var _fps_label: Label = null
 var _fps_timer: float = 0.0
+var _map_timer := 0.0
 var _replay_bar: Variant
 
 class MinimapControl extends Control:
@@ -59,15 +60,16 @@ class MinimapControl extends Control:
 		draw_rect(rect, Color(0.85, 0.96, 0.90, 0.70), false, 1.5)
 		# Vertical halfway line, center circle, and left/right penalty boxes
 		draw_line(Vector2(size.x * 0.5, 0.0), Vector2(size.x * 0.5, size.y), Color(1, 1, 1, 0.45), 1.0)
-		draw_arc(size * 0.5, 11.0, 0.0, TAU, 16, Color(1, 1, 1, 0.45), 1.0)
-		var box_w: float = size.x * 0.14
-		var box_h: float = size.y * 0.46
-		var box_y: float = (size.y - box_h) * 0.5
-		draw_rect(Rect2(0.0, box_y, box_w, box_h), Color(1, 1, 1, 0.45), false, 1.0)
-		draw_rect(Rect2(size.x - box_w, box_y, box_w, box_h), Color(1, 1, 1, 0.45), false, 1.0)
-
-		var half_w: float = MatchRules.PITCH_WIDTH * 0.5
-		var half_l: float = MatchRules.PITCH_LENGTH * 0.5
+		var half_w: float = GameManager.get_pitch_width()*0.5
+		var half_l: float = GameManager.get_pitch_length()*0.5
+		var m := MatchRules.markings(half_l*2)
+		var scale_m := size / Vector2(half_l*2,half_w*2)
+		var ink := Color(1,1,1,0.45)
+		draw_arc(size*0.5,m.circle*minf(scale_m.x,scale_m.y),0,TAU,32,ink,1.0)
+		for box in [m.box,m.goal_area]:
+			var extent := Vector2(box.y,box.x)*scale_m
+			for x in [0.0,size.x-extent.x]:
+				draw_rect(Rect2(Vector2(x,(size.y-extent.y)*0.5),extent),ink,false,1.0)
 		var to_map := func(pos: Vector3) -> Vector2:
 			# Landscape Broadcast orientation: +Z (Blue goal) = left, -Z (Red goal) = right, -X = top, +X = bottom
 			var u: float = clampf((half_l - pos.z) / (half_l * 2.0), 0.04, 0.96)
@@ -390,8 +392,8 @@ func _setup_minimap_stamina_pause() -> void:
 	_p_perf_btn.focus_mode = Control.FOCUS_NONE
 	_p_perf_btn.pressed.connect(func():
 		if ProfileManager != null and ProfileManager.has_method("update_settings"):
-			var cur: bool = bool(ProfileManager.settings.get("performance_mode", false))
-			ProfileManager.update_settings({"performance_mode": not cur})
+			var cur := GameManager.graphics_mode
+			ProfileManager.update_settings({"graphics_mode": (cur+1)%GameManager.QUALITY_NAMES.size()})
 		_refresh_pause_settings_ui()
 	)
 	_pause_settings_box.add_child(_p_perf_btn)
@@ -456,7 +458,7 @@ func _refresh_pause_settings_ui() -> void:
 	if _p_speed_btn != null:
 		_p_speed_btn.text = "GAME SPEED  %d%%" % int(st.get("game_speed",95))
 	if _p_perf_btn != null:
-		_p_perf_btn.text = "GRAPHICS: %s" % ("PERF (30)" if bool(st.get("performance_mode", false)) else "HIGH (60)")
+		_p_perf_btn.text = "GRAPHICS: " + GameManager.graphics_label()
 
 var _last_back_ms := -500
 
@@ -557,7 +559,9 @@ func _process(delta: float) -> void:
 		if _commentary_timer <= 0.0 and _commentary_label != null:
 			_commentary_label.visible = false
 
-	if _minimap != null:
+	_map_timer -= delta
+	if _minimap != null and _map_timer <= 0:
+		_map_timer = 0.08 if GameManager.graphics_level <= GameManager.Graphics.LOW else 0.0
 		_minimap.queue_redraw()
 
 	if _fps_label != null:
