@@ -739,7 +739,13 @@ func _check_patch(scene: Variant, ball: Variant) -> void:
 			ball.kick(Vector3(3.0,0,signf(goal)*23.0), scene.human_player)
 			brain._decision_timer = 0.0
 			brain.compute_command(1.0/60)
-			expect(brain._decision_timer >= root.get_node("GameManager").get_gk_reaction_delay()-0.001, "keeper reaction starts at strike team %d" % p.team)
+			var base_delay: float = root.get_node("GameManager").get_gk_reaction_delay()
+			var close_delay := base_delay * (0.68 if root.get_node("GameManager").team_size==5 else 1.0)
+			expect(is_equal_approx(brain._decision_timer,close_delay), "close shot reaction starts at strike team %d" % p.team)
+			ball.global_position.z = goal-signf(goal)*14
+			ball.kick(Vector3(0,0,signf(goal)*23.0), scene.human_player)
+			brain.compute_command(1.0/60)
+			expect(is_equal_approx(brain._decision_timer,base_delay), "full reaction delay on long shots team %d" % p.team)
 			ball.reset_to_center()
 		else:
 			p.global_position = Vector3(0, 0.5, 7)

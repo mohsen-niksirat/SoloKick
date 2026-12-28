@@ -417,6 +417,9 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 		if player.role == "DEF":
 			x = pos.x * 0.35
 			depth = clampf(up - 7.0,-half_l+3.0,1.5)
+			if not NetworkManager.is_online():
+				# Keep the sole defender behind a turnover at halfway.
+				depth = minf(depth,-half_l*0.18)
 		elif role == "ST":
 			var blind_side := -signf(pos.x) if absf(pos.x)>1.0 else attack
 			# Keep the existing lane when already ahead of the ball.
@@ -439,6 +442,12 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 	elif not attacking and player == cover:
 		x = lerpf(pos.x, 0, 0.36)
 		depth = pos.z * attack - clampf(half_l * 0.19, 3.5, 6.0)
+		if teammates.size()==5 and not NetworkManager.is_online():
+			# Screen the shooting lane behind the presser, including on cutbacks.
+			var to_goal := maxf(0.1,half_l+pos.z*attack)
+			var drop := clampf(to_goal*0.42,1.25,4.6)
+			depth = pos.z*attack-drop
+			x = pos.x*clampf(1.0-drop/to_goal,0.20,0.72)
 	elif attacking and player == support:
 		var side := signf(x - pos.x)
 		if absf(pos.x) > half_w * 0.65:

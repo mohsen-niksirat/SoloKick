@@ -93,6 +93,8 @@ static func run(tree: SceneTree) -> int:
 						failures+=1
 						print("SK310 FAIL ",[size,team,kind,side,planned,ball.position,mate.position,dt])
 		failures+=_crowded_feeds(game)
+		if size==5:
+			failures+=_check_five_defence(game)
 		print("SK310 size ",size," cumulative failures ",failures)
 	print("SK310 kickoff touch passes ",human_passes)
 	if human_passes!=6:
@@ -106,12 +108,11 @@ static func run(tree: SceneTree) -> int:
 	await tree.create_timer(0.6).timeout
 	return failures
 
-# Replay the same feeds with mirrored pressure and different entry speeds.
 static func _step(actor: Variant, cmd: PlayerCommand, dt: float) -> void:
-	# Use the match integrator for these midfield fixtures. move_and_slide
+	# Use the match integrator for these fixed-step fixtures. move_and_slide
 	# would read the scene-loading frame duration on every simulated tick.
 	actor.apply_command(cmd,dt,true)
-	actor.commit_motion(dt,Vector2(10,16))
+	actor.commit_motion(dt,Vector2(11,19) if actor.role=="GK" else Vector2(10,16))
 	actor.commit_contact(dt)
 
 static func _crowded_feeds(game: Variant) -> int:
@@ -191,3 +192,86 @@ static func _crowded_feeds(game: Variant) -> int:
 				intercepted+=1
 	print("SK311 received ",received," held ",held," cuts ",cuts," intercepted ",intercepted)
 	return 0 if received==6 and held==6 and cuts==6 and intercepted==6 else 1
+
+# Exercise the same two goal directions on Android and desktop.
+static func _check_five_defence(game: Variant) -> int:
+	var failed := 0
+	var ball = game.ball
+	game._clear_restart()
+	for tactics in [game.blue_tactics,game.red_tactics]:
+		var forward := Vector3.BACK*float(tactics.get_attack_dir_z())
+		var goal := Vector3.BACK*float(tactics.get_own_goal_z())
+		var keeper = tactics.teammates[0]
+		var back = tactics.teammates[1]
+		for mate in tactics.teammates:
+			if mate.role=="GK":
+				keeper=mate
+			elif mate.role=="DEF":
+				back=mate
+		var rival = tactics.opponents[1]
+		var ai = game.slot_to_brain[keeper.net_slot_id]
+		var defender = game.slot_to_brain[back.net_slot_id]
+		tactics.presser_player=null
+		tactics.cover=back
+		tactics.attacking=false
+		tactics.marker=null
+		tactics.runs.clear()
+		back.reset_for_kickoff()
+		back.current_stamina=100
+		for side in [-1,1]:
+			ball.reset_to_center()
+			ball.position=goal+forward*9.0+Vector3.RIGHT*side*4.0
+			rival.position=ball.position
+			ball.owner_player=rival
+			back.position=goal+forward*14.0
+			defender._make_decision()
+			var anchor: Vector3=defender._desired_target-goal
+			if not defender._want_sprint or anchor.dot(forward)>=9 or absf(anchor.x*9-anchor.dot(forward)*side*4)>0.1:
+				print("SK312 cover failed ",anchor)
+				failed+=1
+			keeper.reset_for_kickoff()
+			keeper.position=goal+forward*1.3
+			ball.position=goal+forward*7.0+Vector3.UP*0.2
+			ball.kick(-forward*20.0+Vector3.UP*3.0,rival,false,side)
+			ai._decide_gk(false,ball.position,keeper.position)
+			if ai._desired_target.x*side*forward.z<=0:
+				print("SK312 curve failed ",ai._desired_target)
+				failed+=1
+			ball.reset_to_center()
+			ball.owner_player=rival
+			ball.position=goal+forward*4.5
+			rival.velocity=Vector3.ZERO
+			ai._decide_gk(false,ball.position,keeper.position)
+			if (ai._desired_target-goal).dot(forward)>2.56:
+				print("SK312 keeper overcommitted")
+				failed+=1
+			# A real central strike must be stopped by glove or body contact.
+			ball.reset_to_center()
+			keeper.reset_for_kickoff()
+			keeper.position=goal+forward*1.25
+			keeper.velocity=Vector3.ZERO
+			keeper._facing_dir=forward
+			keeper.rotation.y=atan2(-forward.x,-forward.z)
+			ai.reset_steering()
+			ball.position=goal+forward*10.0+Vector3.UP*0.13+Vector3.RIGHT*side
+			rival.position=ball.position
+			ball.owner_player=rival
+			var dt := 1.0/60.0
+			for tick in 30:
+				_step(keeper,ai.compute_command(dt),dt)
+			var strike: Vector3=(goal-ball.position).slide(Vector3.UP).normalized()*21
+			ball.kick(strike+Vector3.UP*3.8,rival)
+			var caught := false
+			for tick in 40:
+				_step(keeper,ai.compute_command(dt),dt)
+				ball._physics_process(dt)
+				if ball.owner_player==keeper or ball.last_kicker==keeper:
+					caught=true
+					break
+				if (ball.position-goal).dot(forward)<0.3:
+					break
+			if not caught:
+				failed+=1
+				print("SK312 missed central shot ",side," ",goal)
+	print("SK312 defence checks 16 failures ",failed)
+	return failed

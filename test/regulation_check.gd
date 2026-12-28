@@ -112,4 +112,7 @@ func run() -> void:
 		if not ended or not half_seen or control.min()<=0 or (not regulation_only and shots[0]+shots[1]==0):
 			quit(1)
 			return
+	current_scene.queue_free()
+	await process_frame
+	await create_timer(1.2).timeout
 	quit(0)

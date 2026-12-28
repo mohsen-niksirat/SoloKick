@@ -73,6 +73,10 @@ func compute_command(delta: float) -> PlayerCommand:
 		_seen_strike = ball_ref.strike_id
 		if carrier == null and ball_ref.velocity.z * tactical_brain.get_attack_dir_z() < -12.0:
 			_decision_timer = GameManager.get_gk_reaction_delay()
+			if GameManager.team_size == 5 and not NetworkManager.is_online():
+				# Stay set for short-range shots without reading the kick instantly.
+				var distance := absf(ball_ref.global_position.z-tactical_brain.get_own_goal_z())
+				_decision_timer *= lerpf(0.68,1.0,smoothstep(6.0,13.0,distance))
 			# Keep shuffling toward the pre-shot angle until the read completes.
 			_move_mode = "GK_HOLD"
 			_want_tackle = false
@@ -236,6 +240,10 @@ func _make_decision() -> void:
 		_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
 		var advancing := (_desired_target.z-my_pos.z)*tactical_brain.get_attack_dir_z()
 		_want_sprint = tactical_brain.attacking and player_ref.role != "DEF" and advancing > 4.0 and player_ref.current_stamina > 40.0
+		if not team_has_ball and GameManager.team_size==5 and not NetworkManager.is_online():
+			var tracking: bool = player_ref==tactical_brain.cover or player_ref==tactical_brain.marker or player_ref.role=="DEF"
+			if tracking and player_ref.current_stamina>25 and (advancing < -2.2 or (advancing<0 and absf(_desired_target.x-my_pos.x)>3.2)):
+				_want_sprint = true
 
 func _keeper_outlet() -> Node3D:
 	var start := player_ref.global_position
@@ -315,7 +323,7 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 	_want_sprint = false
 	if ball_owner == null and v.z*attack_z < -3.5 and depth_now>0:
 		var line := (own_goal_z-ball_pos.z)/v.z
-		var curve: float = 4.75*ball_ref.curve_spin*Vector3(v.z,0,-v.x).normalized().x
+		var curve: float = 4.75*ball_ref.curve_spin*Vector3(-v.z,0,v.x).normalized().x
 		var at_goal := ball_pos.x + v.x*line + curve*minf(1.0,line*line)
 		if line < 1.45 and absf(at_goal)<half_width+0.22:
 			# Recover towards the line when the shot has already passed our depth.
@@ -402,16 +410,19 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 	var right := (centre+Vector3.RIGHT*half_width-threat).normalized()
 	var bisector := left+right
 	var wide := smoothstep(2.5,5.0,absf(threat.x))*(1-smoothstep(4,13,distance))
+	var compact := GameManager.team_size==5 and not NetworkManager.is_online()
 	var advance := lerpf(1.25,2.65,smoothstep(10,30,distance))
+	if compact:
+		advance = lerpf(1.05,1.85,smoothstep(9,20,distance))
 	if open_lane:
-		advance = lerpf(advance,clampf(distance*0.42,1.0,3.65),1-smoothstep(8,11,distance))
+		advance = lerpf(advance,clampf(distance*0.42,1.0,2.55 if compact else 3.65),1-smoothstep(8,11,distance))
 	advance = minf(lerpf(advance,0.62,wide),maxf(0.55,distance-0.55))
 	var x_set := threat.x+bisector.x*(distance-advance)/maxf(0.01,absf(bisector.z))
 	var limit := half_width-0.38
 	x_set = lerpf(clampf(x_set,-limit,limit),signf(threat.x)*limit,wide)
 	_desired_target = Vector3(x_set,0,own_goal_z+attack_z*advance)
 	_want_sprint = my_pos.distance_to(_desired_target)>2.1
-	if open_lane and distance<4.6 and absf(threat.x)<2.65:
+	if open_lane and distance<(3.4 if compact else 4.6) and absf(threat.x)<2.65:
 		_desired_target = Vector3(threat.x,0,own_goal_z+attack_z*maxf(0.55,distance-0.38))
 		_want_sprint = true
 		if my_pos.distance_to(ball_pos)<1.55:
