@@ -17,6 +17,7 @@ var sub_role: String = ""
 @export var stats: PlayerStats = null
 
 var kit_materials: Dictionary = {}
+var spawn_models: Variant = null
 var current_stamina: float = 100.0
 var ball_ref: BallController = null
 var all_players_ref: Array = []
@@ -165,6 +166,8 @@ func set_distant(enabled: bool) -> void:
 		_visuals.add_child(_proxy)
 		_proxy.setup(self)
 	_simplified = enabled
+	if enabled and _dust_particles:
+		_dust_particles.emitting = false
 	_proxy.visible = enabled
 	_model_root.visible = not enabled
 	_anim_player.active = not enabled
@@ -174,6 +177,10 @@ func set_distant(enabled: bool) -> void:
 		_proxy.elapsed = 1.0
 
 func _process(delta: float) -> void:
+	update_detail(delta)
+
+
+func update_detail(delta: float) -> void:
 	if not _model_root or not _anim_player or not ball_ref:
 		return
 	var level := GameManager.graphics_level
@@ -187,7 +194,11 @@ func _process(delta: float) -> void:
 	if _simplified:
 		_proxy.elapsed += delta
 		if _proxy.elapsed >= 0.065:
-			_proxy.elapsed = 0
+			# Spread the first updates across the roster. Skip work outside the camera.
+			_proxy.elapsed = (net_slot_id % 4)*0.016 if _proxy.elapsed >= 1.0 else fmod(_proxy.elapsed,0.065)
+			var view := get_viewport().get_camera_3d()
+			if _proxy._pose_id >= 0 and view and not view.is_position_in_frustum(global_position + Vector3.UP) and not view.is_position_in_frustum(global_position):
+				return
 			_proxy.pose(_boot.phase if _boot else _run_phase,velocity.length())
 
 func _physics_process(delta: float) -> void:
@@ -286,6 +297,15 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 	_football_left = maxf(0,_football_left-delta)
 	if _celebrate_timer>0 or (_throw_time>0 and not _football_clip.begins_with("GK/")) or (_football_clip=="SK/Scissor" and _football_left<0.65 and horiz_speed>2.0):
 		_football_left = 0
+	# For a hidden outfield rig, maintain the gait clock used by the proxy and replay.
+	# Active strikes, traps, headers and tackles still advance on the full path.
+	if _simplified and role != "GK" and _football_left <= 0 and _celebrate_timer <= 0 and _header_timer <= 0 and _kick_anim_timer <= 0 and _contact_time <= 0 and _volley_anim_timer <= 0 and _tackle_timer <= 0 and _skill_dash_timer <= 0 and _action == "" and is_instance_valid(_boot):
+		_boot.phase += delta * clampf(horiz_speed*2.0,5.0,15.0)
+		_boot.stride = lerpf(_boot.stride,clampf(horiz_speed/4.0,0,1),1-exp(-14*delta))
+		_boot.brace = pressure_side
+		_boot.lunge = 0
+		_boot.strike = 0
+		return
 	var special := _football_left>0
 	var native_keeper := _has_keeper_motion() and _celebrate_timer<=0
 	var keeper_action := native_keeper and special and _football_clip.begins_with("GK/")
@@ -323,7 +343,9 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 			_visuals.rotation.x = -0.22 * sin((_header_timer / 0.35) * PI)
 
 	if _dust_particles != null:
-		_dust_particles.emitting = (horiz_speed > 6.6 or _skill_dash_timer > 0.0) and not is_remote_client
+		_dust_particles.emitting = not _simplified and (horiz_speed > 6.6 or _skill_dash_timer > 0.0) and not is_remote_client
+	if _simplified and role != "GK" and not special and _celebrate_timer <= 0 and _header_timer <= 0:
+		return
 
 	if _visuals == null:
 		return
@@ -918,7 +940,8 @@ func _setup_glb_model(model_path: String) -> bool:
 		_visuals.remove_child(existing)
 		existing.queue_free()
 
-	var res := load(model_path)
+	var cached: Dictionary = spawn_models.get(model_path,{}) if spawn_models != null else {}
+	var res: Resource = cached.scene if not cached.is_empty() else load(model_path)
 	if not (res is PackedScene):
 		return false
 
@@ -932,7 +955,9 @@ func _setup_glb_model(model_path: String) -> bool:
 
 	inst.name = "CustomModel"
 	# Auto-normalize model height to 1.75m with feet flush on y = 0
-	var aabb := _compute_model_aabb(inst)
+	var aabb: AABB = cached.bounds if not cached.is_empty() else _compute_model_aabb(inst)
+	if spawn_models != null and cached.is_empty():
+		spawn_models[model_path] = {"scene":res,"bounds":aabb}
 	if aabb.size.y > 0.01:
 		var norm_s: float = 1.75 / aabb.size.y
 		inst.scale = Vector3(norm_s, norm_s, norm_s)
@@ -1665,6 +1690,17 @@ func commit_motion(delta: float, flat_bounds := Vector2.ZERO) -> void:
 		move_and_slide()
 		_clamp_to_pitch()
 	_update_facing(delta)
+
+func needs_contact() -> bool:
+	# Horizontal keep-out includes keeper dives, first touches and headers.
+	# Always finish actions and requests, including those away from the ball.
+	if contact_distance <= 2.5*2.5 or ball_ref.owner_player == self or _pending_tackle or _pending_distribution or _action != "":
+		return true
+	if _pending_command and (_pending_command.call_pass or _pending_command.tackle):
+		return true
+	_pending_command = null
+	return false
+
 
 func commit_contact(delta: float) -> void:
 	if _pending_distribution and ball_ref.owner_player == self:

@@ -16,6 +16,9 @@ func run() -> void:
 	var pitch: Variant = current_scene.get_node("Pitch5v5")
 	var match_scene: Variant = current_scene
 	var bot: Variant = match_scene.red_players[1]
+	assert(match_scene._spawn_models.is_empty())
+	for actor in match_scene.all_players:
+		assert(actor.spawn_models == null)
 	var initial: Vector3 = bot.global_position
 	var teammate: Variant = match_scene.red_players[2]
 	var old_pos: Vector3 = teammate.global_position
@@ -29,7 +32,20 @@ func run() -> void:
 		bot.set_distant(true)
 		bot._proxy.pose(0.25,5.0)
 		assert(bot._proxy.visible and not bot._model_root.visible)
+		var phase: float = bot._boot.phase
+		bot._update_procedural_anim(1.0/60,4.0)
+		assert(bot._boot.phase > phase)
+		assert(not bot._dust_particles.emitting)
 		assert(not bot._anim_player.active and bot._proxy.multimesh.instance_count == 18)
+		var stride_pose: Transform3D = bot._proxy.multimesh.get_instance_transform(7)
+		bot._proxy.pose(1.3,0.0)
+		var idle_pose: Transform3D = bot._proxy.multimesh.get_instance_transform(7)
+		bot._proxy.pose(4.0,0.0)
+		assert(bot._proxy.multimesh.get_instance_transform(7) == idle_pose)
+		bot._proxy.pose(0.25,5.0)
+		assert(bot._proxy.multimesh.get_instance_transform(7) == stride_pose)
+		if DisplayServer.get_name() != "headless":
+			assert(not idle_pose.is_equal_approx(stride_pose))
 		bot.set_distant(false)
 		assert(bot._model_root.visible and bot._anim_player.active and not bot._proxy.visible)
 		assert(bot.global_position == initial)

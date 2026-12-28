@@ -1,6 +1,12 @@
 extends MultiMeshInstance3D
 ## A single draw per distant player. All dimensions are in pitch metres.
 static var shape: SphereMesh
+const PHASES := 24
+const SPEEDS := 6
+# Only limb transforms are shared. Each player retains their own colours.
+static var _poses: Dictionary = {}
+var _pose_id := -1
+var _building: Array[Transform3D] = []
 var elapsed := 0.0
 
 func setup(p: Node) -> void:
@@ -41,10 +47,28 @@ func setup(p: Node) -> void:
 func segment(i: int, a: Vector3, b: Vector3, width: float, depth: float) -> void:
 	var axis := b-a
 	var basis := Basis(Quaternion(Vector3.UP,axis.normalized()))
-	multimesh.set_instance_transform(i,Transform3D(basis.scaled_local(Vector3(width,axis.length()+0.09,depth)),(a+b)*0.5))
+	var transform_part := Transform3D(basis.scaled_local(Vector3(width,axis.length()+0.09,depth)),(a+b)*0.5)
+	if i < 4:
+		multimesh.set_instance_transform(i,transform_part)
+	else:
+		_building.append(transform_part)
 
 func pose(phase: float, speed: float) -> void:
-	var run := clampf(speed/5.0,0,1)
+	var stride := roundi(clampf(speed/5.0,0,1)*SPEEDS)
+	var frame := posmod(roundi(phase*PHASES/TAU),PHASES) if stride else 0
+	var key := stride*PHASES+frame
+	if key == _pose_id:
+		return
+	_pose_id = key
+	if not _poses.has(key):
+		_building = []
+		_build_pose(frame*TAU/PHASES,float(stride)/SPEEDS)
+		_poses[key] = _building
+	var limbs: Array[Transform3D] = _poses[key]
+	for i in limbs.size():
+		multimesh.set_instance_transform(i+4,limbs[i])
+
+func _build_pose(phase: float, run: float) -> void:
 	for index in 2:
 		var s := float(index*2-1)
 		var i := 4+index*7

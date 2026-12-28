@@ -30,7 +30,16 @@ static func capture(game: Node) -> Dictionary:
 		var pose := []
 		if boot != null:
 			pose = [boot.phase,boot.stride,boot.strike,boot.brace,boot.lunge,boot.weight,boot.leg,boot.ankle,boot.forward,boot.enabled_pose,boot.keeper,boot.glove_target,boot.glove_width]
-		actors.append([p.global_transform,p._visuals.transform,anim.current_animation if anim else "",anim.current_animation_position if anim and anim.is_playing() else 0.0,pose])
+		var clip: String = anim.current_animation if anim else ""
+		var at: float = anim.current_animation_position if anim and anim.is_playing() else 0.0
+		if p._simplified and anim and boot and p.role != "GK" and p._football_left <= 0 and p._kick_anim_timer <= 0:
+			# The full animation player is suspended while the lightweight legs run.
+			var speed: float = p.velocity.length()
+			var gait: String = p._anim_run if speed > 4 else (p._anim_walk if speed > 0.35 else p._anim_idle)
+			if gait != "" and anim.has_animation(gait):
+				clip = gait
+				at = fposmod(boot.phase,TAU)/TAU*anim.get_animation(gait).length
+		actors.append([p.global_transform,p._visuals.transform,clip,at,pose])
 	return {"b":game.ball.global_position,"mesh_offset":game.ball._mesh.position,"spin":game.ball._mesh.quaternion,"actors":actors}
 
 func start(game: Node, samples: Array, interval: float) -> void:

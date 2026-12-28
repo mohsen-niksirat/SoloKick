@@ -154,6 +154,9 @@ func _ready() -> void:
 	apply_game_speed()
 	_prepare_kits()
 	_spawn_teams()
+	for actor in all_players:
+		actor.spawn_models = null
+	_spawn_models.clear()
 	if not _is_online and not _is_practice:
 		ball.reception_event.connect(func(receiver: Node3D, event: String):
 			if not GameManager.is_penalty_shootout:
@@ -204,6 +207,10 @@ func _ready() -> void:
 		drill.setup(self,GameManager.drill)
 	if _is_server and GameManager != null and GameManager.has_method("start_match"):
 		GameManager.start_match()
+	# Select the appropriate rig before the first draw, including during countdown.
+	if GameManager.graphics_level <= GameManager.Graphics.LOW:
+		for actor in all_players:
+			actor.update_detail(0.0)
 
 func _spawn_teams() -> void:
 	var profile: Dictionary = EconomyGateway.match_profile()
@@ -619,6 +626,9 @@ func _apply_slot_stats(p: Node3D, slot_idx: int, offline_attrs: Dictionary, is_o
 		elif not offline_attrs.is_empty():
 			p.set("stats", PlayerStats.from_dict(offline_attrs))
 
+# Keep packed models alive only while constructing this roster.
+var _spawn_models := {}
+
 func _spawn_player(p_team: int, p_role: String, p_pos: Vector3, p_is_human: bool, p_name: String, slot_idx: int, peer_id: int) -> Node3D:
 	if _player_scene == null:
 		_player_scene = load("res://entities/player/Player.tscn") as PackedScene
@@ -626,6 +636,7 @@ func _spawn_player(p_team: int, p_role: String, p_pos: Vector3, p_is_human: bool
 	p.name = p_name
 	p.set("team", p_team)
 	p.set("kit_materials", team_materials[p_team])
+	p.set("spawn_models",_spawn_models)
 	p.set("role", p_role)
 	p.set("is_human", p_is_human)
 	p.set("ball_ref", ball)
@@ -822,6 +833,7 @@ func _physics_process(delta: float) -> void:
 
 var _participants: Array[PlayerController] = []
 var _tie_team := 0
+var _contacts: Array[PlayerController] = []
 
 func _nearer_contact(a: PlayerController, b: PlayerController) -> bool:
 	if a.contact_distance != b.contact_distance:
@@ -833,12 +845,16 @@ func _nearer_contact(a: PlayerController, b: PlayerController) -> bool:
 func _commit_players(players: Array, delta: float) -> void:
 	# Separation and steering have read the same pre-move transforms.
 	var flat_bounds := Vector2(GameManager.get_pitch_width(),GameManager.get_pitch_length()) * 0.5 - Vector2.ONE
+	_contacts.clear()
+	var ball_position := ball.global_position
 	for actor in players:
 		actor.commit_motion(delta,flat_bounds)
-		var offset: Vector3 = actor.global_position-ball.global_position
+		var offset: Vector3 = actor.global_position-ball_position
 		actor.contact_distance = offset.x*offset.x + offset.z*offset.z
-	players.sort_custom(_nearer_contact)
-	for actor in players:
+		if actor.needs_contact():
+			_contacts.append(actor)
+	_contacts.sort_custom(_nearer_contact)
+	for actor in _contacts:
 		actor.commit_contact(delta)
 	_tie_team = 1-_tie_team
 
@@ -860,11 +876,16 @@ func _collect_neighbours() -> void:
 				other.close_players.append(actor)
 
 
+var probe_enabled := false
+var probe_us := PackedInt64Array([0,0,0,0])
+
 func _step_bots(brains: Array, delta: float, local_cmd: PlayerCommand = null) -> void:
+	var started := Time.get_ticks_usec() if probe_enabled else 0
 	_bot_commands.resize(brains.size())
 	for i in brains.size():
 		_bot_commands[i] = brains[i].compute_command(delta)
 	if not _is_online and not _is_practice:
+		var decided := Time.get_ticks_usec() if probe_enabled else 0
 		_collect_neighbours()
 		_participants.clear()
 		if local_cmd != null:
@@ -874,7 +895,13 @@ func _step_bots(brains: Array, delta: float, local_cmd: PlayerCommand = null) ->
 			var actor: PlayerController = brains[i].player_ref
 			actor.apply_command(_bot_commands[i],delta,true,true)
 			_participants.append(actor)
+		var steered := Time.get_ticks_usec() if probe_enabled else 0
 		_commit_players(_participants,delta)
+		if probe_enabled:
+			probe_us[0] += decided-started
+			probe_us[1] += steered-decided
+			probe_us[2] += Time.get_ticks_usec()-steered
+			probe_us[3] += 1
 		return
 	for i in brains.size():
 		var index := brains.size()-1-i if _reverse_order else i

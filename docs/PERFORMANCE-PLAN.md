@@ -1,5 +1,35 @@
 # SoloKick performance plan
 
+## 3.0.15 · Build 43
+
+During team creation, reuse each packed model and its unmodified bounds until the last player spawns. Each actor still has a separate rig. Clear the temporary references after spawning. Resolve the distance tier before the first draw on Low and Lite. Distant runners advance their gait without running full animation selection. The standard path still handles actions and contact. Lite turf uses vertex lighting.
+
+Two 60-second runs per format with seed 313, after kickoff and 30 warm-up frames. Windows used the existing shader cache and a 1280×720 window. Android ran the isolated debug probe on the Poco X5 Pro. Scene time ends at scene_changed and excludes countdown.
+
+| Platform | Players | FPS | p95 ms | Scene ms |
+|---|---|---|---|---|
+| Radeon R7 Lite | 7 | 24.43 / 25.73 | 92.09 / 71.96 | 2746 / 574 |
+| Radeon R7 Lite | 11 | 24.04 / 30.00 | 90.25 / 36.86 | 628 / 857 |
+| Poco Auto High | 7 | 53.71 / 53.88 | 22.51 / 22.51 | See phone.log |
+| Poco Auto High | 11 | 59.59 / 59.56 | 18.39 / 18.59 | See phone.log |
+
+Build 42 reference on this machine gave 25.19 / 18.35 FPS in 7v7 and 15.80 / 12.48 in 11v11. The first reference launch took 149.86 seconds to playable with a fresh cache. No equivalent cold measurement was taken for build 43. Background load varied, so the samples do not isolate the effect of individual changes. Windows still misses the 33.3 ms p95 target. Low-end Android and extended thermal checks remain open. Logs are in builds/qa-315.
+
+## 3.0.14 · Build 42
+
+Lite and Low reuse up to 145 limb poses across kits. Stationary players share one pose. The full rig resumes around the ball and for replays. During staged offline play, only actors within 2.5 metres horizontally, the carrier and players with active commands or actions requiring resolution enter the sorted contact list. All players still move on the physics clock.
+
+The probe now waits for kickoff and 30 rendered frames before sampling. The first cold Windows launch stalled for about 180 seconds in one frame, invalidating the old wall-clock warm-up. Loading stalls remain unresolved. The timing columns in the log cover decisions, neighbour collection plus command application, and movement plus contact resolution. Memory is Godot static memory, not process working set.
+
+| Two 60-second runs | FPS | p95 frame time (ms) | Physics ticks/s |
+|---|---|---|---|
+| Radeon R7, 720p Lite, 7 | 20.90 / 20.11 | 122.67 / 135.97 | 59.3 / 57.8 |
+| Radeon R7, 720p Lite, 11 | 16.52 / 18.73 | 144.67 / 124.20 | 58.7 / 59.2 |
+| Poco X5 Pro, Auto High, 7 | 52.50 / 52.82 | 23.28 / 23.09 | 60 / 60 |
+| Poco X5 Pro, Auto High, 11 | 59.54 / 59.54 | 18.45 / 18.72 | 60 / 60 |
+
+In the intermediate 11-player PC run before contact filtering, movement plus contact cost 2.441 ms per active tick. Final runs measured 1.711 and 1.708 ms. Desktop FPS remained below build 40 measurements, with different warm-up and machine load. Repeat a paired comparison under controlled load before drawing a version-wide conclusion. Prioritize frame spikes and cold startup on Windows. Test on lower-end Android hardware separately. Local results are in builds/qa-314.
+
 ## 3.0.13 · Build 40
 
 Choose Graphics in Settings or the pause menu. Auto starts at High, drops after two consecutive two-second windows below 34 FPS (25 on Low), and jumps to Lite after sustained severe slowdown below 15 FPS. Auto keeps its reduced level until the user switches modes or restarts. An existing Performance preference maps to Low. Existing High users can pin High manually.

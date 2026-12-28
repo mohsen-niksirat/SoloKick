@@ -573,6 +573,7 @@ func _create_materials() -> void:
 	_mat_turf_dark = StandardMaterial3D.new()
 	_mat_turf_dark.albedo_color = Color(0.14, 0.56, 0.19)
 	_mat_turf_dark.roughness = 0.84
+	_mat_turf_dark.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
 
 	_mat_apron = StandardMaterial3D.new()
 	_mat_apron.albedo_color = Color("193b40") if GameManager.selected_stadium != 2 else Color("17573c")
