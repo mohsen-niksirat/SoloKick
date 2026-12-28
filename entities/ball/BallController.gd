@@ -24,15 +24,43 @@ var owner_player: Node3D = null
 signal reception_event(receiver: Node3D, event: String)
 var _first_attempt := false
 var _tracked_pass := false
+var reception_planned := false
+var reception_point := Vector3.ZERO
 var intended_receiver: Node3D:
 	set(value):
 		if value == intended_receiver:
 			return
+		reception_planned = false
 		intended_receiver = value
 		_first_attempt = false
 		_tracked_pass = value is PlayerController and last_kicker is PlayerController and last_kicker.team == value.team and value != last_kicker
 		if _tracked_pass:
 			reception_event.emit(value,"targeted")
+
+func plan_reception(player: Node3D, point: Vector3) -> void:
+	intended_receiver = player
+	reception_point = point.slide(Vector3.UP)
+	reception_planned = true
+
+
+func deliver_lob(sender: Node3D, receiver: Node3D, throwing: bool) -> void:
+	# Solve the discrete drag and gravity steps that move the live ball.
+	var dt := get_physics_process_delta_time()
+	if dt <= 0:
+		dt = 1.0/60.0
+	var target := receiver.global_position.slide(Vector3.UP)
+	var route := (target-global_position).slide(Vector3.UP)
+	var span := maxf(0.1,route.length()-0.33)
+	var duration := maxf(0.62 if throwing else 0.70,span/(12.5 if throwing else 17.0))
+	var steps := maxi(1,ceili(duration/dt))
+	var flight := steps*dt
+	var drag := 1.0-AIR_DRAG*dt
+	var travel := drag*(1.0-pow(drag,steps))/AIR_DRAG
+	var lift := (BALL_RADIUS+0.04-global_position.y)/flight-GRAVITY*(flight+dt)*0.5
+	kick(route.normalized()*(span/travel)+Vector3.UP*lift,sender)
+	plan_reception(receiver,target)
+	pass_window = flight+0.55
+
 
 func record_trap(player: Node3D, contact: bool) -> void:
 	if not _tracked_pass or player != intended_receiver or _first_attempt:
@@ -505,6 +533,8 @@ func _update_dribble(delta: float) -> void:
 	var tight := maxf(turn,absf(shield))
 	# Keep a rolling touch inside boot reach even when the stick is released at speed.
 	var close_control := player.is_human and not NetworkManager.is_online()
+	var finesse := close_control and speed < 5.0
+	var settle := clampf(player.first_touch_left/0.32,0.0,1.0)
 	var stride := 0.006 if close_control else 0.012
 	var lead := forward * (0.32 + minf(speed,9.0)*stride - tight*0.055)
 	lead += (player._facing_dir-forward).limit_length(1.0)*turn*control*0.04
@@ -512,7 +542,11 @@ func _update_dribble(delta: float) -> void:
 	if close_control:
 		# Roll to the outside foot while bracing, taper at sprint speed.
 		reach += 0.065*(1.0-smoothstep(2,7,speed))
+	if finesse:
+		reach += 0.045*absf(shield)
+		lead *= 1.0-0.08*tight
 	lead -= player.global_basis.x*shield*reach*control
+	lead *= 1.0-0.12*settle
 	if player.crowd_pressure > 0.01:
 		lead *= 1.0-0.18*player.crowd_pressure
 	var error := lead - offset
@@ -528,6 +562,8 @@ func _update_dribble(delta: float) -> void:
 	_since_touch = 0
 	_next_touch = clampf(0.145-speed*0.007-tight*0.025,0.08,0.145)
 	_next_touch *= 1.0-0.32*player.crowd_pressure
+	if finesse:
+		_next_touch *= 1.0-0.24*maxf(tight,settle)
 	# Each contact sets a rolling velocity. The ball remains free between steps.
 	var follow := lerpf(1.018 if close_control else 1.055,0.97,turn*control)
 	velocity = player.velocity * follow + (error*lerpf(13.0,10.0,turn)).limit_length(4.0)
@@ -708,6 +744,7 @@ func claim(player: Node3D) -> bool:
 	last_touch_player = player
 	steal_immunity = 0.65
 	if reception:
+		player.first_touch_left = 0.32
 		steal_immunity = 1.15 if GameManager.team_size <= 5 else (1.0 if GameManager.team_size == 7 else 0.80)
 	curve_spin = 0.0
 	_next_touch = 0.0

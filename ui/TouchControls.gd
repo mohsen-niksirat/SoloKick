@@ -23,6 +23,12 @@ var _touch_move_dir: Vector2 = Vector2.ZERO
 var _auto_sprint: bool = false
 var _key_shift_held: bool = false
 
+var _pass_origin := Vector2.ZERO
+var _shot_origin := Vector2.ZERO
+var _defer_pass := false
+var _through := false
+var _chip := false
+var _curve := 0.0
 var _queued_pass: bool = false
 var _queued_shoot: bool = false
 var _queued_shoot_power: float = 0.95
@@ -34,6 +40,7 @@ var _queued_cross: bool = false
 var _power_bar_fill: StyleBoxFlat = null
 
 var _last_aim_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
+var restart_receiver: Node3D
 var _cmd: PlayerCommand = null
 var _last_has_ball_ui: bool = false
 
@@ -103,7 +110,7 @@ func _update_guide(delta: float) -> void:
 	if ball.owner_player == player:
 		_flash = 0
 		_origin = ball.global_position
-		var mate: Variant = player.find_best_pass_target(_last_aim_dir)
+		var mate: Variant = restart_receiver if ball.restart_frozen and is_instance_valid(restart_receiver) else player.find_best_pass_target(_last_aim_dir)
 		if _shoot_charging:
 			_route = _last_aim_dir*(3.6+3.6*_shoot_charge)
 			_tint = Color("ffe359").lerp(Color("ff613d"),_shoot_charge)
@@ -299,6 +306,9 @@ func reset_input() -> void:
 	_pass_touch_index = -1
 	_tackle_touch_index = -1
 	_cross_touch_index = -1
+	_through = false
+	_chip = false
+	_curve = 0.0
 	_queued_pass = false
 	_queued_tackle = false
 	_queued_cross = false
@@ -331,11 +341,15 @@ func _input(event: InputEvent) -> void:
 			# 1. Check right-side action buttons first (generous 14px touch slop)
 			if shoot_btn != null and _shoot_touch_index == -1 and shoot_btn.get_global_rect().grow(14.0).has_point(pos):
 				_shoot_touch_index = touch_ev.index
+				_shot_origin = pos
 				_start_shoot_charge()
 				return
 			if pass_btn != null and _pass_touch_index == -1 and pass_btn.get_global_rect().grow(14.0).has_point(pos):
 				_pass_touch_index = touch_ev.index
-				_queued_pass = true
+				_pass_origin = pos
+				_defer_pass = _last_has_ball_ui and not is_instance_valid(restart_receiver) and not NetworkManager.is_online()
+				if not _defer_pass:
+					_queued_pass = true
 				return
 			if tackle_btn != null and _tackle_touch_index == -1 and tackle_btn.get_global_rect().grow(14.0).has_point(pos):
 				_tackle_touch_index = touch_ev.index
@@ -363,9 +377,17 @@ func _input(event: InputEvent) -> void:
 				if touch_ev.canceled:
 					_cancel_charge()
 				else:
+					var swipe := touch_ev.position-_shot_origin
+					if not NetworkManager.is_online():
+						_chip = swipe.y < -44 and -swipe.y > absf(swipe.x)
+						_curve = clampf(swipe.x/90.0,-1,1) if not _chip and absf(swipe.x)>30 else 0.0
 					_release_shoot_charge()
 			elif touch_ev.index == _pass_touch_index:
 				_pass_touch_index = -1
+				if _defer_pass and not touch_ev.canceled:
+					_queued_pass = true
+					_through = touch_ev.position.y < _pass_origin.y-40
+				_defer_pass = false
 			elif touch_ev.index == _tackle_touch_index:
 				_tackle_touch_index = -1
 			elif touch_ev.index == _cross_touch_index:
@@ -388,6 +410,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_release_shoot_charge()
 		if key_ev.pressed and not key_ev.echo:
 			match key_ev.keycode:
+				KEY_I:
+					_queued_pass = true
+					_through = true
 				KEY_J, KEY_SPACE:
 					_queued_pass = true
 				KEY_E:
@@ -460,12 +485,22 @@ func build_player_command(camera_rig: CameraRig) -> PlayerCommand:
 	_cmd.call_pass = false
 	_cmd.kick_cross = _queued_cross
 	_cmd.skill_dash = false
-	_cmd.curve_input = 0.0
+	_cmd.through_pass = _through and _queued_pass
+	_cmd.chip_shot = _queued_shoot and (_chip or Input.is_key_pressed(KEY_Q))
+	_cmd.curve_input = _curve
+	if _queued_shoot and not _cmd.chip_shot:
+		if Input.is_key_pressed(KEY_Z):
+			_cmd.curve_input = -1.0
+		elif Input.is_key_pressed(KEY_X):
+			_cmd.curve_input = 1.0
 
 	if world_xz.length_squared() > 0.01:
 		_last_aim_dir = Vector3(world_xz.x, 0.0, world_xz.y).normalized()
 	_cmd.aim_dir = _last_aim_dir
 
+	_through = false
+	_chip = false
+	_curve = 0.0
 	_queued_pass = false
 	_queued_shoot = false
 	_queued_shoot_power = 1.0

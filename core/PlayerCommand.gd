@@ -1,6 +1,8 @@
 class_name PlayerCommand
 extends RefCounted
 
+var through_pass := false
+var chip_shot := false
 var move_dir: Vector2 = Vector2.ZERO
 var sprint: bool = false
 var kick_pass: bool = false

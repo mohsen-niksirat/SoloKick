@@ -1,0 +1,106 @@
+extends RefCounted
+
+static func run(tree: SceneTree) -> int:
+	var gm = tree.root.get_node("GameManager")
+	tree.root.get_node("AudioManager").set_sfx_enabled(false)
+	var failures := 0
+	var human_passes := 0
+	for size in [5,7,11]:
+		gm.team_size = size
+		tree.change_scene_to_file("res://levels/MainMatch.tscn")
+		await tree.scene_changed
+		var game = tree.current_scene
+		var ball = game.ball
+		game._countdown_active = false
+		game.set_physics_process(false)
+		ball.set_physics_process(false)
+		var hud = game.touch_controls
+		hud.visible = true
+		hud.set_has_ball(true)
+		for action in ["pass","through","chip","curve"]:
+			hud.reset_input()
+			hud.set_has_ball(true)
+			var button = hud.pass_btn if action in ["pass","through"] else hud.shoot_btn
+			var down := InputEventScreenTouch.new()
+			down.index = 2
+			down.pressed = true
+			down.position = button.get_global_rect().get_center()
+			hud._input(down)
+			var up := InputEventScreenTouch.new()
+			up.index = 2
+			up.position = down.position + {"pass":Vector2.ZERO,"through":Vector2.UP*75,"chip":Vector2.UP*75,"curve":Vector2.RIGHT*90}[action]
+			hud._input(up)
+			var input = hud.build_player_command(game.camera_rig)
+			var ok = input.kick_pass and input.through_pass==(action=="through") if action in ["pass","through"] else input.kick_shoot and (input.chip_shot if action=="chip" else input.curve_input>0.9)
+			if not ok:
+				print("SK310 FAIL gesture ",action)
+				failures+=1
+		hud.reset_input()
+		var w = gm.get_pitch_width()*0.5
+		var l = gm.get_pitch_length()*0.5
+		for team in [0,1]:
+			var attack = gm.get_attack_dir_z(team)
+			for kind in ["KICKOFF","CORNER","THROW_IN"]:
+				for side in [-1,1]:
+					game._last_kickoff_frame = -1
+					game._kickoff_half = gm.current_half
+					game._kickoff_team = team
+					game._reset_positions_for_kickoff()
+					if kind=="KICKOFF":
+						game._prepare_center_pass()
+					else:
+						var spot = Vector3(side*(w-0.6),0.11,attack*(l-0.6)) if kind=="CORNER" else Vector3(side*w,0.11,2)
+						game._pending_set_piece={"type":kind,"team":team,"spot":spot}
+						game._execute_pending_set_piece()
+					var mate = game._restart_option
+					if kind=="KICKOFF" and side==1 and game._restart_taker.is_human:
+						var cmd := PlayerCommand.new()
+						cmd.move_dir = Vector2(0,-attack)
+						cmd.aim_dir = Vector3(0,0,-attack)
+						var rear = game._restart_receiver(game._restart_taker,cmd)
+						if rear==mate or not rear:
+							failures+=1
+							print("SK310 FAIL rear ",size,team)
+						else:
+							mate = rear
+							var rig = game.camera_rig
+							var right = rig.project_input_to_world_xz(Vector2.RIGHT)
+							var down = rig.project_input_to_world_xz(Vector2.DOWN)
+							hud._touch_move_dir = Vector2(right.dot(cmd.move_dir),down.dot(cmd.move_dir))
+					if kind=="KICKOFF" and game._restart_taker.is_human:
+						game._play_restart(0.016)
+						var tap := InputEventScreenTouch.new()
+						tap.index = 1
+						tap.pressed = true
+						tap.position = hud.pass_btn.get_global_rect().get_center()
+						hud._input(tap)
+						game._play_restart(0.016)
+						tap.pressed = false
+						hud._input(tap)
+						hud.reset_input()
+						if ball.intended_receiver==mate:
+							human_passes+=1
+					else:
+						game._play_restart(7.0)
+					var planned = ball.intended_receiver==mate
+					var dt = game.get_physics_process_delta_time()
+					for tick in 180:
+						mate.apply_command(PlayerCommand.new(),dt)
+						ball._physics_process(dt)
+						if ball.owner_player:
+							break
+					if not planned or ball.owner_player!=mate:
+						failures+=1
+						print("SK310 FAIL ",[size,team,kind,side,planned,ball.position,mate.position,dt])
+		print("SK310 size ",size," cumulative failures ",failures)
+	print("SK310 kickoff touch passes ",human_passes)
+	if human_passes!=6:
+		failures+=1
+	print("SK310 FINISHED ",failures)
+	if OS.has_feature("delivery_probe"):
+		tree.quit()
+		return failures
+	tree.current_scene.queue_free()
+	await tree.process_frame
+	await tree.create_timer(0.6).timeout
+	return failures

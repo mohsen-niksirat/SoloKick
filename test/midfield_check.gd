@@ -41,10 +41,10 @@ func run() -> void:
 				check(option.position.z*attack < 0 and option.position.length() < 4.1,"short pass")
 				var outlets := 0
 				for mate in group.teammates:
-					if mate.role == "MID" and mate.position.x*attack < 0 and mate.position.length() < 8:
+					if mate.role == "MID" and mate.position.x*attack < 0 and mate.position.length() < 10:
 						outlets += 1
 					mate.position = Vector3(0,0,-12)*attack
-				check(outlets == (1 if size == 7 else 0),"opposite outlet")
+				check(outlets == 1,"opposite outlet")
 				for opp in group.opponents:
 					opp.position = Vector3(0,0,12)*attack
 					opp.velocity = Vector3.ZERO

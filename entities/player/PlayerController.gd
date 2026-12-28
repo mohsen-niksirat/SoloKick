@@ -6,6 +6,7 @@ const DEFAULT_MODEL_PATH: String = "res://assets/models/skins/striker_001.glb"
 static var _shared_shadow_tex: ImageTexture = null
 var _foul_cooldown := 0.0
 var pressure_side := 0.0
+var first_touch_left := 0.0
 var crowd_pressure := 0.0
 var _cut := Vector3.ZERO
 var _bank := 0.0
@@ -1385,6 +1386,17 @@ var _action := ""
 var _windup := 0.0
 var _strike_aim := Vector3.ZERO
 var _spin := 0.0
+var _buffered_spin := 0.0
+var _buffered_chip := false
+var _chip := false
+var _through := false
+var _return_left := 0.0
+var _return_dir := Vector3.ZERO
+
+func queue_first_pass(direction: Vector3) -> void:
+	_return_left = 0.45
+	_return_dir = direction
+
 var _shot_power := 1.0
 var pass_receiver: Node3D
 var touches := 0
@@ -1479,6 +1491,10 @@ func reset_for_kickoff() -> void:
 	_skill_dash_timer = 0.0
 	_skill_dash_cooldown = 0.0
 	pressure_side = 0
+	first_touch_left = 0
+	_return_left = 0
+	_through = false
+	_chip = false
 	crowd_pressure = 0
 	_bank = 0
 	_cut = Vector3.ZERO
@@ -1495,6 +1511,7 @@ var contact_distance := 0.0
 func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot := false) -> void:
 	_pending_tackle = false
 	_pending_distribution = false
+	first_touch_left = maxf(0,first_touch_left-delta)
 	if cmd == null:
 		return
 	if stats == null:
@@ -1526,6 +1543,11 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 		_shoot_buffer_timer = 0.25
 		_buffered_shoot_power = cmd.shoot_power
 		_buffered_aim = cmd.aim_dir
+		_buffered_spin = cmd.curve_input
+		_buffered_chip = cmd.chip_shot
+	_return_left = maxf(0.0,_return_left-delta)
+	if _return_left>0 and (cmd.kick_shoot or cmd.kick_cross or ball_ref==null or (ball_ref.owner_player!=self and ball_ref.intended_receiver!=self)):
+		_return_left = 0
 
 	var owns_ball: bool = ball_ref != null and ball_ref.owner_player == self
 	_foul_cooldown = maxf(0,_foul_cooldown-delta)
@@ -1554,6 +1576,11 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 	crowd_pressure = lerpf(crowd_pressure,crowded,1.0-exp(-12*delta)) if local_carry else 0.0
 	var side := global_basis.x.dot(pressing)
 	var shielding := clampf(side*2.0,-1,1)*(1.0-smoothstep(0.85,2.15,pressing.length()))
+	if local_carry and not pressing.is_zero_approx() and cmd.move_dir.length() < 0.35:
+		# Keep the shoulders between the nearest defender and the ball at walking speed.
+		var away_dir := -pressing.normalized()
+		if away_dir.dot(-global_basis.z)>-0.25:
+			_facing_dir = _facing_dir.lerp(away_dir,1.0-exp(-6*delta)).normalized()
 	pressure_side = lerpf(pressure_side,shielding,1.0-exp(-14*delta))
 	if not owns_ball or is_gk_holding:
 		_skill_dash_timer = 0
@@ -1562,8 +1589,10 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 		_skill_dash_cooldown = 1.6
 		_skill_dash_timer = 0.35
 		_cut = Vector3.ZERO
-		if not pressing.is_zero_approx():
-			var away := -signf(side) if absf(side)>0.10 else 1.0
+		var lateral := cmd.aim_dir.dot(global_basis.x)
+		var directed := local_carry and cmd.move_dir.length()>0.35 and absf(lateral)>0.45
+		if directed or not pressing.is_zero_approx():
+			var away := signf(lateral) if directed else (-signf(side) if absf(side)>0.10 else 1.0)
 			_cut = global_basis.x*away
 			if absf(global_position.x+_cut.x*2)>_get_pitch_width()*0.5-0.6:
 				_cut = -_cut
@@ -1613,7 +1642,15 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 			_receive_delay = 0.16
 		var assist := is_human and not owns_ball and _skill_dash_timer <= 0 and _receive_delay <= 0
 		var original := move_vec
-		if assist:
+		var meeting := ball_ref != null and ball_ref.reception_planned and ball_ref.intended_receiver == self and not owns_ball and not NetworkManager.is_online() and (not is_human or move_vec.length()<0.35)
+		if meeting:
+			var to_mark := ball_ref.reception_point-global_position
+			to_mark.y = 0
+			move_vec = (to_mark*2.2).limit_length(1.0)
+			var incoming := (ball_ref.global_position-global_position).slide(Vector3.UP)
+			if incoming.length_squared() > 0.01:
+				_facing_dir = incoming.normalized()
+		elif assist:
 			move_vec = _receive_step(move_vec)
 		if _skill_dash_timer>0 and not _cut.is_zero_approx():
 			var drive := move_vec.normalized() if move_vec.length()>0.1 else -global_basis.z
@@ -1637,6 +1674,8 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 			target_speed *= stats.get_sprint_multiplier()
 		if owns_ball:
 			target_speed *= 0.88
+			if first_touch_left > 0 and not cmd.skill_dash:
+				target_speed *= 1.0-0.34*first_touch_left/0.32
 		if _skill_dash_timer > 0.0:
 			target_speed *= 1.20 if not _cut.is_zero_approx() else 1.34
 		if is_on_fire:
@@ -1655,7 +1694,9 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 		velocity.z = move_toward(velocity.z, target_vel.z, step)
 		velocity.y = 0.0
 
-		if role == "GK" and not is_human and _is_in_own_penalty_box() and ball_ref != null:
+		if meeting:
+			pass
+		elif role == "GK" and not is_human and _is_in_own_penalty_box() and ball_ref != null:
 			var attack := float(GameManager.get_attack_dir_z(team))
 			var across := clampf((ball_ref.global_position.x-global_position.x)*0.13,-0.62,0.62)
 			_facing_dir = Vector3(across,0,attack).normalized()
@@ -1753,7 +1794,7 @@ func _resolve_command(cmd: PlayerCommand, delta: float) -> void:
 					ball_ref.steal_immunity = 2.2
 					if ball_speed > 10.0:
 						EventBus.match_event.emit("GREAT SAVE!", Color(0.2, 0.9, 1.0))
-		elif horiz_dist < 0.75 and ball_ref.global_position.y < 0.4:
+		elif horiz_dist < 0.75 and ball_ref.global_position.y < (0.64 if ball_ref.intended_receiver == self and ball_ref.velocity.y < 0 else 0.4):
 			var contact := touch_boot()
 			if ball_ref.intended_receiver == self:
 				ball_ref.record_trap(self,contact)
@@ -1776,6 +1817,10 @@ func _resolve_command(cmd: PlayerCommand, delta: float) -> void:
 		_action = ""
 		_perform_header(cmd.aim_dir)
 		return
+	if owns_ball and _return_left>0 and _action=="":
+		_return_left = 0
+		cmd.kick_pass = true
+		cmd.aim_dir = _return_dir
 	if _action == "" and (owns_ball or (ball_ref.owner_player == null and distance < 1.25)):
 		if _shoot_buffer_timer > 0 or cmd.kick_cross or cmd.kick_pass:
 			_action = "shot" if _shoot_buffer_timer > 0 else ("cross" if cmd.kick_cross else "pass")
@@ -1793,7 +1838,9 @@ func _resolve_command(cmd: PlayerCommand, delta: float) -> void:
 				_start_football_clip("Scissor",0.165-_windup)
 			if is_human and _action == "pass":
 				pass_receiver = find_best_pass_target(_strike_aim)
-			_spin = cmd.curve_input
+			_spin = _buffered_spin if _action=="shot" else cmd.curve_input
+			_chip = _action=="shot" and _buffered_chip
+			_through = _action=="pass" and cmd.through_pass
 			_shot_power = _buffered_shoot_power
 	if _action != "":
 		_windup -= delta
@@ -1845,7 +1892,7 @@ func blocks_tackle_from(challenger: Vector3) -> bool:
 	var radius := 0.22
 	if is_human and not NetworkManager.is_online():
 		var planted := 1.0-smoothstep(2.0,6.5,velocity.length())
-		radius += planted*(0.045+absf(pressure_side)*0.065+crowd_pressure*0.04)
+		radius += planted*(0.060+absf(pressure_side)*0.085+crowd_pressure*0.045)
 	return closest.distance_squared_to(global_position)<radius*radius
 
 
@@ -2087,6 +2134,13 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 	if is_volley:
 		horiz_speed *= 1.18
 	var vert_loft: float = lerpf(3.5, 6.8, charge_t) + (1.2 if was_gk_holding else 0.0)
+	if _chip:
+		horiz_speed *= 0.65
+		vert_loft = lerpf(7.6,10.4,charge_t)
+		curve_spin = 0
+		_chip = false
+	elif absf(curve_spin)>0.1 and is_human:
+		horiz_speed *= 0.92
 	var impulse := Vector3(shoot_dir.x * horiz_speed, vert_loft, shoot_dir.z * horiz_speed)
 	var is_power_shot: bool = power_mult >= 1.35 or is_volley
 	if not GameManager.is_penalty_shootout:
@@ -2129,6 +2183,9 @@ func pass_route(mate: Node3D) -> Vector3:
 
 
 func _perform_pass(aim_dir: Vector3) -> void:
+	var through := _through and is_human and not is_gk_holding
+	_through = false
+	var space := Vector3.ZERO
 	if ball_ref == null:
 		return
 	var was_gk_holding: bool = is_gk_holding
@@ -2145,6 +2202,12 @@ func _perform_pass(aim_dir: Vector3) -> void:
 
 	if best_teammate != null:
 		var route := pass_route(best_teammate)
+		if through:
+			space = best_teammate.position + Vector3(0,0,GameManager.get_attack_dir_z(team))*clampf(_get_pitch_length()*0.07,2.5,5.0)
+			space.x = clampf(space.x,1-_get_pitch_width()*0.5,_get_pitch_width()*0.5-1)
+			space.z = clampf(space.z,1-_get_pitch_length()*0.5,_get_pitch_length()*0.5-1)
+			var lead := (space-ball_ref.position).slide(Vector3.UP)
+			route = lead.normalized()*clampf(4.0+lead.length()*0.91,7.0,35.0)
 		power = route.length()
 		pass_dir = route.normalized()
 
@@ -2156,7 +2219,10 @@ func _perform_pass(aim_dir: Vector3) -> void:
 	passes_played += 1
 	ball_ref.kick(impulse, self)
 	if best_teammate != null:
-		ball_ref.intended_receiver = best_teammate
+		if through:
+			ball_ref.plan_reception(best_teammate,space)
+		else:
+			ball_ref.intended_receiver = best_teammate
 		ball_ref.pass_window = clampf(global_position.distance_to(best_teammate.global_position) / power * 1.6 + 0.22, 0.45, 2.0)
 	if was_gk_holding:
 		var key := "Punt" if best_teammate==null else ("Roll" if power<19 else "Throw")

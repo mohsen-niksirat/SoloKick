@@ -43,40 +43,53 @@ var _opening_team := MatchRules.TEAM_BLUE
 var _kickoff_half := 0
 var _center_player: PlayerController
 
+func _stage_center_pair() -> void:
+	var p := _center_player
+	if _is_online or _is_practice or _is_boss_duel or not is_instance_valid(p):
+		return
+	var attack := float(GameManager.get_attack_dir_z(p.team))
+	var partner: PlayerController
+	var outlet: PlayerController
+	for mate in all_players:
+		if mate == p or mate.team != p.team or mate.role != "MID" or mate.is_human:
+			continue
+		if mate.get_meta("sub_role","") == "CDM":
+			outlet = mate
+		elif not partner or mate.position.x*attack > partner.position.x*attack:
+			if partner and (not outlet or GameManager.team_size != 11):
+				outlet = partner
+			partner = mate
+		elif not outlet or GameManager.team_size != 11:
+			outlet = mate
+	if not partner:
+		return
+	_restart_option = partner
+	var side := signf(partner.position.x)
+	if side == 0:
+		side = attack
+	partner.position = Vector3(side*2.0,0,-attack*0.65)
+	partner._facing_dir = -partner.position.normalized()
+	partner.rotation.y = atan2(-partner._facing_dir.x,-partner._facing_dir.z)
+	if outlet:
+		var depth := float(MatchRules.markings(GameManager.get_pitch_length()).circle)+0.9
+		outlet.position = Vector3(-side*1.5,0,-attack*depth)
+
+
 func _prepare_center_pass() -> void:
 	var p := _center_player
 	if _is_online or _is_practice or not is_instance_valid(p):
 		return
-	_restart_option = null
-	var nearest := INF
-	var attack := float(GameManager.get_attack_dir_z(p.team))
-	var partner: PlayerController
-	for mate in all_players:
-		if mate == p or mate.team != p.team or mate.role == "GK":
-			continue
-		if GameManager.team_size == 7:
-			# Keep the user's position and mirror the triangle in team coordinates.
-			if mate.is_human:
+	if not _restart_option:
+		var nearest := INF
+		for mate in all_players:
+			if mate == p or mate.team != p.team or mate.role == "GK":
 				continue
-			if mate.get_meta("sub_role","") in ["LM","RM"]:
-				if not partner or mate.position.x * attack > partner.position.x * attack:
-					_restart_option = partner
-					partner = mate
-				else:
-					_restart_option = mate
-				continue
-		var distance: float = p.position.distance_squared_to(mate.position)
-		if not partner and distance < nearest:
-			nearest = distance
-			_restart_option = mate
-	if partner:
-		if _restart_option:
-			_restart_option.position = Vector3(-signf(partner.position.x)*5.0,0,-attack*4.5)
-		_restart_option = partner
+			var distance: float = p.position.distance_squared_to(mate.position)
+			if distance < nearest:
+				nearest = distance
+				_restart_option = mate
 	if not _restart_option:
 		return
-	var side := -1.0 if _restart_option.position.x < 0 else 1.0
-	_restart_option.position = Vector3(side*3.5,0,-p._facing_dir.z*1.8)
 	_restart_taker = p
 	_restart_kind = "KICKOFF"
 	restart_left = 5.0 if p == human_player else 0.45
@@ -399,6 +412,10 @@ var _restart_kind := ""
 var _restart_option: PlayerController
 
 func _clear_restart() -> void:
+	if touch_controls:
+		touch_controls.restart_receiver = null
+	for mate in blue_players:
+		mate.set_pass_target_highlighted(false)
 	if is_instance_valid(_restart_taker):
 		_restart_taker.set_throw_pose(false)
 	if is_instance_valid(ball):
@@ -496,30 +513,50 @@ func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
 		touch_controls.set_has_ball(true)
 		touch_controls._last_aim_dir = aim
 
+func _restart_receiver(p: PlayerController,cmd: PlayerCommand) -> PlayerController:
+	if not p.is_human or cmd.move_dir.length() <= 0.15:
+		return _restart_option
+	var best := _restart_option
+	var score := 0.40
+	for mate in all_players:
+		if mate == p or mate.team != p.team:
+			continue
+		var route: Vector3 = (mate.position-ball.position).slide(Vector3.UP)
+		var span := route.length()
+		if span < 1.4 or span > (18.0 if _restart_kind=="THROW_IN" else 30.0):
+			continue
+		var fit := cmd.aim_dir.dot(route/span)-span*0.003
+		if fit > score:
+			score = fit
+			best = mate
+	return best
+
+
 func _play_restart(delta: float) -> void:
 	var p := _restart_taker
 	restart_left -= delta
 	var cmd := PlayerCommand.new()
 	if p.is_human and touch_controls:
 		cmd = touch_controls.build_player_command(camera_rig)
+	var receiver := _restart_receiver(p,cmd)
+	if p.is_human:
+		for mate in blue_players:
+			mate.set_pass_target_highlighted(mate == receiver)
+		if touch_controls:
+			touch_controls.restart_receiver = receiver
 	if _restart_kind == "KICKOFF" and not (cmd.kick_pass or cmd.kick_cross or cmd.kick_shoot):
-		if p == human_player and cmd.move_dir.length() > 0.18:
+		if p == human_player and cmd.move_dir.length() > 0.18 and (cmd.tackle or (restart_left < 4.65 and cmd.aim_dir.z * GameManager.get_attack_dir_z(p.team) > 0.25)):
 			_clear_restart()
 			p.apply_command(cmd,delta)
 			return
 		if p != human_player and human_player and human_player.team == p.team and touch_controls:
 			var request := touch_controls.build_player_command(camera_rig)
 			if request.kick_pass:
-				_restart_option = human_player
+				receiver = human_player
 				restart_left = 0
 	if restart_left>0 and not (cmd.kick_pass or cmd.kick_cross or cmd.kick_shoot):
 		return
 	var kind := _restart_kind
-	var receiver := _restart_option
-	if p.is_human and cmd.move_dir.length()>0.15:
-		var selected = p.find_best_pass_target(cmd.aim_dir)
-		if selected and selected!=p:
-			receiver = selected
 	var aim := p._facing_dir
 	if receiver:
 		aim = p.position.direction_to(receiver.position)
@@ -531,21 +568,21 @@ func _play_restart(delta: float) -> void:
 	p.rotation.y = atan2(-aim.x,-aim.z)
 	_clear_restart()
 	if kind=="THROW_IN":
-		ball.position.x = signf(ball.position.x)*(GameManager.get_pitch_width()*0.5-0.06)
-		var span := p.position.distance_to(receiver.position) if receiver else 6.0
-		var flight := clampf(span/12.0,0.58,1.28)
-		var speed := minf(20,span/flight+span*0.13)
-		ball.kick(aim*speed+Vector3.UP*(9*flight-1.7/flight),p)
-		ball.intended_receiver = receiver
-		ball.pass_window = flight+0.32
+		ball.position.x = signf(ball.position.x)*(GameManager.get_pitch_width()*0.5-0.36)
+		if receiver:
+			ball.deliver_lob(p,receiver,true)
+		else:
+			ball.kick(aim*9+Vector3.UP*3,p)
 		p.passes_played += 1
 
 	elif cmd.kick_shoot:
 		p._perform_shoot(aim,cmd.shoot_power,cmd.curve_input)
 	elif cmd.kick_cross or (kind=="CORNER" and not cmd.kick_pass and receiver and p.position.distance_to(receiver.position)>7):
-		var distance := p.position.distance_to(receiver.position) if receiver else 12.0
-		var flight := clampf(distance/16.0,0.65,1.30)
-		ball.kick(aim*minf(24.0,distance/flight+distance*0.13)+Vector3.UP*(9.0*flight+1.0/flight),p)
+		if receiver:
+			ball.deliver_lob(p,receiver,false)
+			p.passes_played += 1
+		else:
+			ball.kick(aim*16+Vector3.UP*8,p)
 		p._strike_clip = "Shoot_Right"
 		p._pro_clip = "Anim_Cross"
 		p._strike_duration = 0.40
@@ -555,6 +592,8 @@ func _play_restart(delta: float) -> void:
 	else:
 		p.pass_receiver = receiver
 		p._perform_pass(aim)
+		if receiver:
+			ball.plan_reception(receiver,receiver.global_position)
 	if p==human_player:
 		human_shots = p.shot_attempts
 		human_passes = p.passes_played
@@ -941,6 +980,9 @@ func _apply_human_context(cmd: PlayerCommand, player: Node3D) -> void:
 		touch_controls.set_has_ball(owns_ball)
 	if cmd.kick_pass and not owns_ball:
 		cmd.call_pass = true
+		if not _is_online and ball and ball.intended_receiver == player and cmd.move_dir.length()>0.35 and ball.position.distance_squared_to(player.position)<16:
+			player.queue_first_pass(cmd.aim_dir)
+			cmd.call_pass = false
 		# Calling for an incoming pass must not also start a return kick.
 		if not _is_online and ball and (ball.owner_player != null or ball.intended_receiver == player):
 			cmd.kick_pass = false
@@ -949,7 +991,11 @@ func _apply_human_context(cmd: PlayerCommand, player: Node3D) -> void:
 		cmd.tackle = false
 		cmd.call_pass = false
 	# Movement controls aim. Never add sidespin from the same stick.
-	cmd.curve_input = 0.0
+	if _is_online or not cmd.kick_shoot:
+		cmd.curve_input = 0.0
+		cmd.chip_shot = false
+	if _is_online:
+		cmd.through_pass = false
 
 func _update_pass_target_highlight(aim_dir: Vector3) -> void:
 	var target: Node3D = null
@@ -1107,6 +1153,7 @@ func _reset_positions_for_kickoff() -> void:
 			p.global_position = target_pos
 			if p is PlayerController:
 				p.reset_for_kickoff()
+	_stage_center_pair()
 	_start_kickoff_countdown()
 
 func _start_kickoff_countdown() -> void:
