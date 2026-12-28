@@ -95,6 +95,7 @@ static func run(tree: SceneTree) -> int:
 		failures+=_crowded_feeds(game)
 		if size==5:
 			failures+=_check_five_defence(game)
+		failures+=_check_runs(game)
 		print("SK310 size ",size," cumulative failures ",failures)
 	print("SK310 kickoff touch passes ",human_passes)
 	if human_passes!=6:
@@ -274,4 +275,67 @@ static func _check_five_defence(game: Variant) -> int:
 				failed+=1
 				print("SK312 missed central shot ",side," ",goal)
 	print("SK312 defence checks 16 failures ",failed)
+	return failed
+
+static func _check_runs(game: Variant) -> int:
+	var failed := 0
+	var ball = game.ball
+	game._clear_restart()
+	for t in [game.blue_tactics,game.red_tactics]:
+		var attackers: Array = []
+		for actor in game.all_players:
+			actor.reset_for_kickoff()
+			actor.position=Vector3(0,0,-14*t.get_attack_dir_z())
+			actor.velocity=Vector3.ZERO
+			actor.current_stamina=100
+			if actor.team==t.team and actor.role in ["MID","FWD"] and actor.get_meta("sub_role","")!="CDM":
+				if actor.is_human:
+					attackers.push_front(actor)
+				else:
+					attackers.append(actor)
+		if attackers.size()<3:
+			failed+=1
+			continue
+		var a=attackers[0]
+		var b=attackers[1]
+		var c=attackers[2]
+		var blocker=t.opponents[1]
+		var forward := Vector3.BACK*float(t.get_attack_dir_z())
+		for side in [-1,1]:
+			t._on_kickoff_reset()
+			ball.reset_to_center()
+			a.position=forward*2+Vector3.RIGHT*side*3
+			b.position=forward*4
+			c.position=forward*6-Vector3.RIGHT*side*4
+			blocker.position=forward*9.2+Vector3.RIGHT*side*4
+			ball.position=a.position
+			ball.kick(a.position.direction_to(b.position)*10,a)
+			ball.intended_receiver=b
+			t._track_pass(0.016)
+			if not t.runs.has(a) or not t.runs.has(c):
+				failed+=1
+				print("SK313 missing runner ",a.role,b.role,c.role)
+				continue
+			var spot: Vector3=t.runs[a]
+			if spot.distance_to(blocker.position)<1.5 or spot.distance_to(t.runs[c])<3.99 or (spot-b.position).dot(forward)<=0:
+				failed+=1
+				print("SK313 spacing ",spot,t.runs[c])
+			a.position=spot
+			ball.owner_player=b
+			ball.position=b.position
+			ball.intended_receiver=null
+			blocker.position=-forward*12
+			if t.combination_score(b,a)<8:
+				failed+=1
+				print("SK313 missed open return")
+			blocker.position=b.position.lerp(spot,0.5)
+			if t.combination_score(b,a)>0:
+				failed+=1
+				print("SK313 forced return")
+			ball.owner_player=blocker
+			t._track_pass(0.016)
+			if not t.runs.is_empty():
+				failed+=1
+				print("SK313 stale run")
+	print("SK313 attack failures ",failed)
 	return failed

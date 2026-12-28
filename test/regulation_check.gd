@@ -70,6 +70,11 @@ func run() -> void:
 		var last_zone := [0,0]
 		var previous := 1
 		var half_seen := false
+		var last_owner: Node3D
+		var previous_owner: Node3D
+		var received_at := 0
+		var returns := [0,0]
+		var triangles := [0,0]
 		for tick in 48000:
 			await physics_frame
 			if regulation_only and gm.current_half>2:
@@ -87,6 +92,19 @@ func run() -> void:
 			if gm.is_match_active and game.ball.owner_player!=null:
 				var side_id: int = game.ball.owner_player.team
 				control[side_id]+=1
+				var holder: Node3D = game.ball.owner_player
+				if holder!=last_owner:
+					if last_owner and holder.team==last_owner.team and game.ball.last_kicker==last_owner:
+						if previous_owner and tick-received_at<=110:
+							if previous_owner==holder:
+								returns[side_id]+=1
+							else:
+								triangles[side_id]+=1
+						previous_owner=last_owner
+					else:
+						previous_owner=null
+					last_owner=holder
+					received_at=tick
 				var left: float = gm.get_pitch_length()*0.5-game.ball.position.z*gm.get_attack_dir_z(side_id)
 				var zone := 2 if left<13 and absf(game.ball.position.x)<7 else (1 if left<gm.get_pitch_length()/3.0 else 0)
 				if zone>=1 and last_zone[side_id]==0:
@@ -95,6 +113,7 @@ func run() -> void:
 					danger[side_id]+=1
 				last_zone[side_id]=zone
 				last_zone[1-side_id]=0
+		print("LINKS returns ",returns," third ",triangles)
 		print("ZONES ",entries," danger ",danger)
 		var shots := [0,0]
 		var passes := [0,0]

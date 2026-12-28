@@ -240,6 +240,8 @@ func _make_decision() -> void:
 		_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
 		var advancing := (_desired_target.z-my_pos.z)*tactical_brain.get_attack_dir_z()
 		_want_sprint = tactical_brain.attacking and player_ref.role != "DEF" and advancing > 4.0 and player_ref.current_stamina > 40.0
+		if team_has_ball and tactical_brain.runs.has(player_ref) and player_ref.current_stamina>35 and advancing>2.0 and not NetworkManager.is_online():
+			_want_sprint = true
 		if not team_has_ball and GameManager.team_size==5 and not NetworkManager.is_online():
 			var tracking: bool = player_ref==tactical_brain.cover or player_ref==tactical_brain.marker or player_ref.role=="DEF"
 			if tracking and player_ref.current_stamina>25 and (advancing < -2.2 or (advancing<0 and absf(_desired_target.x-my_pos.x)>3.2)):
@@ -510,6 +512,9 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	# Close the distance on an unopposed break before committing to a shot.
 	var pressured := _is_opponent_close(2.6)
 	var shooting_range := 10.5 if tactical_brain.teammates.size() == 7 else 12.0
+	if tactical_brain.teammates.size()==7 and not NetworkManager.is_online() and not pressured and absf(my_pos.x)<3.5:
+		# Reward an open central reception before the next defensive line closes.
+		shooting_range = 11.8
 	if small:
 		shooting_range = 8.8
 	if pressured:
@@ -576,7 +581,8 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		var open_break := goal_depth < (13.0 if small else 15.0) and absf(my_pos.x)<5.5 and not _is_opponent_close(2.5)
 		var pattern := tactical_brain.combination_score(player_ref, mate)
 		var escape := blocked and gain > -4.0 and to_mate.length() < (10.0 if small else 14.0)
-		if requested or square or escape or (pattern >= 10 and not shooting_lane) or (not shooting_lane and not open_break and (should_pass or pattern > 0)):
+		var give_and_go := pattern>=8 and tactical_brain.wall==player_ref and tactical_brain.runs.has(mate) and not shooting_lane
+		if requested or square or escape or give_and_go or (pattern >= 10 and not shooting_lane) or (not shooting_lane and not open_break and (should_pass or pattern > 0)):
 			player_ref.pass_receiver = mate
 			_aim_dir = to_mate.normalized()
 			_want_pass = true

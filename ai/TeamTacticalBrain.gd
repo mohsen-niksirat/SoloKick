@@ -52,6 +52,39 @@ func _clear_runs() -> void:
 	combination_left = 0.0
 
 
+# Evaluate once at release. A stable destination avoids oscillating between lanes.
+func _run_target(actor: Node3D, base: Vector3, flank: float, extra: bool) -> Vector3:
+	var attack := get_attack_dir_z()
+	var width := _get_pitch_wid()*0.5-1.4
+	var depth := _get_pitch_len()*0.5-2.8
+	var best := -INF
+	var chosen := base
+	for option in [Vector2(4.0,5.2),Vector2(2.5,7.0),Vector2(5.8,3.0),Vector2(-3.5,5.5)]:
+		var spot := base+Vector3(flank*option.x,0,attack*(option.y+float(extra)))
+		spot.x = clampf(spot.x,-width,width)
+		spot.z = clampf(spot.z,-depth,depth)
+		if spot.distance_squared_to(base)<6.25:
+			continue
+		if extra and spot.distance_squared_to(runs[passer])<16.0:
+			continue
+		var room := 5.0
+		var lane := 3.0
+		for rival in opponents:
+			var mark: Vector3 = rival.global_position+rival.velocity.limit_length(6.0)*0.28
+			room = minf(room,mark.distance_to(spot))
+			lane = minf(lane,mark.distance_to(Geometry3D.get_closest_point_to_segment(mark,base,spot)))
+		for mate in teammates:
+			if mate!=actor and mate!=wall and mate!=passer:
+				room = minf(room,mate.global_position.distance_to(spot))
+		var score := room+lane*1.45-actor.global_position.distance_to(spot)*0.38-absf(spot.x)*0.09
+		if option.x<0:
+			score-=1.3
+		if score>best:
+			best=score
+			chosen=spot
+	return chosen
+
+
 func _track_pass(delta: float) -> void:
 	var owner: Node3D = ball_ref.owner_player
 	var target: Node3D = ball_ref.intended_receiver
@@ -69,22 +102,46 @@ func _track_pass(delta: float) -> void:
 	var attack := get_attack_dir_z()
 	if origin.distance_to(end) > 11.0 or (end.z-origin.z)*attack < -3.0:
 		return
+	var adaptive := not NetworkManager.is_online() and teammates.size()>=5
+	if adaptive and teammates.size()==7:
+		# Preserve midfield width during build-up and the near-post run on crosses.
+		if end.z*attack<0 or (absf(end.x)>4.5 and absf(get_opp_goal_z()-end.z)<15):
+			return
+	if adaptive and (target.role=="GK" or kicker.get_meta("sub_role","")=="CDM" or end.z*attack < -_get_pitch_len()*0.20):
+		return
 	passer = kicker
 	wall = target
 	combination_left = 1.85
 	var side := signf(origin.x-end.x) if absf(origin.x-end.x)>0.5 else attack
 	runs[passer] = Vector3(end.x+side*4.0,0,end.z+attack*5.2)
 	var far := Vector3(end.x-side*5.0,0,end.z+attack*6.5)
+	if adaptive:
+		runs[passer] = _run_target(passer,end,side,false)
+		if end.distance_squared_to(runs[passer])<6.25:
+			_clear_runs()
+			return
+		# Keep an outlet behind the ball on a small pitch.
+		if teammates.size()==5 and end.z*attack<2.0:
+			return
+		side = signf(runs[passer].x-end.x)
+		far = Vector3(end.x-side*4.5,0,end.z+attack*5.0)
 	var cost := 10.0
 	for p in teammates:
+		if adaptive and (p.get_meta("sub_role","")=="CDM" or p.current_stamina<30):
+			continue
 		if p == passer or p == wall or p.role in ["GK","DEF"] or p.is_human:
+			continue
+		if adaptive and teammates.size()==7 and (p.global_position.z-end.z)*attack>5.0:
 			continue
 		var distance: float = p.global_position.distance_to(far)
 		if distance < cost:
 			third = p
 			cost = distance
 	if third != null:
-		runs[third] = far
+		runs[third] = _run_target(third,end,-side,true) if adaptive else far
+		if adaptive and runs[third].distance_squared_to(end)<6.25:
+			runs.erase(third)
+			third=null
 
 
 func _assign_marker(pos: Vector3) -> void:
@@ -539,6 +596,10 @@ func combination_score(carrier: Node3D, mate: Node3D) -> float:
 	var end := mate.global_position
 	var gain := (end.z-start.z)*get_attack_dir_z()
 	if carrier == wall and runs.has(mate) and gain > 1.2 and start.distance_to(end)<12:
+		if teammates.size()>=5 and not NetworkManager.is_online():
+			if not _pivot_lane_open(start,end):
+				return 0.0
+			return 9.0 if mate==passer else 8.0
 		return 7.0 if mate == passer else 5.0
 	if absf(start.z-get_opp_goal_z())<7 and absf(start.x)>4 and absf(end.x)<3.8 and gain > -4.5:
 		return 10.0
