@@ -92,6 +92,7 @@ static func run(tree: SceneTree) -> int:
 					if not planned or ball.owner_player!=mate:
 						failures+=1
 						print("SK310 FAIL ",[size,team,kind,side,planned,ball.position,mate.position,dt])
+		failures+=_crowded_feeds(game)
 		print("SK310 size ",size," cumulative failures ",failures)
 	print("SK310 kickoff touch passes ",human_passes)
 	if human_passes!=6:
@@ -104,3 +105,89 @@ static func run(tree: SceneTree) -> int:
 	await tree.process_frame
 	await tree.create_timer(0.6).timeout
 	return failures
+
+# Replay the same feeds with mirrored pressure and different entry speeds.
+static func _step(actor: Variant, cmd: PlayerCommand, dt: float) -> void:
+	# Use the match integrator for these midfield fixtures. move_and_slide
+	# would read the scene-loading frame duration on every simulated tick.
+	actor.apply_command(cmd,dt,true)
+	actor.commit_motion(dt,Vector2(10,16))
+	actor.commit_contact(dt)
+
+static func _crowded_feeds(game: Variant) -> int:
+	var p = game.human_player
+	var ball = game.ball
+	var passer = game.blue_players[1] if game.blue_players[1]!=p else game.blue_players[2]
+	var left = game.red_players[1]
+	var right = game.red_players[2]
+	var received := 0
+	var held := 0
+	var cuts := 0
+	var intercepted := 0
+	var dt := 1.0/60
+	for side in [-1,1]:
+		for pace in [7.0,10.0,13.0]:
+			game._clear_restart()
+			ball.reset_to_center()
+			for actor in game.all_players:
+				actor.reset_for_kickoff()
+				actor.position = Vector3(8,0,8)
+			p.position = Vector3.ZERO
+			p.rotation.y = 0
+			p._facing_dir = Vector3.FORWARD
+			p.current_stamina = 100
+			left.position = Vector3(-0.95,0,0.27)
+			right.position = Vector3(0.95,0,0.27)
+			ball.position = Vector3(side*0.21,ball.BALL_RADIUS,-3.4)
+			ball.kick(Vector3.BACK*pace,passer)
+			ball.intended_receiver = p
+			ball.pass_window = 1.25
+			for tick in 65:
+				_step(p,PlayerCommand.new(),dt)
+				ball._physics_process(dt)
+				if ball.owner_player:
+					break
+			if ball.owner_player!=p:
+				continue
+			received+=1
+			for tick in 84:
+				var cmd := PlayerCommand.new()
+				cmd.move_dir = Vector2.UP*0.34
+				cmd.aim_dir = Vector3.FORWARD
+				left.position = p.position+Vector3(-0.90,0,0.40)
+				right.position = p.position+Vector3(0.90,0,0.40)
+				if tick==72:
+					cmd.skill_dash = true
+					cmd.move_dir = Vector2(side,-1).normalized()
+					cmd.aim_dir = Vector3(side,0,-1).normalized()
+				_step(p,cmd,dt)
+				ball._physics_process(dt)
+				if tick==72 and p._cut.x*side>0.5:
+					cuts+=1
+				if ball.owner_player!=p:
+					break
+			if ball.owner_player!=p:
+				print("SK311 lost at ",p.position," ball ",ball.position," delta ",p.get_process_delta_time())
+			if ball.owner_player==p and p.position.z < -0.6 and ball.steal_immunity<=0 and p.blocks_tackle_from(p.position+p.global_basis.z) and not p.blocks_tackle_from(ball.position):
+				held+=1
+			# A marker in the lane must still be able to intercept a targeted pass.
+			ball.reset_to_center()
+			left.reset_for_kickoff()
+			left.position = Vector3.ZERO
+			left.rotation.y = 0
+			left._facing_dir = Vector3.FORWARD
+			p.position = Vector3(0,0,2)
+			right.position = Vector3(4,0,4)
+			ball.position = Vector3(0.12*side,ball.BALL_RADIUS,-2.0)
+			ball.kick(Vector3.BACK*pace,passer)
+			ball.intended_receiver = p
+			ball.pass_window = 1.0
+			for tick in 36:
+				_step(left,PlayerCommand.new(),dt)
+				ball._physics_process(dt)
+				if ball.owner_player:
+					break
+			if ball.owner_player==left:
+				intercepted+=1
+	print("SK311 received ",received," held ",held," cuts ",cuts," intercepted ",intercepted)
+	return 0 if received==6 and held==6 and cuts==6 and intercepted==6 else 1

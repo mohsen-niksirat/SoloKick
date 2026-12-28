@@ -1410,6 +1410,19 @@ func is_winding_up() -> bool:
 var _receive_delay := 0.0
 
 # Step into the rolling ball's path. Possession still requires boot contact.
+func _cut_clearance(side: Vector3) -> float:
+	var end := global_position-global_basis.z*1.2+side*1.25
+	if absf(end.x)>_get_pitch_width()*0.5-0.55 or absf(end.z)>_get_pitch_length()*0.5-0.55:
+		return -1.0
+	var space := 6.25
+	for other in all_players_ref:
+		if not is_instance_valid(other) or other==self:
+			continue
+		var nearest := Geometry3D.get_closest_point_to_segment(other.global_position,global_position,end)
+		space = minf(space,nearest.distance_squared_to(other.global_position))
+	return space
+
+
 func _receive_step(stick: Vector3) -> Vector3:
 	if not ball_ref or ball_ref.owner_player or ball_ref.goal_locked or ball_ref.restart_frozen or role == "GK" or NetworkManager.is_online():
 		return stick
@@ -1428,7 +1441,14 @@ func _receive_step(stick: Vector3) -> Vector3:
 	var toward := gap.normalized()
 	if stick.dot(toward) < -0.38 or (roll.dot(toward) > 1.0 and gap.length() > 1.25):
 		return stick
-	var time := clampf(-gap.dot(roll)/maxf(roll.length_squared(),0.01),0,0.18)
+	# Meet a marked pass before a defender arriving from behind. Keep a manual exit.
+	var contested := false
+	if targeted and stick.length()<0.55 and roll.dot(toward)<-1.0:
+		for marker in all_players_ref:
+			if is_instance_valid(marker) and marker.team!=team and marker.global_position.distance_squared_to(global_position)<5.76:
+				contested = true
+				break
+	var time := clampf(-gap.dot(roll)/maxf(roll.length_squared(),0.01),0,0.115 if contested else 0.18)
 	var intercept := gap + roll*time
 	if not targeted and roll.length()>5 and intercept.length()>1.15:
 		return stick
@@ -1436,7 +1456,7 @@ func _receive_step(stick: Vector3) -> Vector3:
 	var step := (intercept - toward*0.32)*1.9
 	if intercept.dot(toward)<0.32 and roll.length()>2:
 		step -= toward*step.dot(toward)
-	return stick.lerp(step.limit_length(0.78),clampf(1.0-stick.length()*0.76,0,1))
+	return stick.lerp(step.limit_length(0.88 if contested else 0.78),clampf(1.0-stick.length()*0.76,0,1))
 
 
 func touch_boot() -> bool:
@@ -1557,7 +1577,7 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 	if local_carry:
 		var nearest := 2.15
 		var nearby := 0
-		var lateral := 0.0
+		var pressure := Vector3.ZERO
 		for defender in all_players_ref:
 			if not is_instance_valid(defender) or defender.team == team:
 				continue
@@ -1568,18 +1588,18 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 				pressing = gap
 			if distance < 2.65:
 				nearby += 1
-				lateral += global_basis.x.dot(gap.normalized())*(1.0-smoothstep(0.65,2.65,distance))
+				pressure += gap.normalized()*(1.0-smoothstep(0.65,2.65,distance))
 		if nearby >= 2:
 			crowded = 1.0 if GameManager.team_size == 7 else 0.7
 			# Opposite pressure cancels: keep the ball central instead of swapping feet.
-			pressing = global_basis.x*clampf(lateral,-0.7,0.7)
+			pressing = pressure.limit_length(0.9)
 	crowd_pressure = lerpf(crowd_pressure,crowded,1.0-exp(-12*delta)) if local_carry else 0.0
 	var side := global_basis.x.dot(pressing)
 	var shielding := clampf(side*2.0,-1,1)*(1.0-smoothstep(0.85,2.15,pressing.length()))
 	if local_carry and not pressing.is_zero_approx() and cmd.move_dir.length() < 0.35:
 		# Keep the shoulders between the nearest defender and the ball at walking speed.
 		var away_dir := -pressing.normalized()
-		if away_dir.dot(-global_basis.z)>-0.25:
+		if pressing.length_squared()>0.025 and away_dir.dot(-global_basis.z)>-0.25:
 			_facing_dir = _facing_dir.lerp(away_dir,1.0-exp(-6*delta)).normalized()
 	pressure_side = lerpf(pressure_side,shielding,1.0-exp(-14*delta))
 	if not owns_ball or is_gk_holding:
@@ -1591,8 +1611,15 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 		_cut = Vector3.ZERO
 		var lateral := cmd.aim_dir.dot(global_basis.x)
 		var directed := local_carry and cmd.move_dir.length()>0.35 and absf(lateral)>0.45
-		if directed or not pressing.is_zero_approx():
+		if directed or not pressing.is_zero_approx() or crowd_pressure>0.25:
 			var away := signf(lateral) if directed else (-signf(side) if absf(side)>0.10 else 1.0)
+			if local_carry and not directed and crowd_pressure>0.25:
+				var left := _cut_clearance(-global_basis.x)
+				var right := _cut_clearance(global_basis.x)
+				if absf(left-right)>0.04:
+					away = signf(right-left)
+				elif absf(side)<0.10:
+					away = 0.0
 			_cut = global_basis.x*away
 			if absf(global_position.x+_cut.x*2)>_get_pitch_width()*0.5-0.6:
 				_cut = -_cut
@@ -1683,7 +1710,7 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 
 		if owns_ball and not is_gk_holding:
 			if not wants_sprint and _skill_dash_timer <= 0:
-				target_speed *= 1.0-0.14*crowd_pressure
+				target_speed *= 1.0-0.19*crowd_pressure
 			# Plant before pivoting so the next step does not leave the ball behind.
 			var alignment := (-global_basis.z).dot(move_vec.normalized())
 			target_speed *= smoothstep(0.0,0.9,alignment)
@@ -1694,7 +1721,7 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 		velocity.z = move_toward(velocity.z, target_vel.z, step)
 		velocity.y = 0.0
 
-		if meeting:
+		if meeting or (local_carry and move_len < 0.18 and pressing.length_squared()>0.025):
 			pass
 		elif role == "GK" and not is_human and _is_in_own_penalty_box() and ball_ref != null:
 			var attack := float(GameManager.get_attack_dir_z(team))
@@ -1892,7 +1919,7 @@ func blocks_tackle_from(challenger: Vector3) -> bool:
 	var radius := 0.22
 	if is_human and not NetworkManager.is_online():
 		var planted := 1.0-smoothstep(2.0,6.5,velocity.length())
-		radius += planted*(0.060+absf(pressure_side)*0.085+crowd_pressure*0.045)
+		radius += planted*(0.060+absf(pressure_side)*0.085+crowd_pressure*0.075+0.04*first_touch_left/0.32)
 	return closest.distance_squared_to(global_position)<radius*radius
 
 

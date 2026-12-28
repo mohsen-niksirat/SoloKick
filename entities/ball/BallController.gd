@@ -548,7 +548,8 @@ func _update_dribble(delta: float) -> void:
 	lead -= player.global_basis.x*shield*reach*control
 	lead *= 1.0-0.12*settle
 	if player.crowd_pressure > 0.01:
-		lead *= 1.0-0.18*player.crowd_pressure
+		# Shorten forward touches without pulling the protected foot toward a marker.
+		lead -= forward*lead.dot(forward)*player.crowd_pressure*(0.20+0.07*turn)
 	var error := lead - offset
 	var urgent := (velocity-player.velocity).length() > 2.0 or error.length()>0.17
 	if speed < 0.08 and velocity.length()<0.08 and error.length()<(0.055 if absf(shield)>0.3 else 0.14):
@@ -561,7 +562,7 @@ func _update_dribble(delta: float) -> void:
 		return
 	_since_touch = 0
 	_next_touch = clampf(0.145-speed*0.007-tight*0.025,0.08,0.145)
-	_next_touch *= 1.0-0.32*player.crowd_pressure
+	_next_touch *= 1.0-0.40*player.crowd_pressure
 	if finesse:
 		_next_touch *= 1.0-0.24*maxf(tight,settle)
 	# Each contact sets a rolling velocity. The ball remains free between steps.
@@ -751,8 +752,8 @@ func claim(player: Node3D) -> bool:
 	_since_touch = 0.0
 	velocity = Vector3.ZERO
 	if player is PlayerController and not (player.role == "GK" and player._is_in_own_penalty_box()):
-		velocity = player.velocity * 0.92
-		_next_touch = 0.05
+		velocity = player.velocity * (0.72 if reception else 0.92)
+		_next_touch = 0.02 if reception else 0.05
 
 	return true
 
