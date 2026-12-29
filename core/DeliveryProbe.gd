@@ -96,6 +96,8 @@ static func run(tree: SceneTree) -> int:
 		if size==5:
 			failures+=_check_five_defence(game)
 		failures+=_check_runs(game)
+		if size>=7:
+			failures+=_check_recovery(game)
 		print("SK310 size ",size," cumulative failures ",failures)
 	print("SK310 kickoff touch passes ",human_passes)
 	if human_passes!=6:
@@ -338,4 +340,82 @@ static func _check_runs(game: Variant) -> int:
 				failed+=1
 				print("SK313 stale run")
 	print("SK313 attack failures ",failed)
+	return failed
+
+static func _check_recovery(game: Variant) -> int:
+	var failed := 0
+	var ball = game.ball
+	for t in [game.blue_tactics,game.red_tactics]:
+		var forward := Vector3.BACK*float(t.get_attack_dir_z())
+		var goal := Vector3.BACK*float(t.get_own_goal_z())
+		var backs: Array = []
+		var mids: Array = []
+		var rivals: Array = []
+		for p in t.teammates:
+			if not p.is_human and p.role=="DEF":
+				backs.append(p)
+			if not p.is_human and p.role=="MID":
+				mids.append(p)
+		for p in t.opponents:
+			if p.role!="GK":
+				rivals.append(p)
+		if backs.size()<2 or mids.size()<2:
+			print("SK314 lineup ",backs.size(),mids.size())
+			failed+=1
+			continue
+		for side in [-1,1]:
+			t._on_kickoff_reset()
+			ball.reset_to_center()
+			for p in game.all_players:
+				p.reset_for_kickoff()
+				p.position=Vector3.ZERO
+				p.current_stamina=100
+				p.velocity=Vector3.ZERO
+			var lateral: Vector3 = Vector3.RIGHT*side
+			backs[0].position=goal+forward*12+lateral*6
+			backs[1].position=goal+forward*10-lateral*3
+			mids[0].position=goal+forward*14+lateral*2
+			mids[1].position=goal+forward*13-lateral*4
+			rivals[0].position=goal+forward*16+lateral*7
+			rivals[1].position=goal+forward*10+lateral*2
+			rivals[1].velocity=-forward*4
+			rivals[2].position=goal+forward*10-lateral*4
+			ball.position=rivals[0].position
+			ball.owner_player=rivals[0]
+			t.attacking=true
+			t.presser_player=backs[0]
+			t._assign_unit(ball.position)
+			t._organise_defence(ball.position)
+			var expected := 2 if t.teammates.size()==11 else 1
+			if t.recovery_left<=0 or not t.organising or t.assignments.size()!=expected or not t.assignments.has(rivals[1]):
+				print("SK314 assignment ",t.assignments.size()," need ",expected)
+				failed+=1
+			var taken: Array = []
+			for rival in t.assignments:
+				var marker=t.assignments[rival]
+				var anchor: Vector3=t.get_formation_anchor(marker)
+				if marker in taken or marker==t.cover or marker==t.presser_player or marker.is_human or (anchor-rival.position).dot(forward)>=0:
+					print("SK314 invalid marker")
+					failed+=1
+				taken.append(marker)
+			var free := 0
+			for back in backs:
+				if back in taken or back==t.presser_player:
+					continue
+				free+=1
+				if (t.get_formation_anchor(back)-ball.position).dot(forward)>=0:
+					failed+=1
+			if free==0:
+				failed+=1
+			var original=t.assignments.get(rivals[1])
+			rivals[1].position+=lateral*0.1
+			t._organise_defence(ball.position)
+			if original!=t.assignments.get(rivals[1]):
+				failed+=1
+			ball.owner_player=mids[0]
+			t._assign_unit(ball.position)
+			t._organise_defence(ball.position)
+			if t.organising or not t.assignments.is_empty() or t.recovery_left>0:
+				failed+=1
+	print("SK314 transition failures ",failed)
 	return failed

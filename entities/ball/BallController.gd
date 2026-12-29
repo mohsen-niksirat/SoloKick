@@ -154,6 +154,8 @@ var is_remote_client: bool = false
 var last_goal_speed_kmh: int = 0
 var last_scorer_name: String = ""
 
+var _net_age := 0.0
+var _net_velocity := Vector3.ZERO
 var _net_target_pos: Vector3 = Vector3(0.0, BALL_RADIUS, 0.0)
 var _power_flash_timer: float = 0.0
 var _drop_ring: MeshInstance3D = null
@@ -312,7 +314,11 @@ func _physics_process(delta: float) -> void:
 			_flash_ball(null)
 
 	if is_remote_client:
-		global_position = global_position.lerp(_net_target_pos, clampf(18.0 * delta, 0.0, 1.0))
+		_net_age=minf(_net_age+delta,0.04)
+		var target := _net_target_pos
+		if NetworkManager.lan_playing and GameManager.is_match_active:
+			target+=_net_velocity*_net_age
+		global_position = global_position.lerp(target,1.0-exp(-24.0*delta))
 		_update_visuals(delta)
 		return
 
@@ -816,6 +822,9 @@ func get_net_state() -> Dictionary:
 func apply_net_state(state: Dictionary) -> void:
 	var target_pos: Vector3 = state.get("p", global_position)
 	_net_target_pos = target_pos
+	_net_age=0
+	_net_velocity=state.get("v",Vector3.ZERO)
+	_net_velocity.y=0
 	velocity = state.get("v", Vector3.ZERO)
 	if global_position.distance_to(target_pos) > 4.0:
 		global_position = target_pos

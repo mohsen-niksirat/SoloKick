@@ -97,6 +97,8 @@ var _ms_wx_btn: Button = null
 var match_day := preload("res://ui/MatchDay.gd").new()
 
 func _ready() -> void:
+	if NetworkManager.lan_duel:
+		NetworkManager.disconnect_match()
 	EconomyGateway.market.changed.connect(_refresh_ui)
 	if create_modal != null:
 		create_modal.visible = false

@@ -60,6 +60,16 @@ func run() -> void:
 	hud._toggle_pause()
 	var sheet: Variant = load("res://ui/TeamSheet.gd").new()
 	sheet.open(hud,game)
+	var original_board = sheet.board
+	sheet._show_stats()
+	check(not original_board.visible and sheet.board.visible,"stats overlay")
+	sheet.close()
+	check(sheet.board==original_board and original_board.visible,"return to draft")
+	game.metrics.shots.append([1,1,1,0.0,10.0,1,100,0.45])
+	sheet._show_stats()
+	await process_frame
+	sheet.close()
+	game.metrics.shots.pop_back()
 	await picture("bench270")
 	check(game.reserves_for("ST").is_empty(),"human protected")
 	check(game.reserves_for("GK").is_empty(),"keeper protected")

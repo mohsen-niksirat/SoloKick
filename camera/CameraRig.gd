@@ -115,7 +115,7 @@ func _compute_camera_pose() -> Dictionary:
 
 	var attack_z: float = -1.0
 	if GameManager != null and GameManager.has_method("get_attack_dir_z"):
-		attack_z = float(GameManager.get_attack_dir_z(MatchRules.TEAM_BLUE))
+		attack_z = float(GameManager.get_attack_dir_z(target_player.team if target_player is PlayerController else MatchRules.TEAM_BLUE))
 
 	match current_mode:
 		CameraMode.THIRD_PERSON:

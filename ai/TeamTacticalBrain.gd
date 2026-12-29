@@ -144,6 +144,83 @@ func _track_pass(delta: float) -> void:
 			third=null
 
 
+var assignments := {}
+var recovery_left := 0.0
+var back_line := 0.0
+var organising := false
+
+func _organise_defence(pos: Vector3) -> void:
+	var old := assignments
+	assignments = {}
+	var attack := get_attack_dir_z()
+	var half := _get_pitch_len()*0.5
+	var depth := pos.z*attack
+	var forward_pass: bool = ball_ref.owner_player==null and ball_ref.intended_receiver!=null and ball_ref.intended_receiver.team!=team
+	# A lateral pass in midfield should not pull the whole team back.
+	var distance := half+depth
+	var breaking := recovery_left>0 and distance<minf(half*0.78,24.0)
+	var through: bool = forward_pass and distance<19.0 and ball_ref.velocity.z*attack < -5.0
+	organising = not attacking and (breaking or through or distance<10.5)
+	if not organising:
+		_assign_marker(pos)
+		return
+	marker=null
+	threat=null
+	var retreat := clampf(recovery_left/1.6,0,1)
+	var lead := minf(0.0,ball_ref.velocity.z*attack)*0.22 if forward_pass else 0.0
+	# Keep a common line behind the ball and leave a spare defender.
+	back_line = clampf(minf(depth-3.2+lead,depth*0.48-half*0.51)-retreat*1.8,3.1-half,-half*0.22)
+	var goal := Vector3(0,0,get_own_goal_z())
+	var free_backs := 0
+	for mate in teammates:
+		if mate.role=="DEF" and mate!=presser_player and mate!=cover and not mate.is_human:
+			free_backs+=1
+	var tracked: Array = []
+	for slot in (2 if teammates.size()==11 else 1):
+		var best := INF
+		var danger: Node3D
+		var intercept := Vector3.ZERO
+		for rival in opponents:
+			if rival==ball_ref.owner_player or rival.role=="GK" or rival in tracked:
+				continue
+			var predicted: Vector3 = rival.position+rival.velocity.limit_length(7.0)*0.32
+			var gap := predicted.distance_to(goal)
+			if gap>minf(half*0.75,13.0)+retreat*4.0 or predicted.z*attack>depth+5.0:
+				continue
+			var risk := gap+absf(predicted.x)*0.32+minf(0,rival.velocity.z*attack)*0.65
+			if rival==ball_ref.intended_receiver:
+				risk-=4.0
+			if old.has(rival):
+				risk-=1.3
+			if risk<best:
+				best=risk
+				danger=rival
+				intercept=predicted
+		if danger==null:
+			break
+		tracked.append(danger)
+		var point := intercept.move_toward(goal,1.05)
+		var chosen: Node3D
+		best=14.0
+		for mate in teammates:
+			if mate.is_human or mate.role in ["GK","FWD"] or mate==cover or mate==presser_player or assignments.find_key(mate)!=null:
+				continue
+			if mate.role=="DEF" and (free_backs<=1 or point.z*attack>back_line+6.0):
+				continue
+			var cost: float = mate.position.distance_to(point)
+			if old.get(danger)==mate:
+				cost-=2.0
+			if cost<best:
+				best=cost
+				chosen=mate
+		if chosen:
+			assignments[danger]=chosen
+			if chosen.role=="DEF":
+				free_backs-=1
+			if not marker:
+				marker=chosen
+				threat=danger
+
 func _assign_marker(pos: Vector3) -> void:
 	var old := marker
 	marker = null
@@ -174,6 +251,9 @@ func _assign_marker(pos: Vector3) -> void:
 
 
 func _on_kickoff_reset() -> void:
+	assignments.clear()
+	organising=false
+	recovery_left=0
 	_clear_runs()
 	marker = null
 	threat = null
@@ -244,7 +324,10 @@ func _update_presser() -> void:
 
 	presser_player = best_player
 	_assign_unit(ball_pos)
-	_assign_marker(ball_pos)
+	if teammates.size()>=7 and not NetworkManager.is_online():
+		_organise_defence(ball_pos)
+	else:
+		_assign_marker(ball_pos)
 	# In a low block, wait for the carrier to cross the pressing line.
 	if mentality < 0 and ball_ref.owner_player != null and not attacking and ball_pos.z * get_attack_dir_z() > _get_pitch_len() * 0.12:
 		presser_player = null
@@ -300,6 +383,13 @@ var _transition := 0.0
 
 func _assign_unit(ball_pos: Vector3) -> void:
 	var carrier: Node3D = ball_ref.owner_player
+	if teammates.size()>=7 and not NetworkManager.is_online():
+		recovery_left=maxf(0,recovery_left-TACTIC_UPDATE_INTERVAL)
+		if carrier!=null:
+			if carrier.team==team:
+				recovery_left=0
+			elif attacking:
+				recovery_left=1.6
 	if carrier != null:
 		attacking = carrier.team == team
 		_transition = 0.75
@@ -584,6 +674,23 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 	if runs.has(player) and (ball_ref.owner_player == wall or ball_ref.intended_receiver == wall):
 		x = runs[player].x
 		depth = runs[player].z * attack
+	elif organising and not attacking:
+		var mark: Node3D = assignments.find_key(player)
+		if mark:
+			var projected: Vector3 = mark.position+mark.velocity.limit_length(7.0)*0.26
+			var screen := projected.move_toward(Vector3(0,0,get_own_goal_z()),1.05)
+			x=screen.x
+			depth=screen.z*attack
+		elif player==cover:
+			var retreat := clampf(recovery_left/1.6,0,1)
+			depth=lerpf(depth,minf(depth,back_line+5.5),retreat*0.55)
+			x=pos.x*0.55
+		elif player.role=="DEF":
+			depth=lerpf(depth,back_line+minf(1.25,absf(lane.x)*1.6),0.45+0.35*clampf(recovery_left/1.6,0,1))
+			x=-attack*lane.x*half_w*0.64+pos.x*0.23
+		elif role=="CDM":
+			depth=lerpf(depth,minf(depth,back_line+6.0),0.45)
+			x=clampf(x,-half_w*0.52,half_w*0.52)
 	elif player == marker and threat != null and not attacking:
 		var point := threat.global_position.move_toward(Vector3(0,0,get_own_goal_z()),1.15)
 		x = point.x

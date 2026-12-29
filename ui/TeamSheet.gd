@@ -5,6 +5,7 @@ const ORDERS := ["Balanced","Hold position","Join attack","Stay wide"]
 const CORNERS := ["Standard","Short corner","Near post","Far post"]
 const FREE := ["Standard","Short option","Attack box"]
 const LIME := Color("c5fc50")
+var plan_board: Control
 var game: Variant
 var board := Control.new()
 var selected := "CB"
@@ -36,6 +37,8 @@ func open(parent: Node, match_node: Variant = null) -> void:
 	resized.connect(_fit)
 	_fit()
 	_label("TEAM PLAN     /     %dv%d" % [format,format],32,12,26,LIME)
+	if game != null:
+		_button("MATCH STATS",620,10,245,_show_stats,true)
 	_button("BACK",886,10,190,close)
 	var grass := ColorRect.new()
 	grass.color = Color("124641")
@@ -134,12 +137,12 @@ func _refresh() -> void:
 		for state in ["normal","hover","pressed"]:
 			slot_buttons[key].add_theme_stylebox_override(state,style)
 			slot_buttons[key].add_theme_color_override("font_color" if state=="normal" else "font_"+state+"_color",Color("0a1927") if active else Color.WHITE)
-		slot_buttons[key].text = key + (" •" if draft.get(key,0)!=0 else "")
+		slot_buttons[key].text = key + (" â€¢" if draft.get(key,0)!=0 else "")
 	caption.text = selected+"    /    OFF-BALL MOVEMENT"
 	order.disabled = selected=="GK"
-	order.text = "Keeper AI" if order.disabled else "Instruction    /    "+ORDERS[int(draft.get(selected,0))]+"    ›"
-	corner.text = "Corner    /    "+CORNERS[int(draft.get("corner",0))]+"    ›"
-	free.text = "Free kick    /    "+FREE[int(draft.get("free",0))]+"    ›"
+	order.text = "Keeper AI" if order.disabled else "Instruction    /    "+ORDERS[int(draft.get(selected,0))]+"    â€º"
+	corner.text = "Corner    /    "+CORNERS[int(draft.get("corner",0))]+"    â€º"
+	free.text = "Free kick    /    "+FREE[int(draft.get("free",0))]+"    â€º"
 	if game != null:
 		var p: Variant = game.player_in_role(selected)
 		caption.text = "%s   /   %s   /   %d%% stamina" % [selected,str(p.get_meta("sub_name","You" if p.is_human else "Starter")).left(16),roundi(p.current_stamina)]
@@ -148,7 +151,7 @@ func _refresh() -> void:
 			order.text = "Manual control"
 		bench.disabled = options.is_empty()
 		swap.disabled = bench.disabled
-		bench.text = "Unavailable for this slot" if bench.disabled else "Bench    /    "+str(options[index].name).left(20)+"    ›"
+		bench.text = "Unavailable for this slot" if bench.disabled else "Bench    /    "+str(options[index].name).left(20)+"    â€º"
 		swap.text = "SUB NOW     /     %d LEFT" % (3-game.used_reserves.size())
 
 func _swap() -> void:
@@ -165,5 +168,74 @@ func _save() -> void:
 	close()
 
 func close() -> void:
+	if plan_board:
+		board.queue_free()
+		board=plan_board
+		plan_board=null
+		board.show()
+		_fit()
+		return
 	hide()
 	queue_free()
+
+
+const BLUE := Color("67cfff")
+const RED := Color("ff8780")
+
+func _show_stats() -> void:
+	if plan_board or game==null:
+		return
+	plan_board=board
+	plan_board.hide()
+	board=Control.new()
+	add_child(board)
+	board.size=plan_board.size
+	_fit()
+	var stats: Dictionary=game.match_summary()
+	_label("SHOT MAP",32,12,26,LIME)
+	_label("Both teams attack up. Larger dots mean higher xG.",32,61,18,Color("acc5d9"))
+	_button("TACTICS",886,10,190,close,true)
+	var pitch := ColorRect.new()
+	pitch.position=Vector2(32,120)
+	pitch.size=Vector2(520,450)
+	pitch.color=Color("124641")
+	board.add_child(pitch)
+	pitch.draw.connect(_draw_shots.bind(pitch))
+	if game.metrics.shots.is_empty():
+		_label("No shots yet",226,320,20,Color.WHITE)
+	_label("BLUE",606,68,21,BLUE)
+	_label("RED",1012,68,21,RED)
+	var rows := [["Possession",[stats.control,100-stats.control]],["Shots",stats.shots],
+		["On target",stats.on_target],["Expected goals",stats.xg],
+		["Passes",stats.passes],["Saves",stats.saves],["Blocks",stats.blocks]]
+	for i in rows.size():
+		var y := 120+i*65
+		var values: Array=rows[i][1]
+		var fmt := "%d%%" if i==0 else "%.2f" if i==3 else "%d"
+		var title := _label(rows[i][0],600,y,19,Color.WHITE)
+		title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		_label(fmt % values[0],606,y,21,BLUE)
+		var right := _label(fmt % values[1],594,y,21,RED)
+		right.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+		var total := float(values[0]+values[1])
+		for side in 2:
+			var bar := ColorRect.new()
+			var width := 460.0*float(values[side])/total if total>0 else 230.0
+			bar.size=Vector2(width,5)
+			bar.position=Vector2(606 if side==0 else 1066-width,y+49)
+			bar.color=(BLUE if side==0 else RED) if total>0 else Color("345065")
+			board.add_child(bar)
+
+func _draw_shots(pitch:ColorRect) -> void:
+	var chalk := Color("609784")
+	pitch.draw_rect(Rect2(1,1,518,448),chalk,false,2)
+	pitch.draw_line(Vector2(0,225),Vector2(520,225),chalk,2)
+	pitch.draw_arc(Vector2(260,225),50,0,TAU,48,chalk,2)
+	for y in [1,373]:
+		pitch.draw_rect(Rect2(132,y,256,76),chalk,false,2)
+	for shot in game.metrics.shots:
+		var point := Vector2(0.5+shot[3]/GameManager.get_pitch_width(),0.5-shot[4]/GameManager.get_pitch_length())*pitch.size
+		var radius := 5.0+8.0*clampf(shot[7],0,1)
+		point=point.clamp(Vector2.ONE*radius,pitch.size-Vector2.ONE*radius)
+		pitch.draw_circle(point,radius,Color("071724"))
+		pitch.draw_circle(point,radius-2,BLUE if shot[0]==0 else RED)

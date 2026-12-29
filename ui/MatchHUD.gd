@@ -104,6 +104,8 @@ func _ready() -> void:
 	if camera_btn != null:
 		camera_btn.pressed.connect(func(): camera_switch_pressed.emit())
 	if play_again_btn != null:
+		if NetworkManager.lan_duel:
+			play_again_btn.text="LAN LOBBY"
 		play_again_btn.pressed.connect(func(): play_again_pressed.emit())
 	if main_menu_btn != null:
 		main_menu_btn.pressed.connect(func():
@@ -209,6 +211,17 @@ func _setup_minimap_stamina_pause() -> void:
 	mm.size = Vector2(150.0, 95.0)
 	mm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_ctrl.add_child(mm)
+	if NetworkManager.lan_duel:
+		_link=Label.new()
+		root_ctrl.add_child(_link)
+		_link.set_anchors_preset(Control.PRESET_CENTER_TOP)
+		_link.offset_left=-160
+		_link.offset_right=160
+		_link.offset_top=66
+		_link.offset_bottom=94
+		_link.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		_link.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		_link.add_theme_constant_override("outline_size",5)
 	_minimap = mm
 
 	# 2. Live Stamina Bar (top-center under TopBar)
@@ -321,6 +334,7 @@ func _setup_minimap_stamina_pause() -> void:
 		pvbox.add_child(tactics)
 
 	var restart_btn: Button = Button.new()
+	restart_btn.visible = not NetworkManager.lan_duel
 	restart_btn.text = "RESTART"
 	restart_btn.custom_minimum_size = Vector2(0, 38)
 	restart_btn.focus_mode = Control.FOCUS_NONE
@@ -526,15 +540,26 @@ func _toggle_pause() -> void:
 		return
 	if match_over_panel != null and match_over_panel.visible:
 		return
-	var next_paused: bool = not get_tree().paused
+	var next_paused: bool = not _pause_panel.visible if NetworkManager.lan_duel else not get_tree().paused
 	var controls := get_node_or_null("../TouchControls")
 	if controls != null:
 		controls.reset_input()
-	get_tree().paused = next_paused
+	get_tree().paused = next_paused and not NetworkManager.lan_duel
+	if NetworkManager.lan_duel and controls:
+		controls.visible=not next_paused
 	if _pause_panel != null:
 		_pause_panel.visible = next_paused
 
+var _link: Label
+var _next_ping := 0
+
 func _process(delta: float) -> void:
+	if _link and Time.get_ticks_msec()>=_next_ping:
+		_next_ping=Time.get_ticks_msec()+500
+		if NetworkManager.expiry>0:
+			_link.text="Guest reconnecting  %ds" % ceili((NetworkManager.expiry-Time.get_ticks_msec())/1000.0)
+		else:
+			_link.text=("CO-OP" if NetworkManager.lan_coop else "VS")+"   %d ms" % NetworkManager.lan_ping()
 	if GameManager != null:
 		var gm_blue: int = int(GameManager.get("score_blue"))
 		var gm_red: int = int(GameManager.get("score_red"))
@@ -754,7 +779,7 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 		else:
 			final_score_label.text = "%s\nBLUE %d - %d RED" % [winner, score_blue, score_red]
 
-	if not _rewards_awarded and ProfileManager != null and ProfileManager.has_method("award_match_rewards"):
+	if not NetworkManager.lan_duel and not _rewards_awarded and ProfileManager != null and ProfileManager.has_method("award_match_rewards"):
 		_rewards_awarded = true
 		var league_game := not NetworkManager.is_online() and not GameManager.is_boss_duel and not GameManager.is_practice_mode
 		var shootout := score_blue == score_red and GameManager.penalties_blue != GameManager.penalties_red

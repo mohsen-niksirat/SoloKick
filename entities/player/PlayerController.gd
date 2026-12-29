@@ -51,6 +51,8 @@ var _shoot_buffer_timer: float = 0.0
 var _buffered_shoot_power: float = 1.0
 var _skill_dash_timer: float = 0.0
 var _skill_dash_cooldown: float = 0.0
+var _net_age := 0.0
+var _net_velocity := Vector3.ZERO
 var _net_target_pos: Vector3 = Vector3.ZERO
 var _net_target_rot_y: float = 0.0
 var _run_phase: float = 0.0
@@ -204,7 +206,11 @@ func update_detail(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	if is_remote_client:
-		global_position = global_position.lerp(_net_target_pos, clampf(18.0 * delta, 0.0, 1.0))
+		_net_age=minf(_net_age+delta,0.04)
+		var target := _net_target_pos
+		if NetworkManager.lan_playing and GameManager.is_match_active:
+			target+=_net_velocity*_net_age
+		global_position = global_position.lerp(target,1.0-exp(-24.0*delta))
 		rotation.y = lerp_angle(rotation.y, _net_target_rot_y, clampf(18.0 * delta, 0.0, 1.0))
 
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
@@ -488,6 +494,7 @@ func get_net_state() -> Dictionary:
 	return {
 		"p": global_position,
 		"ry": rotation.y,
+		"v": velocity,
 		"st": current_stamina,
 		"gk": is_gk_holding,
 	}
@@ -496,6 +503,9 @@ func get_net_state() -> Dictionary:
 func apply_net_state(state: Dictionary) -> void:
 	var target_pos: Vector3 = state.get("p", global_position)
 	_net_target_pos = target_pos
+	_net_age=0
+	_net_velocity=state.get("v",Vector3.ZERO)
+	_net_velocity.y=0
 	_net_target_rot_y = float(state.get("ry", rotation.y))
 	current_stamina = float(state.get("st", current_stamina))
 	is_gk_holding = bool(state.get("gk", is_gk_holding))

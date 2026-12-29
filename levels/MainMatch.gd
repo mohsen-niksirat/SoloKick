@@ -141,6 +141,17 @@ var _backfills: Array[PlayerAIBrain] = []
 var _reverse_order := false
 var _previous_format := 0
 var _previous_difficulty := 1
+var _lan_settings := {}
+var _wait_guest := 0.0
+
+func _lan_lost() -> void:
+	if not is_inside_tree():
+		return
+	get_tree().paused=false
+	if _finished:
+		return
+	get_tree().change_scene_to_file.call_deferred("res://ui/OnlineLobby.tscn")
+
 
 func _enter_tree() -> void:
 	# Pitch children read format in _ready, before the match root is ready.
@@ -149,6 +160,10 @@ func _enter_tree() -> void:
 		_previous_difficulty = GameManager.ai_difficulty
 		GameManager.ai_difficulty = 1
 		GameManager.team_size = 5
+		if NetworkManager.lan_duel:
+			for key in ["selected_stadium","stadium_time_mode","weather_mode","team_mentality"]:
+				_lan_settings[key]=GameManager.get(key)
+				GameManager.set(key,1 if key=="team_mentality" else 0)
 
 
 var _finished := false
@@ -184,6 +199,15 @@ func _ready() -> void:
 	if _is_server:
 		_setup_ai()
 	_wire_ui_and_camera()
+	if NetworkManager.lan_duel:
+		EventBus.net_disconnected.connect(_lan_lost)
+		if not _is_server:
+			NetworkManager.loaded_pitch.rpc_id(1)
+		for actor in all_players:
+			if actor!=human_player and is_instance_valid(actor._indicator_ring):
+				actor._indicator_ring.hide()
+		if touch_controls:
+			touch_controls._last_aim_dir=Vector3.BACK*GameManager.get_attack_dir_z(human_player.team)
 
 	if EventBus.has_signal("kickoff_reset"):
 		EventBus.kickoff_reset.connect(_reset_positions_for_kickoff)
@@ -203,6 +227,7 @@ func _ready() -> void:
 		if _is_server:
 			if EventBus.has_signal("peer_bot_backfill"):
 				EventBus.peer_bot_backfill.connect(_on_peer_bot_backfill)
+				NetworkManager.lan_rejoined.connect(_resume_control)
 		else:
 			if ball != null:
 				ball.set("is_remote_client", true)
@@ -731,6 +756,12 @@ var metrics := Metrics.new()
 var metrics_tick := 0
 
 func _physics_process(delta: float) -> void:
+	if _is_server and NetworkManager.lan_playing and not NetworkManager.guest_ready:
+		_wait_guest+=delta
+		if _wait_guest>25.0:
+			NetworkManager.lan_notice="Guest loading timed out"
+			NetworkManager.disconnect_match()
+		return
 	if _finished:
 		if _is_online and _is_server:
 			_tick_server_snapshot(delta)
@@ -861,7 +892,10 @@ func _physics_process(delta: float) -> void:
 				p.apply_command(host_cmd, delta)
 			elif peer_id > 1 and NetworkManager != null:
 				var cmd_dict: Variant = NetworkManager.pending_inputs.get(peer_id, null)
+				if NetworkManager.lan_duel and Time.get_ticks_msec()-NetworkManager.input_time>350:
+					cmd_dict=null
 				var peer_cmd: PlayerCommand = _dict_to_command(cmd_dict)
+				peer_cmd.move_dir=peer_cmd.move_dir.limit_length(1.0)
 				p.apply_command(peer_cmd, delta)
 			else:
 				var brain: PlayerAIBrain = slot_to_brain.get(slot_idx, null)
@@ -1029,6 +1063,7 @@ func _tick_server_snapshot(delta: float) -> void:
 		"t": GameManager.match_time_left if GameManager != null else 0.0,
 		"h": GameManager.current_half if GameManager != null else 1,
 		"act": GameManager.is_match_active if GameManager != null else false,
+		"cd": ceili(_countdown_timer) if _countdown_active else 0,
 		"end": (GameManager != null and not GameManager.is_match_active and GameManager.match_time_left <= 0.0)
 	}
 	NetworkManager.receive_world_snapshot.rpc(snapshot)
@@ -1038,6 +1073,14 @@ func _on_world_snapshot_received(snapshot: Dictionary) -> void:
 		return
 	if ball != null and ball.has_method("apply_net_state") and snapshot.has("b"):
 		ball.apply_net_state(snapshot["b"])
+		if NetworkManager.lan_duel:
+			var holder := int(snapshot.b.get("o",-1))
+			ball.owner_player=all_players[holder] if holder>=0 and holder<all_players.size() else null
+			var count := int(snapshot.get("cd",0))
+			if count!=_last_countdown_sec:
+				_last_countdown_sec=count
+				if match_hud:
+					match_hud.show_countdown(str(count) if count>0 else "KICKOFF!",0.0 if count>0 else 0.6)
 
 	var p_states: Array = snapshot.get("p", [])
 	for i in range(mini(p_states.size(), all_players.size())):
@@ -1061,6 +1104,10 @@ func _on_world_snapshot_received(snapshot: Dictionary) -> void:
 			GameManager.current_half = h
 			if EventBus.has_signal("match_time_updated"):
 				EventBus.match_time_updated.emit(GameManager.match_time_left, GameManager.current_half)
+
+func _resume_control(slot:int,id:int) -> void:
+	all_players[slot].peer_owner_id=id
+	all_players[slot].is_human=true
 
 func _on_peer_bot_backfill(slot_idx: int) -> void:
 	if slot_idx >= 0 and slot_idx < all_players.size():
@@ -1262,6 +1309,13 @@ func _process_penalty_shootout(delta: float) -> void:
 				_setup_penalty_round()
 
 func _exit_tree() -> void:
+	if not _lan_settings.is_empty():
+		for key in _lan_settings:
+			GameManager.set(key,_lan_settings[key])
+		GameManager.is_match_active=false
+		if EventBus.net_disconnected.is_connected(_lan_lost):
+			EventBus.net_disconnected.disconnect(_lan_lost)
+		NetworkManager.disconnect_match()
 	GameManager.replay_active = false
 	if _previous_format != 0:
 		GameManager.team_size = _previous_format
@@ -1552,6 +1606,9 @@ func _on_match_ended(_score_blue: int, _score_red: int) -> void:
 		AudioManager.play_final_whistle()
 
 func _on_play_again() -> void:
+	if not _lan_settings.is_empty():
+		get_tree().change_scene_to_file("res://ui/OnlineLobby.tscn")
+		return
 	_finished = false
 	for node in [ball,blue_tactics,red_tactics,players_container]:
 		if is_instance_valid(node):

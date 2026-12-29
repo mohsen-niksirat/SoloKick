@@ -242,6 +242,10 @@ func _make_decision() -> void:
 		_want_sprint = tactical_brain.attacking and player_ref.role != "DEF" and advancing > 4.0 and player_ref.current_stamina > 40.0
 		if team_has_ball and tactical_brain.runs.has(player_ref) and player_ref.current_stamina>35 and advancing>2.0 and not NetworkManager.is_online():
 			_want_sprint = true
+		if not team_has_ball and tactical_brain.organising and player_ref.current_stamina>26:
+			var recovering: bool = tactical_brain.recovery_left>0 and (player_ref.role=="DEF" or player_ref==tactical_brain.cover)
+			if advancing < -2.0 and (recovering or tactical_brain.assignments.find_key(player_ref)!=null):
+				_want_sprint = true
 		if not team_has_ball and GameManager.team_size==5 and not NetworkManager.is_online():
 			var tracking: bool = player_ref==tactical_brain.cover or player_ref==tactical_brain.marker or player_ref.role=="DEF"
 			if tracking and player_ref.current_stamina>25 and (advancing < -2.2 or (advancing<0 and absf(_desired_target.x-my_pos.x)>3.2)):

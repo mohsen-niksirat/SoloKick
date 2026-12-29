@@ -82,7 +82,7 @@ func _process(delta: float) -> void:
 			match_time_left = half_seconds()
 			EventBus.match_time_updated.emit(match_time_left, current_half)
 			EventBus.kickoff_reset.emit()
-		elif current_half == TOTAL_HALVES and score_blue == score_red:
+		elif current_half == TOTAL_HALVES and score_blue == score_red and not NetworkManager.lan_duel:
 			current_half = 3
 			match_time_left = OVERTIME_DURATION
 			EventBus.match_time_updated.emit(match_time_left, current_half)
