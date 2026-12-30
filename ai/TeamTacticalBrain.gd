@@ -434,7 +434,7 @@ func _assign_unit(ball_pos: Vector3) -> void:
 				if _formation_size >= 7:
 					run_score -= maxf(0.0, progress - 13.0) * 1.6
 					run_score -= maxf(0.0, 35.0 - mate.current_stamina) * 0.12
-				if large_offline and _formation_size==11:
+				if large_offline and _formation_size>=7:
 					# Prefer an unmarked winger over a tightly tracked striker.
 					var clearance := 4.0
 					for rival in opponents:
@@ -707,6 +707,12 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 			channel=_free_side
 		x = channel * (3.0 if _formation_size==7 else 4.2)
 		depth = clampf(depth, pos.z*attack+4.0, pos.z*attack+12.0)
+		if _free_side != 0 and not NetworkManager.is_online() and not GameManager.is_boss_duel and pos.z*attack < half_l-14.0:
+			# Bend around the nearest marker when the inside channel is covered.
+			for rival in opponents:
+				if absf(rival.position.x-x) < 2.1 and absf(rival.position.z*attack-depth) < 3.0:
+					x += channel * (2.2 if _formation_size == 7 else 3.1)
+					break
 	if _formation_size >= 7 and not attacking and player.role == "DEF" and player != cover:
 		# Slide together and guard the space behind the press.
 		x = -attack*lane.x*half_w*0.68 + pos.x*0.28
@@ -853,6 +859,11 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 				score += 3.5
 			if mate == runner and progress > 3 and lane > 1.45 and space > 2.4:
 				score += 2.5
+			if not NetworkManager.is_online() and not GameManager.is_boss_duel and goal_gap > 9.0 and progress > 2.0 and lane > 1.6 and space > 2.6:
+				if mate == runner and mate.velocity.z * get_attack_dir_z() > 1.0:
+					score += 2.4
+				elif start.x * end.x < -12.0 and dist < 19.0 and mate.role != "DEF":
+					score += 1.8
 			if mate.current_stamina < 20:
 				score -= 1.5
 		if not NetworkManager.is_online():

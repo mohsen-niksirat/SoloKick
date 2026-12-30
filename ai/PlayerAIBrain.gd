@@ -17,6 +17,7 @@ var _desired_target: Vector3 = Vector3.ZERO
 var _move_mode: String = "FORMATION" # "PRESS", "FORMATION", "DRIBBLE", "GK_INTERCEPT"
 var _smoothed_move_dir: Vector2 = Vector2.ZERO
 var _want_sprint: bool = false
+var _want_through := false
 var _want_pass: bool = false
 var _want_shoot: bool = false
 var _want_tackle: bool = false
@@ -53,6 +54,7 @@ func compute_command(delta: float) -> PlayerCommand:
 	_cmd.move_dir = Vector2.ZERO
 	_cmd.sprint = false
 	_cmd.kick_pass = false
+	_cmd.through_pass = false
 	_cmd.kick_shoot = false
 	_cmd.tackle = false
 	_cmd.call_pass = false
@@ -159,6 +161,7 @@ func compute_command(delta: float) -> PlayerCommand:
 
 	_cmd.sprint = _want_sprint
 	_cmd.kick_pass = _want_pass
+	_cmd.through_pass = _want_pass and _want_through
 	_cmd.kick_shoot = _want_shoot
 	_cmd.shoot_power = 1.26 if _want_shoot else 1.0
 	if _want_shoot and GameManager.team_size>=7 and not NetworkManager.is_online() and not GameManager.is_penalty_shootout and player_ref.role!="GK":
@@ -194,6 +197,7 @@ func compute_command(delta: float) -> PlayerCommand:
 
 	# Clear one-shot triggers after emitting
 	_want_pass = false
+	_want_through = false
 	_want_shoot = false
 	_want_tackle = false
 
@@ -202,6 +206,7 @@ func compute_command(delta: float) -> PlayerCommand:
 func _make_decision() -> void:
 	_want_sprint = false
 	_want_pass = false
+	_want_through = false
 	_want_shoot = false
 	_want_tackle = false
 
@@ -256,6 +261,9 @@ func _make_decision() -> void:
 		_desired_target = tactical_brain.get_formation_anchor(player_ref, slot_index)
 		var advancing := (_desired_target.z-my_pos.z)*tactical_brain.get_attack_dir_z()
 		_want_sprint = tactical_brain.attacking and player_ref.role != "DEF" and advancing > 4.0 and player_ref.current_stamina > 40.0
+		if team_has_ball and tactical_brain.runner == player_ref and GameManager.team_size >= 7 and not NetworkManager.is_online() and not GameManager.is_boss_duel:
+			if advancing > 2.0 and player_ref.current_stamina > 35.0 and not player_ref.get_meta("instruction",0):
+				_want_sprint = true
 		if team_has_ball and tactical_brain.runs.has(player_ref) and player_ref.current_stamina>35 and advancing>2.0 and not NetworkManager.is_online():
 			_want_sprint = true
 		if not team_has_ball and tactical_brain.organising and player_ref.current_stamina>26:
@@ -623,6 +631,8 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 			_aim_dir = to_mate.normalized()
 			_want_pass = true
 			_move_mode = "DRIBBLE"
+			if offline and through and not requested and not square and not give_and_go and not mate.is_human:
+				_want_through = mate.velocity.z * tactical_brain.get_attack_dir_z() > 1.0 and to_mate.length() < 18.0
 			if requested and NetworkManager.is_online():
 				tactical_brain.pass_request_target = null
 			return

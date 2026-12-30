@@ -2257,7 +2257,9 @@ func pass_route(mate: Node3D) -> Vector3:
 
 
 func _perform_pass(aim_dir: Vector3) -> void:
-	var through := _through and is_human and not is_gk_holding
+	var allow_lead := GameManager.team_size >= 7 and not NetworkManager.is_online() and not GameManager.is_boss_duel
+	var through := _through and not is_gk_holding and (is_human or allow_lead)
+	var arrival := 0.0
 	_through = false
 	var space := Vector3.ZERO
 	if ball_ref == null:
@@ -2276,12 +2278,36 @@ func _perform_pass(aim_dir: Vector3) -> void:
 
 	if best_teammate != null:
 		var route := pass_route(best_teammate)
-		if through:
+		if through and not is_human:
+			# Recheck the run at contact. Keep the normal pass if the gap closed.
+			var attack := GameManager.get_attack_dir_z(team)
+			var run_speed := best_teammate.velocity.z * attack
+			var distance := global_position.distance_to(best_teammate.global_position)
+			var lead_time := clampf(distance / maxf(route.length(), 1.0), 0.4, 0.75)
+			space = best_teammate.position + Vector3(clampf(best_teammate.velocity.x * 0.35,-1.2,1.2),0,attack*clampf(run_speed*lead_time,1.5,3.4))
+			through = run_speed > 1.0 and space.z*attack < _get_pitch_length()*0.5-4.5 and absf(space.x) < _get_pitch_width()*0.5-1.5
+			if through:
+				for rival in all_players_ref:
+					if rival.team == team:
+						continue
+					var nearest := Geometry3D.get_closest_point_to_segment(rival.position,ball_ref.position,space)
+					var time_to_lane := ball_ref.position.distance_to(nearest) / maxf(route.length(), 1.0)
+					var point: Vector3 = rival.position + rival.velocity * minf(time_to_lane, 0.45)
+					if point.distance_to(space) < 2.6 or point.distance_to(Geometry3D.get_closest_point_to_segment(point,ball_ref.position,space)) < 1.25 + time_to_lane * 0.9:
+						through = false
+						break
+		if through and is_human:
 			space = best_teammate.position + Vector3(0,0,GameManager.get_attack_dir_z(team))*clampf(_get_pitch_length()*0.07,2.5,5.0)
 			space.x = clampf(space.x,1-_get_pitch_width()*0.5,_get_pitch_width()*0.5-1)
 			space.z = clampf(space.z,1-_get_pitch_length()*0.5,_get_pitch_length()*0.5-1)
+		if through:
 			var lead := (space-ball_ref.position).slide(Vector3.UP)
-			route = lead.normalized()*clampf(4.0+lead.length()*0.91,7.0,35.0)
+			var pace := clampf(4.0+lead.length()*0.91,7.0,35.0)
+			if not is_human:
+				# Match the reception window to the rolling ball, including the lead.
+				pace = clampf(6.0 + lead.length()*0.97, 7.0, 35.0)
+				arrival = -log(maxf(0.05,1.0-0.91*lead.length()/pace))/0.91
+			route = lead.normalized()*pace
 		power = route.length()
 		pass_dir = route.normalized()
 
@@ -2298,6 +2324,8 @@ func _perform_pass(aim_dir: Vector3) -> void:
 		else:
 			ball_ref.intended_receiver = best_teammate
 		ball_ref.pass_window = clampf(global_position.distance_to(best_teammate.global_position) / power * 1.6 + 0.22, 0.45, 2.0)
+		if arrival > 0.0:
+			ball_ref.pass_window = clampf(arrival + 0.35, 0.6, 2.4)
 	if was_gk_holding:
 		var key := "Punt" if best_teammate==null else ("Roll" if power<19 else "Throw")
 		_keeper_action(key,0.30 if key=="Punt" else 0.26)
