@@ -648,6 +648,9 @@ func get_formation_anchor(player: Node3D, _slot_index: int = 0) -> Vector3:
 		# Meet wide attacks inside the far post, leaving room for a cutback.
 		if _formation_size >= 7 and pos.z * attack > half_l - 14.0 and absf(pos.x) > 4.0:
 			x = -signf(pos.x) * 1.8
+			if not NetworkManager.is_online() and not GameManager.is_boss_duel:
+				# Stay inside the posts but separate from a keeper guarding the near side.
+				x = -signf(pos.x) * lerpf(1.8, 2.65, smoothstep(4.0, 9.0, absf(pos.x)))
 			depth = clampf(pos.z * attack + 2.0, half_l - 8.5, half_l - 4.0)
 	elif attacking and _formation_size >= 7 and player.role == "MID":
 		var upfield := pos.z * attack
@@ -840,6 +843,9 @@ func get_best_pass_target(carrier: Node3D) -> Node3D:
 				var central := absf(end.x)<4.5 and goal_gap>2.0 and goal_gap<13.0
 				if central and absf(start.x)>5 and progress > -4 and dist < 15:
 					score += 6.5
+				# Prefer a free receiver facing goal over a longer pass into traffic.
+				if central and goal_gap < 10.5 and progress > -3.5 and lane > 1.35 and space > 2.2 and dist < 16.0:
+					score += 4.0 if absf(start.x) > 4.0 else 2.0
 				if progress>3 and progress<16 and lane>1.1 and space>1.8:
 					score += 2.2
 				score -= maxf(0.0,dist-16.0)*0.65

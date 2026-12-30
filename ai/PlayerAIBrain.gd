@@ -161,7 +161,7 @@ func compute_command(delta: float) -> PlayerCommand:
 	_cmd.kick_pass = _want_pass
 	_cmd.kick_shoot = _want_shoot
 	_cmd.shoot_power = 1.26 if _want_shoot else 1.0
-	if _want_shoot and GameManager.team_size==11 and not NetworkManager.is_online() and not GameManager.is_penalty_shootout and player_ref.role!="GK":
+	if _want_shoot and GameManager.team_size>=7 and not NetworkManager.is_online() and not GameManager.is_penalty_shootout and player_ref.role!="GK":
 		var depth:=absf(player_ref.position.z-tactical_brain.get_opp_goal_z())
 		if depth>7.0 and not _is_opponent_close(2.0):
 			_cmd.shoot_power=1.34
@@ -454,8 +454,13 @@ func _decide_gk(has_ball: bool, ball_pos: Vector3, my_pos: Vector3) -> void:
 func _finish_target(origin: Vector3,goal: Vector3) -> Vector3:
 	var best := Vector3.ZERO
 	var best_value := -INF
+	var corner := 0.39
+	# Use more of the goal mouth when a settled shooter has a clean approach.
+	if GameManager.team_size >= 7 and not NetworkManager.is_online() and not GameManager.is_boss_duel:
+		if absf(origin.x) < 4.5 and not _is_opponent_close(2.0):
+			corner = 0.425
 	for side in [-1.0,1.0]:
-		var target: Vector3 = goal + Vector3.RIGHT*side*tactical_brain.get_attack_dir_z()*MatchRules.GOAL_WIDTH*0.39
+		var target: Vector3 = goal + Vector3.RIGHT*side*tactical_brain.get_attack_dir_z()*MatchRules.GOAL_WIDTH*corner
 		var value := 0.0
 		for opp in tactical_brain.opponents:
 			var point: Vector3 = opp.global_position+opp.velocity*0.1
