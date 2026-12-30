@@ -146,6 +146,10 @@ func compute_command(delta: float) -> PlayerCommand:
 		# Brake on approach, even between decisions. Keep tackles available.
 		var separation:=player_ref.global_position.distance_to(ball_ref.global_position)
 		target_move_dir*=lerpf(0.68,1.0,smoothstep(1.0,3.8,separation))
+		# Ease off the first touch without granting immunity or delaying a loose-ball chase.
+		if carrier.is_human and carrier.first_touch_left>0:
+			target_move_dir*=lerpf(1.0,0.52,smoothstep(0.0,0.32,carrier.first_touch_left))
+			_want_sprint=false
 		if separation<(3.3 if tactical_brain.mentality>0 else 4.3):
 			_want_sprint=false
 	_smoothed_move_dir = _smoothed_move_dir.lerp(target_move_dir, 1.0 - exp((-19.0 if player_ref.role=="GK" else -10.0) * delta))
@@ -157,6 +161,10 @@ func compute_command(delta: float) -> PlayerCommand:
 	_cmd.kick_pass = _want_pass
 	_cmd.kick_shoot = _want_shoot
 	_cmd.shoot_power = 1.26 if _want_shoot else 1.0
+	if _want_shoot and GameManager.team_size==11 and not NetworkManager.is_online() and not GameManager.is_penalty_shootout and player_ref.role!="GK":
+		var depth:=absf(player_ref.position.z-tactical_brain.get_opp_goal_z())
+		if depth>7.0 and not _is_opponent_close(2.0):
+			_cmd.shoot_power=1.34
 	_cmd.tackle = _want_tackle
 	_cmd.aim_dir = _aim_dir
 
@@ -235,6 +243,8 @@ func _make_decision() -> void:
 		# Approach loose balls under control. A blind kick here used to override
 		# the pass or shot selected on the first frame of possession.
 		if ball_owner != null and is_instance_valid(ball_owner) and dist_to_ball < 1.8:
+			if not NetworkManager.is_online() and ball_owner.is_human and ball_owner.first_touch_left>0.08:
+				return
 			_want_tackle = true
 			var to_ball: Vector3 = ball_pos - my_pos
 			to_ball.y = 0.0
@@ -531,6 +541,7 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		shooting_range += 1.6 if small else 2.0
 	var shooting_lane := dist_to_goal < shooting_range and absf(my_pos.x) < goal_depth * 1.15 + 1.0
 	_carry_lane = 0.0
+	var offline:=not NetworkManager.is_online() and not GameManager.is_boss_duel
 	var mate := tactical_brain.get_best_pass_target(player_ref)
 	var requested := mate != null and mate == tactical_brain.pass_request_target
 	var shot_target := opp_goal_pos
@@ -595,6 +606,12 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		var open_break := goal_depth < (13.0 if small else 15.0) and absf(my_pos.x)<5.5 and not _is_opponent_close(2.5)
 		var pattern := tactical_brain.combination_score(player_ref, mate)
 		var escape := blocked and gain > -4.0 and to_mate.length() < (10.0 if small else 14.0)
+		# Only replace a speculative shot with a verified better option.
+		if offline and shooting_lane and not requested and goal_depth>5.5:
+			if GameManager.team_size==5 and pressured and dist_to_goal>8.8 and gain>1.5 and absf(mate.position.x)<3.5:
+				square=square or tactical_brain._pivot_lane_open(my_pos,mate.global_position)
+			elif GameManager.team_size==11 and absf(my_pos.x)>4 and absf(mate.position.x)<2.8 and goal_depth-gain>2 and goal_depth-gain<9 and to_mate.length()<12:
+				square=square or tactical_brain._pivot_lane_open(my_pos,mate.global_position)
 		var give_and_go := pattern>=8 and tactical_brain.wall==player_ref and tactical_brain.runs.has(mate) and not shooting_lane
 		if requested or square or escape or give_and_go or (pattern >= 10 and not shooting_lane) or (not shooting_lane and not open_break and (should_pass or pattern > 0)):
 			player_ref.pass_receiver = mate
