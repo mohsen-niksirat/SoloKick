@@ -467,6 +467,9 @@ func _finish_target(origin: Vector3,goal: Vector3) -> Vector3:
 	if GameManager.team_size >= 7 and not NetworkManager.is_online() and not GameManager.is_boss_duel:
 		if absf(origin.x) < 4.5 and not _is_opponent_close(2.0):
 			corner = 0.425
+		if GameManager.team_size == 7 and origin.distance_to(goal) < 10.0:
+			# Account for the inward aim blend at boot contact.
+			corner = 0.455 if absf(origin.x) < 3.5 else 0.425
 	for side in [-1.0,1.0]:
 		var target: Vector3 = goal + Vector3.RIGHT*side*tactical_brain.get_attack_dir_z()*MatchRules.GOAL_WIDTH*corner
 		var value := 0.0
@@ -536,6 +539,19 @@ func _pressured_target(origin: Vector3, target: Vector3) -> Vector3:
 	var spread := lerpf(2.0,1.12,skill)*smoothstep(4.0,9.0,depth)*pressure
 	return target+Vector3.RIGHT*error*spread*tactical_brain.get_attack_dir_z()
 
+# Close down a set keeper only when no defender can meet the next touch.
+func _can_close_in(origin: Vector3, goal: Vector3) -> bool:
+	var step := origin.move_toward(goal, 2.6)
+	var keeper_set := false
+	for rival in tactical_brain.opponents:
+		var predicted: Vector3 = rival.position + rival.velocity.limit_length(6.0) * 0.3
+		if rival.role == "GK":
+			keeper_set = absf(predicted.z - goal.z) < 1.65 and absf(predicted.x) < 1.35
+		elif predicted.distance_to(Geometry3D.get_closest_point_to_segment(predicted, origin, step)) < 2.1:
+			return false
+	return keeper_set
+
+
 func _decide_with_ball(my_pos: Vector3) -> void:
 	var opp_goal_pos: Vector3 = Vector3(0.0, 0.0, tactical_brain.get_opp_goal_z())
 	var dist_to_goal: float = my_pos.distance_to(opp_goal_pos)
@@ -557,12 +573,23 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 	var offline:=not NetworkManager.is_online() and not GameManager.is_boss_duel
 	var mate := tactical_brain.get_best_pass_target(player_ref)
 	var requested := mate != null and mate == tactical_brain.pass_request_target
+	if offline and not small and not requested and not pressured and absf(my_pos.x) < 4.2:
+		var strike_distance := 7.4 if GameManager.team_size == 7 else 8.6
+		if dist_to_goal > strike_distance and dist_to_goal < 12.0 and _can_close_in(my_pos, opp_goal_pos):
+			_move_mode = "DRIBBLE"
+			_want_sprint = false
+			return
 	var shot_target := opp_goal_pos
 	var blocked := false
 	if shooting_lane:
 		shot_target = _finish_target(ball_ref.global_position,opp_goal_pos)
 		if goal_depth > 4.0:
 			blocked = _screened_finish(ball_ref.global_position,shot_target)
+			if blocked and offline and not small:
+				var opposite := Vector3(-shot_target.x, shot_target.y, shot_target.z)
+				if not _screened_finish(ball_ref.global_position, opposite):
+					shot_target = opposite
+					blocked = false
 			if blocked and (mate != null or not pressured):
 				shooting_lane = false
 	# Move the origin of a blocked return pass for a few decision ticks.
@@ -621,7 +648,9 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 		var escape := blocked and gain > -4.0 and to_mate.length() < (10.0 if small else 14.0)
 		# Only replace a speculative shot with a verified better option.
 		if offline and shooting_lane and not requested and goal_depth>5.5:
-			if GameManager.team_size==5 and pressured and dist_to_goal>8.8 and gain>1.5 and absf(mate.position.x)<3.5:
+			if GameManager.team_size == 7 and dist_to_goal > 9.0 and gain > 2.0 and absf(mate.position.x) < 4.0:
+				square = square or tactical_brain._pivot_lane_open(my_pos, mate.global_position)
+			elif GameManager.team_size==5 and pressured and dist_to_goal>8.8 and gain>1.5 and absf(mate.position.x)<3.5:
 				square=square or tactical_brain._pivot_lane_open(my_pos,mate.global_position)
 			elif GameManager.team_size==11 and absf(my_pos.x)>4 and absf(mate.position.x)<2.8 and goal_depth-gain>2 and goal_depth-gain<9 and to_mate.length()<12:
 				square=square or tactical_brain._pivot_lane_open(my_pos,mate.global_position)

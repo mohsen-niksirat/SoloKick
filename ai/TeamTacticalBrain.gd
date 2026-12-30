@@ -298,6 +298,10 @@ func _update_presser() -> void:
 	var ball_pos: Vector3 = ball_ref.global_position
 	var best_player: Node3D = null
 	var best_dist_sq: float = INF
+	# Reassign a parry to the closest attacker instead of retaining the previous presser.
+	var parry := _formation_size >= 7 and not NetworkManager.is_online() and not GameManager.is_boss_duel
+	parry = parry and ball_ref.owner_player == null and ball_ref.intended_receiver == null and is_instance_valid(ball_ref.last_kicker)
+	parry = parry and ball_ref.last_kicker.role == "GK" and ball_ref.last_kicker.team != team and absf(ball_pos.z-get_opp_goal_z()) < 9.0
 
 	for p in teammates:
 		if p == null or not is_instance_valid(p):
@@ -316,7 +320,7 @@ func _update_presser() -> void:
 			d_sq += 30.0
 		if _formation_size >= 7 and p.current_stamina < 30.0:
 			d_sq *= 1.35
-		if p == presser_player:
+		if p == presser_player and not parry:
 			d_sq *= 0.68
 		if p.role == "DEF" and ball_pos.z * get_attack_dir_z() > 0:
 			d_sq *= 1.65

@@ -12,7 +12,8 @@ func run() -> void:
 		quit(2)
 		return
 	var gm: Variant = root.get_node("GameManager")
-	root.get_node("AudioManager").set_sfx_enabled(false)
+	# Match results may reapply settings. Mute the disposable profile for both halves.
+	root.get_node("ProfileManager").update_settings({"sfx_enabled": false})
 	if OS.has_environment("SK_HALF_SECONDS"):
 		gm.offline_half_seconds = clampi(int(OS.get_environment("SK_HALF_SECONDS")),30,2700)
 	print("Half seconds ",gm.offline_half_seconds)
