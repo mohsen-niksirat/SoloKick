@@ -1019,7 +1019,7 @@ func _refresh_settings_ui() -> void:
 		var cid: int = clampi(int(_get_setting("default_camera", 0)), 0, 3)
 		_cam_btn.text = "DEFAULT CAMERA: %s" % cam_names[cid]
 	if _speed_btn != null:
-		_speed_btn.text = "SPEED  %d%%" % int(ProfileManager.settings.get("game_speed",95))
+		_speed_btn.text = "SPEED  %d%%" % int(ProfileManager.settings.get("game_speed",85))
 	if _weather_btn != null:
 		var w_name: String = GameManager.get_weather_name() if (GameManager != null and GameManager.has_method("get_weather_name")) else "CLEAR"
 		_weather_btn.text = "WEATHER: %s" % w_name

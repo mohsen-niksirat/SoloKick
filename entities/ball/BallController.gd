@@ -9,6 +9,7 @@ func _finish_flight(result: String) -> void:
 		_flight["outcome"] = result
 		_flight = {}
 
+signal defensive_stop(team:int, saved:bool)
 signal net_contact(point: Vector3, speed: float)
 
 const GRAVITY: float = -18.0
@@ -133,10 +134,12 @@ func _resolve_touch(player: Node3D) -> void:
 			if _headed_in():
 				_finish_flight("save")
 				shot_totals.saves[player.team]+=1
+				defensive_stop.emit(player.team,true)
 				shot_totals.on_target[_shot_team]+=1
 		elif velocity.length_squared()>4.0 and velocity.z*GameManager.get_attack_dir_z(_shot_team)>0:
 			_finish_flight("block")
 			shot_totals.blocks[player.team]+=1
+			defensive_stop.emit(player.team,false)
 	_finish_flight("touch")
 	_shot_team = -1
 
@@ -556,6 +559,14 @@ func _update_dribble(delta: float) -> void:
 	if player.crowd_pressure > 0.01:
 		# Shorten forward touches without pulling the protected foot toward a marker.
 		lead -= forward*lead.dot(forward)*player.crowd_pressure*(0.20+0.07*turn)
+	if close_control:
+		# Cushion the first step of a cut and roll with the sole during a drag.
+		if not player._drag_dir.is_zero_approx():
+			lead-=forward*0.09
+		elif player._feint:
+			lead+=player._cut*0.085*smoothstep(0.0,0.11,0.35-player._skill_dash_timer)
+		elif speed<4.0:
+			lead-=forward*0.035*maxf(turn,player.crowd_pressure)
 	var error := lead - offset
 	var urgent := (velocity-player.velocity).length() > 2.0 or error.length()>0.17
 	if speed < 0.08 and velocity.length()<0.08 and error.length()<(0.055 if absf(shield)>0.3 else 0.14):
@@ -569,6 +580,8 @@ func _update_dribble(delta: float) -> void:
 	_since_touch = 0
 	_next_touch = clampf(0.145-speed*0.007-tight*0.025,0.08,0.145)
 	_next_touch *= 1.0-0.40*player.crowd_pressure
+	if close_control and player._skill_dash_timer>0:
+		_next_touch=minf(_next_touch,0.075)
 	if finesse:
 		_next_touch *= 1.0-0.24*maxf(tight,settle)
 	# Each contact sets a rolling velocity. The ball remains free between steps.

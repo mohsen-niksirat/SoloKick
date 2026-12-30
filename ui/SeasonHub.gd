@@ -78,10 +78,115 @@ func _training() -> void:
 		_text(best[i],650,y+16,19,GREEN)
 		_button("START   ›",934,y+6,184,menu._on_practice_pressed.bind(i))
 
+func _table(previous:=false) -> void:
+	_header("LEAGUE TABLE")
+	_button("SEASON",748,0,170,_season)
+	var pm:=ProfileManager
+	var history:Array=pm.career.get("seasons",[])
+	var data:Dictionary=history.back() if previous and not history.is_empty() else pm.league
+	var rounds:Array=data.get("rounds",[])
+	if not history.is_empty() and history.back().get("rank",0)>0:
+		_button("CURRENT" if previous else "LAST SEASON",500,0,220,_table.bind(not previous))
+	_text("Season %d    /    %d of 5 played" % [data.season,data.matchday if previous else int(data.matchday)-1],0,96,23,GREEN)
+	if rounds.size()!=(5 if previous else int(data.matchday)-1):
+		_text("This season started before league tables. Reach 10 points to win.",0,185,23)
+		_text("Full standings start next season.",0,245,21,GREEN)
+		return
+	var table:=pm.LeagueSim.standings(rounds,pm.RIVALS)
+	var columns:=[0,52,270,338,406,474,542,610,688]
+	for j in columns.size():
+		_text(["#","CLUB","W","D","L","GF","GA","GD","PTS"][j],columns[j],160,17,Color("94bacc"))
+	for i in table.size():
+		var r:Dictionary=table[i]
+		var values:=[i+1,r.club,r.w,r.d,r.l,r.gf,r.ga,r.gd,r.pts]
+		for j in columns.size():
+			_text(str(values[j]),columns[j],207+i*53,20,GREEN if r.club==pm.LeagueSim.CLUB else Color.WHITE)
+	_text("LATEST RESULTS",780,160,18,GREEN)
+	if rounds.is_empty():
+		_text("No matches yet",780,213,19)
+	else:
+		for i in 3:
+			var f:Dictionary=rounds.back()[i]
+			_text("%s   /   %s" % [f.home,f.away],780,209+i*94,17)
+			var score:="%d - %d" % [f.gf,f.ga]
+			if f.gf==f.ga and f.result!=0:
+				score+="   pens: "+str(f.home if f.result>0 else f.away)
+			_text(score,780,240+i*94,19,GREEN)
+	_text("First place wins 500 CR. Ties use goal difference, goals scored, wins, then club name.",0,562,18,Color("94bacc"))
+
+func _transfers(confirm:=-1) -> void:
+	_header("TRANSFERS")
+	_button("SEASON",740,0,178,_season)
+	var pm:=ProfileManager
+	var roster:Dictionary=pm.career.get("signings",{})
+	_text("%d CR" % pm.wallet_credits,445,12,24,GREEN)
+	_text("Signed players join your bench. Use Pause > Tactics / Subs during a match.",0,88,20)
+	_text("Every 2 appearances add 1 specialty point, up to +6.",0,126,18,Color("94bacc"))
+	for i in pm.LeagueSim.SCOUTS.size():
+		var played:=int(roster.get(str(i),0))
+		var entry:=pm.LeagueSim.signing(i,played)
+		var y:=185+i*70
+		_text(entry.role,0,y,20,GREEN)
+		_text(entry.name,100,y,21)
+		_text("%s   %d" % [str(entry.skill).to_upper(),entry.stats[entry.skill]],290,y,20)
+		if roster.has(str(i)):
+			_text("SIGNED    /    %d games" % played,650,y,19,GREEN)
+		else:
+			var action:=_buy.bind(i) if confirm==i else _transfers.bind(i)
+			var btn:=_button(("CONFIRM  " if confirm==i else "SIGN  ")+"%d CR" % entry.fee,798,y-14,316,action)
+			btn.disabled=pm.wallet_credits<entry.fee
+			if btn.disabled:
+				_text("Need %d CR" % (entry.fee-pm.wallet_credits),560,y,18)
+			elif confirm==i:
+				_button("CANCEL",590,y-14,178,_transfers)
+
+func _buy(id:int) -> void:
+	if ProfileManager.sign_reserve(id) and menu.has_method("_refresh_ui"):
+		menu._refresh_ui()
+	_transfers()
+
+func _redeem() -> void:
+	if ProfileManager.redeem_growth() and menu.has_method("_refresh_ui"):
+		menu._refresh_ui()
+	_development()
+
+func _development(confirm:=false) -> void:
+	_header("PLAYER GROWTH")
+	_button("SEASON",740,0,178,_season)
+	var p:=ProfileManager.get_active_profile()
+	var points:=ProfileManager.growth_points()
+	_text("%s    /    %s    /    Level %d" % [str(p.name).left(18),p.role,p.level],0,92,25,GREEN)
+	_text("%d XP to next level" % (200-int(p.xp)%200),730,94,21)
+	_text("%d matches    /    %d goals    /    %d available points" % [p.matches_played,p.goals_scored,points],0,153,21)
+	if ProfileManager.fully_trained():
+		_text("All skills maxed. Exchange one point for %d CR." % ProfileManager.MAX_GROWTH_CREDIT,0,202,18,Color("94bacc"))
+		_button("CONFIRM" if confirm else "EXCHANGE",730,177,190,_redeem if confirm else _development.bind(true)).disabled=points<1
+		if confirm:
+			_button("CANCEL",930,177,175,_development)
+	else:
+		_text("Each level earns one point. Choose a skill to increase by one.",0,202,18,Color("94bacc"))
+	for i in ProfileManager.STAT_KEYS.size():
+		var key:String=ProfileManager.STAT_KEYS[i]
+		var x:=int(i%2)*560
+		var y:=276+int(i/2)*106
+		var value:=int(p.attributes[key])
+		_text(key.to_upper(),x,y,21)
+		_text(str(value),x+208,y,23,GREEN)
+		var button:=_button("MAX" if value>=99 else "+1 POINT",x+303,y-13,190,_grow.bind(key))
+		button.disabled=points<1 or value>=99
+
+func _grow(key:String) -> void:
+	if ProfileManager.spend_growth(key) and menu.has_method("_refresh_ui"):
+		menu._refresh_ui()
+	_development()
+
 func _season() -> void:
 	_header("SEASON   /   %02d" % int(ProfileManager.league.get("season",1)))
-	_button("MATCH HISTORY",394,0,246,_history)
+	_button("GROWTH",286,0,136,_development)
+	_button("MATCH HISTORY",432,0,222,_history)
 	_button("SAVED GOALS",670,0,244,_clips)
+	_button("TABLE",662,86,192,_table)
+	_button("TRANSFERS",870,86,247,_transfers)
 	var table := ProfileManager.league
 	_text("Matchday %d     •     %d pts     •     %d W    %d D    %d L" % [table.matchday,table.points,table.wins,table.draws,table.losses],0,96,25)
 	for column in [["RIVALS",0],["STYLE",196],["W    D    L",353],["LAST",510]]:

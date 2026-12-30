@@ -138,6 +138,14 @@ func _refresh() -> void:
 			slot_buttons[key].add_theme_stylebox_override(state,style)
 			slot_buttons[key].add_theme_color_override("font_color" if state=="normal" else "font_"+state+"_color",Color("0a1927") if active else Color.WHITE)
 		slot_buttons[key].text = key + (" â€¢" if draft.get(key,0)!=0 else "")
+		if game!=null:
+			var member:Variant=game.player_in_role(key)
+			if member==null:
+				slot_buttons[key].text=key+" RC"
+				style.bg_color=Color("ad2638")
+			elif member.get_meta("cautions",0)>0:
+				slot_buttons[key].text=key+" YC"
+				style.bg_color=Color("e6ae31")
 	caption.text = selected+"    /    OFF-BALL MOVEMENT"
 	order.disabled = selected=="GK"
 	order.text = "Keeper AI" if order.disabled else "Instruction    /    "+ORDERS[int(draft.get(selected,0))]+"    â€º"
@@ -145,6 +153,13 @@ func _refresh() -> void:
 	free.text = "Free kick    /    "+FREE[int(draft.get("free",0))]+"    â€º"
 	if game != null:
 		var p: Variant = game.player_in_role(selected)
+		if p==null:
+			caption.text=selected+"  /  SENT OFF"
+			order.disabled=true
+			bench.disabled=true
+			swap.disabled=true
+			bench.text="No replacement"
+			return
 		caption.text = "%s   /   %s   /   %d%% stamina" % [selected,str(p.get_meta("sub_name","You" if p.is_human else "Starter")).left(16),roundi(p.current_stamina)]
 		order.disabled = order.disabled or p.is_human
 		if p.is_human:
@@ -205,6 +220,7 @@ func _show_stats() -> void:
 		_label("No shots yet",226,320,20,Color.WHITE)
 	_label("BLUE",606,68,21,BLUE)
 	_label("RED",1012,68,21,RED)
+	_label("Fouls %d-%d    Yellow %d-%d    Red %d-%d" % [stats.fouls[0],stats.fouls[1],stats.yellow[0],stats.yellow[1],stats.red[0],stats.red[1]],602,562,18,LIME)
 	var rows := [["Possession",[stats.control,100-stats.control]],["Shots",stats.shots],
 		["On target",stats.on_target],["Expected goals",stats.xg],
 		["Passes",stats.passes],["Saves",stats.saves],["Blocks",stats.blocks]]

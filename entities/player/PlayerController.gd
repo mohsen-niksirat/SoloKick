@@ -8,6 +8,8 @@ var _foul_cooldown := 0.0
 var pressure_side := 0.0
 var first_touch_left := 0.0
 var crowd_pressure := 0.0
+var _drag_dir := Vector3.ZERO
+var _feint := false
 var _cut := Vector3.ZERO
 var _bank := 0.0
 
@@ -373,8 +375,12 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 		if role != "GK":
 			var target_z_tilt: float = deg_to_rad(42.0) if _volley_anim_timer > 0.0 and _football_left<=0 else _bank
 			_visuals.rotation.z = lerpf(_visuals.rotation.z, target_z_tilt, clampf(delta * 16.0, 0.0, 1.0))
-			var lean: float = -0.10 if horiz_speed > 6.5 else 0.0
-			_visuals.rotation.x = lerpf(_visuals.rotation.x, lean, clampf(delta * 14.0, 0.0, 1.0))
+			var lean: float = -0.115*smoothstep(2.4,8.4,horiz_speed)
+			if back:
+				lean*= -0.42
+			if carry:
+				lean-=0.035
+			_visuals.rotation.x = lerpf(_visuals.rotation.x, lean, 1.0-exp(-12.0*delta))
 
 		var desired_anim: String = _anim_idle
 		var desired_speed: float = 1.0
@@ -408,7 +414,9 @@ func _update_procedural_anim(delta: float, horiz_speed: float) -> void:
 			desired_speed = 0.0
 
 		if desired_anim != "" and _anim_player.current_animation != desired_anim:
-			_anim_player.play(desired_anim, 0.055 if desired_anim == _anim_kick else 0.17)
+			var impact:=_kick_anim_timer>0 or special
+			var blend_time:=0.055 if impact else lerpf(0.19,0.105,smoothstep(1.0,7.0,horiz_speed))
+			_anim_player.play(desired_anim,blend_time)
 		_anim_player.speed_scale = 1.0 if special else lerpf(_anim_player.speed_scale, desired_speed, 1.0 - exp(-14.0 * delta))
 		return
 
@@ -1519,6 +1527,8 @@ func reset_for_kickoff() -> void:
 	_header_timer = 0
 	keeper_recovery = 0
 	_skill_dash_timer = 0.0
+	_drag_dir = Vector3.ZERO
+	_feint = false
 	_skill_dash_cooldown = 0.0
 	pressure_side = 0
 	first_touch_left = 0
@@ -1608,20 +1618,29 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 	var shielding := clampf(side*2.0,-1,1)*(1.0-smoothstep(0.85,2.15,pressing.length()))
 	if local_carry and not pressing.is_zero_approx() and cmd.move_dir.length() < 0.35:
 		# Keep the shoulders between the nearest defender and the ball at walking speed.
-		var away_dir := -pressing.normalized()
-		if pressing.length_squared()>0.025 and away_dir.dot(-global_basis.z)>-0.25:
-			_facing_dir = _facing_dir.lerp(away_dir,1.0-exp(-6*delta)).normalized()
+		# Brace through the hips and outside foot. Do not turn the player's aim.
+		if pressing.length_squared()>0.025:
+			_facing_dir = -global_basis.z
 	pressure_side = lerpf(pressure_side,shielding,1.0-exp(-14*delta))
 	if not owns_ball or is_gk_holding:
 		_skill_dash_timer = 0
+	if _skill_dash_timer<=0:
+		_drag_dir=Vector3.ZERO
+		_feint=false
 	if cmd.skill_dash and owns_ball and not is_gk_holding and current_stamina >= 18.0 and _skill_dash_cooldown <= 0.0:
 		current_stamina = maxf(0.0, current_stamina - 18.0)
 		_skill_dash_cooldown = 1.6
 		_skill_dash_timer = 0.35
 		_cut = Vector3.ZERO
-		var lateral := cmd.aim_dir.dot(global_basis.x)
+		var stick := Vector3(cmd.move_dir.x,0,cmd.move_dir.y)
+		var lateral := stick.normalized().dot(global_basis.x) if local_carry else cmd.aim_dir.dot(global_basis.x)
+		var reverse := local_carry and stick.length()>0.45 and stick.normalized().dot(global_basis.z)>0.76
+		if reverse:
+			var exit := global_position+stick.normalized()*1.45
+			if absf(exit.x)<_get_pitch_width()*0.5-0.45 and absf(exit.z)<_get_pitch_length()*0.5-0.45:
+				_drag_dir=stick.normalized()
 		var directed := local_carry and cmd.move_dir.length()>0.35 and absf(lateral)>0.45
-		if directed or not pressing.is_zero_approx() or crowd_pressure>0.25:
+		if _drag_dir.is_zero_approx() and (directed or not pressing.is_zero_approx() or crowd_pressure>0.25):
 			var away := signf(lateral) if directed else (-signf(side) if absf(side)>0.10 else 1.0)
 			if local_carry and not directed and crowd_pressure>0.25:
 				var left := _cut_clearance(-global_basis.x)
@@ -1633,8 +1652,10 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 			_cut = global_basis.x*away
 			if absf(global_position.x+_cut.x*2)>_get_pitch_width()*0.5-0.6:
 				_cut = -_cut
+		_feint=directed and not _cut.is_zero_approx()
 		if is_human:
-			EventBus.match_event.emit("SKILL DASH!", Color(0.2, 0.95, 1.0))
+			var label := "DRAG BACK!" if not _drag_dir.is_zero_approx() else ("BODY FEINT!" if _feint else "SKILL DASH!")
+			EventBus.match_event.emit(label, Color(0.2, 0.95, 1.0))
 		if AudioManager:
 			AudioManager.play_tackle()
 	if is_gk_holding:
@@ -1689,10 +1710,17 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 				_facing_dir = incoming.normalized()
 		elif assist:
 			move_vec = _receive_step(move_vec)
-		if _skill_dash_timer>0 and not _cut.is_zero_approx():
+		if not _drag_dir.is_zero_approx():
+			# Keep facing the defender while rolling backwards, then release the stick.
+			move_vec=_drag_dir*(0.34+0.36*sin(PI*_skill_dash_timer/0.35))
+		elif _skill_dash_timer>0 and not _cut.is_zero_approx():
 			var drive := move_vec.normalized() if move_vec.length()>0.1 else -global_basis.z
 			var burst := sin(PI*clampf((0.35-_skill_dash_timer)/0.27,0,1))
-			move_vec = (drive+_cut*burst*0.82).normalized()
+			if _feint:
+				var exit_weight := smoothstep(0.0,0.09,0.35-_skill_dash_timer)
+				move_vec=(drive*0.42+_cut*0.58).normalized()*lerpf(0.26,1.0,exit_weight)
+			else:
+				move_vec = (drive+_cut*burst*0.82).normalized()
 		var move_len := move_vec.length()
 		if move_len > 1.0:
 			move_vec /= move_len
@@ -1707,13 +1735,17 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 		var target_speed: float = stats.get_max_speed()
 		if not is_human:
 			target_speed *= GameManager.get_ai_difficulty_speed_mult()
+			if role!="GK" and not NetworkManager.is_online():
+				target_speed *= 0.87 if GameManager.team_size==5 else (0.89 if GameManager.team_size==7 else 0.92)
 		if wants_sprint:
 			target_speed *= stats.get_sprint_multiplier()
 		if owns_ball:
 			target_speed *= 0.88
 			if first_touch_left > 0 and not cmd.skill_dash:
 				target_speed *= 1.0-0.34*first_touch_left/0.32
-		if _skill_dash_timer > 0.0:
+		if not _drag_dir.is_zero_approx():
+			target_speed=minf(target_speed,5.0)
+		elif _skill_dash_timer > 0.0:
 			target_speed *= 1.20 if not _cut.is_zero_approx() else 1.34
 		if is_on_fire:
 			target_speed *= 1.12
@@ -1723,7 +1755,8 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 				target_speed *= 1.0-0.19*crowd_pressure
 			# Plant before pivoting so the next step does not leave the ball behind.
 			var alignment := (-global_basis.z).dot(move_vec.normalized())
-			target_speed *= smoothstep(0.0,0.9,alignment)
+			if _drag_dir.is_zero_approx():
+				target_speed *= smoothstep(0.0,0.9,alignment)
 		var target_vel := move_vec * target_speed
 		var accel: float = 14.0 if move_len > 0.05 else 18.0
 		var step := maxf(82.0 if owns_ball else 0.0, accel * target_speed) * delta
@@ -1731,7 +1764,9 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 		velocity.z = move_toward(velocity.z, target_vel.z, step)
 		velocity.y = 0.0
 
-		if meeting or (local_carry and move_len < 0.18 and pressing.length_squared()>0.025):
+		if not _drag_dir.is_zero_approx():
+			_facing_dir=-global_basis.z
+		elif meeting or (local_carry and move_len < 0.18 and pressing.length_squared()>0.025):
 			pass
 		elif role == "GK" and not is_human and _is_in_own_penalty_box() and ball_ref != null:
 			var attack := float(GameManager.get_attack_dir_z(team))
@@ -1746,6 +1781,8 @@ func apply_command(cmd: PlayerCommand, delta: float, staged := false, snapshot :
 				_facing_dir = look.normalized()
 
 	var lean := -global_basis.x.dot(velocity.limit_length(8))*0.035-pressure_side*0.115
+	if _feint:
+		lean+=global_basis.x.dot(_cut)*0.27*smoothstep(0.21,0.33,_skill_dash_timer)
 	_bank = lerpf(_bank,lean,1-exp(-12*delta))
 	if not snapshot or not close_players.is_empty():
 		_apply_player_separation(delta,snapshot)
@@ -2143,7 +2180,7 @@ func _perform_header(aim_dir: Vector3) -> void:
 	_header_timer = 0.35
 	if AudioManager:
 		AudioManager.play_kick(1.2)
-	EventBus.match_event.emit("⚡ HEADER!", Color(0.3, 0.95, 1.0))
+	EventBus.match_event.emit("Ã¢Å¡Â¡ HEADER!", Color(0.3, 0.95, 1.0))
 
 
 func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: float = 0.0, is_volley: bool = false) -> void:
@@ -2197,7 +2234,7 @@ func _perform_shoot(aim_dir: Vector3, shoot_power: float = 1.0, curve_spin: floa
 			_start_football_clip("Scissor",0.165)
 		if AudioManager:
 			AudioManager.play_kick(1.8)
-		EventBus.match_event.emit("⚡ VOLLEY SHOT!", Color(1.0, 0.35, 0.85))
+		EventBus.match_event.emit("Ã¢Å¡Â¡ VOLLEY SHOT!", Color(1.0, 0.35, 0.85))
 		EventBus.camera_shake_requested.emit(0.32, 0.22)
 	else:
 		if AudioManager:
@@ -2337,7 +2374,20 @@ func _try_steal_ball() -> void:
 		return
 	if ball_ref.owner_player is PlayerController:
 		var carrier: PlayerController = ball_ref.owner_player as PlayerController
-		if carrier.team == team or carrier.is_gk_holding or carrier.blocks_tackle_from(global_position):
+		if carrier.team==team or carrier.is_gk_holding:
+			return
+		var shielded := carrier.blocks_tackle_from(global_position)
+		if not NetworkManager.is_online() and not GameManager.is_practice_mode and not GameManager.is_boss_duel and not GameManager.is_penalty_shootout:
+			if not GameManager.is_match_active:
+				return
+			var severity := tackle_contact(carrier,shielded)
+			if severity>0:
+				if _foul_cooldown<=0:
+					_foul_cooldown=0.9
+					_tackle_timer=0
+					EventBus.foul_committed.emit(self,carrier.team,carrier.global_position,severity==2)
+				return
+		if shielded:
 			return
 	var dist := Vector2(
 		ball_ref.global_position.x - global_position.x,
@@ -2345,17 +2395,21 @@ func _try_steal_ball() -> void:
 	).length()
 	var effective_reach: float = stats.get_tackle_reach() if is_human else 1.35
 	if dist <= effective_reach and touch_boot():
-		if ball_ref.owner_player is PlayerController:
-			var victim: PlayerController = ball_ref.owner_player as PlayerController
-			var my_fwd := -global_transform.basis.z
-			my_fwd.y = 0.0
-			var vic_fwd := -victim.global_transform.basis.z
-			vic_fwd.y = 0.0
-			if my_fwd.length_squared() > 0.01 and vic_fwd.length_squared() > 0.01:
-				if my_fwd.normalized().dot(vic_fwd.normalized()) > 0.78 and not victim._is_in_own_penalty_box() and _foul_cooldown <= 0 and randf() < 0.15:
-					_foul_cooldown = 10.0
-					_tackle_timer = 0.0
-					EventBus.foul_committed.emit(self, victim.team, victim.global_position, randf() < 0.45)
-					return
 		if ball_ref.force_claim(self):
 			_tackle_timer = 0.0
+
+
+# 0 clean or missed, 1 careless, 2 reckless. Compare the lunge path to the ball and body.
+func tackle_contact(carrier:PlayerController,shielded:bool) -> int:
+	var body := (carrier.global_position-global_position).slide(Vector3.UP)
+	var distance := body.length()
+	if distance>1.08 or distance<0.01 or _tackle_dir.dot(body.normalized())<0.78:
+		return 0
+	var to_ball:Vector3=(ball_ref.global_position-global_position).slide(Vector3.UP)
+	var behind := body.normalized().dot(-carrier.global_basis.z)>0.62
+	var body_first := body.dot(_tackle_dir)+0.06<to_ball.dot(_tackle_dir)
+	if not body_first and not shielded:
+		return 0
+	if behind and body_first and distance<0.92:
+		return 2
+	return 1 if distance<0.78 or (behind and shielded) else 0

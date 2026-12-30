@@ -470,7 +470,7 @@ func _refresh_pause_settings_ui() -> void:
 	if _p_hap_btn != null:
 		_p_hap_btn.text = "VIBRATION: %s" % ("ON" if bool(st.get("haptics_enabled", true)) else "OFF")
 	if _p_speed_btn != null:
-		_p_speed_btn.text = "GAME SPEED  %d%%" % int(st.get("game_speed",95))
+		_p_speed_btn.text = "GAME SPEED  %d%%" % int(st.get("game_speed",85))
 	if _p_perf_btn != null:
 		_p_perf_btn.text = "GRAPHICS: " + GameManager.graphics_label()
 
@@ -821,6 +821,8 @@ func _on_match_ended(score_blue: int, score_red: int) -> void:
 			var stats: Dictionary = scene.match_summary() if scene and scene.has_method("match_summary") else {}
 			var lres := ProfileManager.record_league_match(score_blue,score_red,GameManager.penalties_blue,GameManager.penalties_red,stats)
 			won_league = bool(lres.get("champion", false))
+			if lres.rank>0:
+				reward_text+="   /   Rank %d of 6" % lres.rank
 			if won_league:
 				reward_text += "\nLEAGUE CHAMPION! +%d CR" % int(lres.get("bonus_credits", 500))
 				if not str(lres.get("celebration_reward", "")).is_empty():

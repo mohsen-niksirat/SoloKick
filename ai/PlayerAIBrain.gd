@@ -142,6 +142,12 @@ func compute_command(delta: float) -> PlayerCommand:
 			_smoothed_move_dir = Vector2.ZERO
 		elif _control_time < 0.10:
 			target_move_dir *= 0.62
+	if _move_mode=="PRESS" and carrier!=null and player_ref.role!="GK" and not NetworkManager.is_online():
+		# Brake on approach, even between decisions. Keep tackles available.
+		var separation:=player_ref.global_position.distance_to(ball_ref.global_position)
+		target_move_dir*=lerpf(0.68,1.0,smoothstep(1.0,3.8,separation))
+		if separation<(3.3 if tactical_brain.mentality>0 else 4.3):
+			_want_sprint=false
 	_smoothed_move_dir = _smoothed_move_dir.lerp(target_move_dir, 1.0 - exp((-19.0 if player_ref.role=="GK" else -10.0) * delta))
 	if target_move_dir == Vector2.ZERO and _smoothed_move_dir.length_squared() < 0.005:
 		_smoothed_move_dir = Vector2.ZERO
@@ -582,6 +588,10 @@ func _decide_with_ball(my_pos: Vector3) -> void:
 			should_pass = breakaway or (recycle and gain > 0.7) or (player_ref.role == "DEF" and gain > 0)
 			if player_ref.role == "FWD" and gain < 2.0 and goal_depth < 14.0:
 				should_pass = false
+		if not NetworkManager.is_online() and not shooting_lane and not requested:
+			# A short outlet beats forcing a dribble against a double team.
+			if gain>=-3.5 and gain<2.0 and to_mate.length()<10.0 and _is_opponent_close(1.9) and _control_time>0.24:
+				should_pass = true
 		var open_break := goal_depth < (13.0 if small else 15.0) and absf(my_pos.x)<5.5 and not _is_opponent_close(2.5)
 		var pattern := tactical_brain.combination_score(player_ref, mate)
 		var escape := blocked and gain > -4.0 and to_mate.length() < (10.0 if small else 14.0)

@@ -63,6 +63,24 @@ func update_custom_kit(patch: Dictionary) -> void:
 	save_profiles()
 
 
+const LeagueSim=preload("res://core/OfflineLeague.gd")
+
+func sign_reserve(id:int) -> bool:
+	if id<0 or id>=LeagueSim.SCOUTS.size():
+		return false
+	var roster:Dictionary=career.get("signings",{})
+	var fee:int=LeagueSim.SCOUTS[id][4]
+	if roster.has(str(id)) or wallet_credits<fee:
+		return false
+	wallet_credits-=fee
+	roster[str(id)]=0
+	career["signings"]=roster
+	save_profiles()
+	return true
+
+func league_table() -> Array:
+	return LeagueSim.standings(league.get("rounds",[]),RIVALS)
+
 const RIVALS := ["Northbank","Harbor City","Iron Vale","Cedar United","Solar Athletic"]
 const STYLES := [0,1,-1,0,1]
 
@@ -84,7 +102,7 @@ func record_drill(key: String,value: int) -> void:
 
 func _default_career() -> Dictionary:
 	return {
-		"rivals": {}, "seasons": [], "drills": {}, "recent": [],
+		"signings": {}, "rivals": {}, "seasons": [], "drills": {}, "recent": [],
 		"total_matches": 0,
 		"total_wins": 0,
 		"total_goals": 0,
@@ -99,6 +117,11 @@ func _normalize_career(raw: Variant) -> Dictionary:
 	if typeof(raw) != TYPE_DICTIONARY:
 		return base
 	var d: Dictionary = raw
+	if d.get("signings") is Dictionary:
+		for id in LeagueSim.SCOUTS.size():
+			var games:Variant=d.signings.get(str(id))
+			if typeof(games) in [TYPE_INT,TYPE_FLOAT]:
+				base.signings[str(id)]=maxi(0,int(games))
 	for key in ["rivals","drills"]:
 		if d.get(key) is Dictionary:
 			base[key] = d[key].duplicate(true)
@@ -152,7 +175,8 @@ func _default_settings() -> Dictionary:
 		"haptics_enabled": true,
 		"graphics_mode": 0,
 		"default_camera": 0,
-		"game_speed": 95,
+		"game_speed": 85,
+		"pace_revision": 1,
 		"touch_layout": {
 			"button_scale": 1.0,
 			"joystick_sensitivity": 1.0,
@@ -170,7 +194,7 @@ func _normalize_settings(raw: Variant) -> Dictionary:
 	base["haptics_enabled"] = bool(d.get("haptics_enabled", true))
 	var legacy := 2 if bool(d.get("performance_mode", false)) else 0
 	base["graphics_mode"] = clampi(int(d.get("graphics_mode",legacy)),0,4)
-	base["game_speed"] = clampi(roundi(float(d.get("game_speed",95))/5.0)*5,80,110)
+	base["game_speed"] = clampi(roundi(float(d.get("game_speed",85))/5.0)*5,70,110)
 	base["default_camera"] = clampi(int(d.get("default_camera", 0)), 0, 3)
 	var tl_raw: Variant = d.get("touch_layout", {})
 	var tl: Dictionary = {"button_scale": 1.0, "joystick_sensitivity": 1.0, "offsets": {}}
@@ -207,8 +231,8 @@ func _apply_settings() -> void:
 
 
 func cycle_game_speed() -> void:
-	var value := int(settings.get("game_speed",95))
-	update_settings({"game_speed":80 if value>=110 else value+5})
+	var value := int(settings.get("game_speed",85))
+	update_settings({"game_speed":70 if value>=110 else value+5})
 
 func update_settings(patch: Dictionary) -> void:
 	var merged: Dictionary = _normalize_settings(settings)
@@ -369,6 +393,7 @@ func _default_league() -> Dictionary:
 		"season": 1,
 		"matchday": 1,
 		"total_matchdays": 5,
+		"rounds": [],
 		"points": 0,
 		"wins": 0,
 		"draws": 0,
@@ -392,6 +417,8 @@ func _normalize_league(raw: Variant) -> Dictionary:
 	base["losses"] = maxi(0, int(d.get("losses", 0)))
 	base["goals_for"] = maxi(0, int(d.get("goals_for", 0)))
 	base["goals_against"] = maxi(0, int(d.get("goals_against", 0)))
+	if LeagueSim.valid_rounds(d.get("rounds"),base.matchday,RIVALS):
+		base.rounds=d.rounds.duplicate(true)
 	return base
 
 
@@ -449,6 +476,7 @@ func _make_profile_dict(id: int, p_name: String, role: String, jersey: int, cred
 		"jersey_number": clampi(jersey, 1, 99),
 		"credits": credits,
 		"xp": 0,
+		"growth_spent": 0,
 		"level": 1,
 		"matches_played": 0,
 		"goals_scored": 0,
@@ -480,6 +508,7 @@ func _normalize_profile(raw: Variant, fallback_id: int) -> Variant:
 		"jersey_number": clampi(int(d.get("jersey_number", 10)), 1, 99),
 		"credits": maxi(0, int(d.get("credits", STARTING_CREDITS))),
 		"xp": xp_val,
+		"growth_spent": clampi(int(d.get("growth_spent",0)),0,int(xp_val/200)),
 		"level": 1 + int(xp_val / 200),
 		"matches_played": maxi(0, int(d.get("matches_played", 0))),
 		"goals_scored": maxi(0, int(d.get("goals_scored", 0))),
@@ -560,7 +589,11 @@ func load_profiles() -> void:
 		stadium = _normalize_stadium(d.get("stadium", null))
 		inventory = _normalize_inventory(d.get("inventory", null))
 		quests = _normalize_quests(d.get("quests", null))
-		settings = _normalize_settings(d.get("settings", null))
+		var stored_settings:Variant=d.get("settings",null)
+		settings = _normalize_settings(stored_settings)
+		# Only migrate the old default. Explicit slower/faster presets survive.
+		if stored_settings is Dictionary and not stored_settings.has("pace_revision") and settings.game_speed==95:
+			settings.game_speed=85
 		career = _normalize_career(d.get("career", null))
 		custom_kit = _normalize_custom_kit(d.get("custom_kit", null))
 		var raw_replays: Variant = d.get("saved_replays", [])
@@ -679,6 +712,37 @@ func get_upgrade_cost(stat_key: String) -> int:
 	return 50 + maxi(0, (val - 50)) * 8
 
 
+func growth_points() -> int:
+	var profile:=get_active_profile()
+	return maxi(0,int(profile.level)-1-int(profile.get("growth_spent",0)))
+
+const MAX_GROWTH_CREDIT:=50
+
+func fully_trained() -> bool:
+	var p:=get_active_profile()
+	for key in STAT_KEYS:
+		if p.attributes[key]<99:
+			return false
+	return true
+
+func redeem_growth() -> bool:
+	if not fully_trained() or growth_points()<1:
+		return false
+	var p:=get_active_profile()
+	p["growth_spent"]=int(p.get("growth_spent",0))+1
+	wallet_credits+=MAX_GROWTH_CREDIT
+	save_profiles()
+	return true
+
+func spend_growth(key:String) -> bool:
+	var profile:=get_active_profile()
+	if key not in STAT_KEYS or growth_points()<1 or int(profile.attributes[key])>=99:
+		return false
+	profile.attributes[key]+=1
+	profile["growth_spent"]=int(profile.get("growth_spent",0))+1
+	save_profiles()
+	return true
+
 func upgrade_stat(stat_key: String) -> bool:
 	if stat_key not in STAT_KEYS:
 		return false
@@ -759,6 +823,18 @@ func record_league_match(gf: int, ga: int, pens_for := 0, pens_against := 0, sta
 
 	if career.is_empty():
 		career = _default_career()
+	var rank:=0
+	var rounds:Array=league.get("rounds",[])
+	if league.total_matchdays==5 and rounds.size()==league.matchday-1:
+		rounds.append(LeagueSim.round_results(league.season,league.matchday,RIVALS,goals_for,goals_against,margin))
+		league["rounds"]=rounds
+		for row in league_table():
+			rank+=1
+			if row.club==LeagueSim.CLUB:
+				break
+	for id in career.get("signings",{}):
+		if -101-int(id) in stats.get("bench_used",[]):
+			career.signings[id]+=1
 	var rivals: Dictionary = career.get("rivals",{})
 	var rival := rival_name()
 	var record: Dictionary = rivals.get(rival,{})
@@ -787,7 +863,7 @@ func record_league_match(gf: int, ga: int, pens_for := 0, pens_against := 0, sta
 
 	if int(league["matchday"]) > total_md:
 		season_finished = true
-		if final_points >= 10:
+		if rank==1 or (rank==0 and final_points>=10):
 			champion = true
 			bonus_credits = 500
 			wallet_credits += bonus_credits
@@ -798,7 +874,9 @@ func record_league_match(gf: int, ga: int, pens_for := 0, pens_against := 0, sta
 					break
 		var history: Array = career.get("seasons",[])
 		var recap := league.duplicate(true)
+		recap["rank"]=rank
 		recap["champion"] = champion
+		league["rounds"]=[]
 		recap["matchday"] = total_md
 		history.append(recap)
 		career["seasons"] = history.slice(-10)
@@ -813,6 +891,7 @@ func record_league_match(gf: int, ga: int, pens_for := 0, pens_against := 0, sta
 
 	save_profiles()
 	return {
+		"rank":rank,
 		"season_finished": season_finished,
 		"champion": champion,
 		"bonus_credits": bonus_credits,

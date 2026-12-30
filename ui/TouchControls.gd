@@ -54,6 +54,7 @@ func set_has_ball(has_ball: bool) -> void:
 var _knob_style_normal: StyleBoxFlat = null
 var _knob_style_sprint: StyleBoxFlat = null
 
+var _penalty_guide := false
 var _guide := Control.new()
 var _seen_strike := 0
 var _flash := 0.0
@@ -75,6 +76,12 @@ func _draw_guide() -> void:
 		return
 	var size := get_viewport().get_visible_rect().size
 	var unit := clampf(size.y/540.0,0.8,2.5)
+	if _penalty_guide:
+		_guide.draw_line(start,end,Color(_tint,0.65),2*unit,true)
+		_guide.draw_circle(end,10*unit,Color("102433"))
+		_guide.draw_arc(end,8*unit,0,TAU,32,_tint,3*unit,true)
+		_guide.draw_circle(end,2*unit,Color.WHITE)
+		return
 	var length := maxf(start.distance_to(end),unit*(88.0+_shoot_charge*62.0))
 	for axis in 2:
 		if absf(dir[axis])>0.001:
@@ -107,6 +114,17 @@ func _update_guide(delta: float) -> void:
 			_origin = ball.global_position
 			_route = Vector3(ball.velocity.x,0,ball.velocity.z).normalized()*4.5
 			_tint = Color("4cdeff") if ball.intended_receiver != null else Color("ffb43e")
+	_penalty_guide=game.get("_restart_kind")=="PENALTY" and game.get("_restart_taker")==player
+	if GameManager.is_penalty_shootout and GameManager.penalty_kicker_team==player.team and not game.get("_penalty_shot_taken"):
+		_penalty_guide=true
+	if _penalty_guide and game.has_method("penalty_direction"):
+		_origin=ball.global_position
+		var lane:Vector3=game.penalty_direction(player.team,game.penalty_axis)
+		var goal_z:=float(GameManager.get_attack_dir_z(player.team))*GameManager.get_pitch_length()*0.5
+		_route=lane*absf(goal_z-_origin.z)/maxf(0.1,absf(lane.z))
+		_tint=Color("c5fc50").lerp(Color("ff613d"),_shoot_charge)
+		_guide.queue_redraw()
+		return
 	if ball.owner_player == player:
 		_flash = 0
 		_origin = ball.global_position

@@ -169,7 +169,7 @@ func _enter_tree() -> void:
 var _finished := false
 
 func apply_game_speed() -> void:
-	GameManager.match_speed = 1.0 if _is_online or _finished else float(ProfileManager.settings.get("game_speed",95))/100.0
+	GameManager.match_speed = 1.0 if _is_online or _finished else float(ProfileManager.settings.get("game_speed",85))/100.0
 	Engine.time_scale = GameManager.match_speed
 
 func _ready() -> void:
@@ -374,7 +374,7 @@ var restart_left := 0.0
 func apply_sheet() -> void:
 	if _is_online or _is_practice or _is_boss_duel:
 		return
-	sheet = ProfileManager.team_sheet(blue_players.size())
+	sheet = ProfileManager.team_sheet(GameManager.team_size)
 	for p in blue_players:
 		if not p.is_human:
 			p.set_meta("instruction",sheet.get(p.get_meta("sub_role"),0))
@@ -390,8 +390,13 @@ func player_in_role(role: String) -> Node3D:
 func reserves_for(role: String) -> Array:
 	var result := []
 	var p := player_in_role(role)
-	if _is_online or _is_practice or _is_boss_duel or used_reserves.size()>=3 or p==null or p.is_human or p.role=="GK" or p.has_meta("sub_name") or ball.owner_player==p or ball.intended_receiver==p:
+	if _is_online or _is_practice or _is_boss_duel or used_reserves.size()>=3 or p==null or p==pending_red or p.is_human or p.role=="GK" or p.has_meta("sub_name") or ball.owner_player==p or ball.intended_receiver==p:
 		return result
+	for id in ProfileManager.career.get("signings",{}):
+		var reserve:=ProfileManager.LeagueSim.signing(int(id),int(ProfileManager.career.signings[id]))
+		if reserve.role==p.role and reserve.key not in used_reserves:
+			reserve.dna=p._last_dna
+			result.append(reserve)
 	for i in ProfileManager.slots.size():
 		var profile: Variant = ProfileManager.slots[i]
 		if profile is Dictionary and i!=ProfileManager.active_slot_id and i not in used_reserves and profile.get("role")==p.role:
@@ -403,7 +408,7 @@ func reserves_for(role: String) -> Array:
 		stats.speed = [85,67,64][i]
 		stats.tackling = [58,62,86][i]
 		stats.pass_stat = [66,85,67][i]
-		result.append({"key":-1-i,"name":["Ari · Pace","Sam · Passing","Rio · Tackling"][i],"stats":{"speed":stats.speed,"tackling":stats.tackling,"pass":stats.pass_stat,"dribble":70,"shot":70,"stamina":70},"dna":p._last_dna,"number":21+i})
+		result.append({"key":-1-i,"name":["Ari Â· Pace","Sam Â· Passing","Rio Â· Tackling"][i],"stats":{"speed":stats.speed,"tackling":stats.tackling,"pass":stats.pass_stat,"dribble":70,"shot":70,"stamina":70},"dna":p._last_dna,"number":21+i})
 	return result
 
 
@@ -416,12 +421,14 @@ func substitute(role: String,key: int) -> bool:
 		var p := player_in_role(role)
 		var dna: Dictionary = entry.dna.duplicate(true)
 		dna.jersey_number = entry.number
-		dna.jersey_name = str(entry.name).split(" · ")[0]
+		dna.jersey_name = str(entry.name).split(" Â· ")[0]
 		p.reset_for_kickoff()
 		p.stats = PlayerStats.from_dict(entry.stats)
 		p.current_stamina = 100.0
 		p.is_on_fire = false
 		p.on_fire_timer = 0
+		p.set_meta("offences",0)
+		p.set_meta("cautions",0)
 		p.set_meta("sub_name",dna.jersey_name)
 		p.apply_appearance(dna)
 		for brain in ai_brains:
@@ -436,7 +443,65 @@ var _restart_taker: PlayerController
 var _restart_kind := ""
 var _restart_option: PlayerController
 
+var wall_players: Array[Node3D] = []
+var corner_support: Array[Node3D] = []
+var penalty_axis := 0.0
+
+func penalty_direction(team:int, axis:float) -> Vector3:
+	var length:=float(GameManager.get_pitch_length())*0.5
+	var goal_z:=float(GameManager.get_attack_dir_z(team))*length
+	var post:=MatchRules.GOAL_WIDTH*0.5-MatchRules.POST_RADIUS-0.17
+	return ball.position.direction_to(Vector3(clampf(axis,-1,1)*post,ball.position.y,goal_z))
+
+func _aim_penalty(cmd:PlayerCommand,team:int) -> void:
+	if cmd.move_dir.length()>0.12:
+		penalty_axis=clampf(cmd.move_dir.x,-1,1)
+	cmd.aim_dir=penalty_direction(team,penalty_axis)
+	cmd.curve_input=0
+	cmd.chip_shot=false
+
+func _shape_wall(taker:Node3D,mark:Vector3,attack:float,length:float,width:float,occupied:Array[Vector3]) -> void:
+	var goal:=Vector3(0,0,attack*length)
+	var reach:=mark.distance_to(goal)
+	var gap:=minf(9.15,width*0.52)
+	if reach>minf(length*0.86,26.0) or reach<gap+1.6:
+		return
+	var forward:=mark.direction_to(goal)
+	var across:=Vector3(-forward.z,0,forward.x)
+	var defenders:Array=red_players if taker.team==0 else blue_players
+	var count:=mini(defenders.size()-2,2 if GameManager.team_size==5 else (3 if GameManager.team_size==7 else 4))
+	var candidates:=defenders.filter(func(p): return p.role!="GK")
+	var centre:=mark+forward*(gap+0.12)
+	candidates.sort_custom(func(a,b): return a.position.distance_squared_to(centre)<b.position.distance_squared_to(centre))
+	for i in maxi(count,0):
+		var point:=centre+across*(i-(count-1)*0.5)*0.86
+		if absf(point.z)>length-0.6 or absf(point.x)>width-0.6:
+			continue
+		var member:PlayerController=candidates[i]
+		member.position=point
+		member._facing_dir=-forward
+		member.rotation.y=atan2(forward.x,forward.z)
+		wall_players.append(member)
+		occupied.append(point)
+
+func _corner_runs(taker:Node3D,side:float,attack:float,length:float,choice:int,occupied:Array[Vector3]) -> void:
+	var squad:Array=blue_players if taker.team==0 else red_players
+	var spots:=[Vector3(side*(2.0 if choice==3 else -2.0),0,attack*(length-3.2)),Vector3(0,0,attack*(length-7.0))]
+	for mate in squad:
+		if mate==taker or mate==_restart_option or mate.role in ["GK","DEF"] or mate.get_meta("instruction",0)==1:
+			continue
+		if corner_support.size()>=mini(spots.size(),squad.size()-3):
+			break
+		var point:Vector3=spots[corner_support.size()]
+		mate.position=point
+		mate.set_meta("restart_target",point)
+		corner_support.append(mate)
+		occupied.append(point)
+
 func _clear_restart() -> void:
+	wall_players.clear()
+	corner_support.clear()
+	penalty_axis=0.0
 	if touch_controls:
 		touch_controls.restart_receiver = null
 	for mate in blue_players:
@@ -469,6 +534,8 @@ func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
 		target = Vector3(spot.x-side*5,0,spot.z+attack*4)
 	elif choice>1 or (kind=="CORNER" and choice==0):
 		target = Vector3(side*(-2.0 if choice==3 else 2.0),0,attack*(length-3.8))
+	if kind=="CORNER" and choice==1:
+		target=Vector3(spot.x-side*3.2,0,spot.z-attack*3.8)
 	target.x = clampf(target.x,1-width,width-1)
 	target.z = clampf(target.z,1-length,length-1)
 	var best := INF
@@ -487,11 +554,19 @@ func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
 	var mark := Vector3(spot.x,0,spot.z)
 	var min_depth := maxf(float(MatchRules.markings(2*length).box.y)+0.5,length+spot.z*attack+6.5)
 	var occupied: Array[Vector3] = [target]
+	if kind=="FREE_KICK":
+		_shape_wall(taker,mark,attack,length,width,occupied)
+	elif kind=="CORNER":
+		_corner_runs(taker,side,attack,length,choice,occupied)
 	for p in all_players:
 		p.velocity = Vector3.ZERO
-		if p==taker or p==_restart_option:
+		if p==taker or p==_restart_option or p in wall_players or p in corner_support:
 			continue
 		var opponent: bool = p.team!=team
+		if kind=="FREE_KICK" and opponent and p.role=="GK" and not wall_players.is_empty():
+			p.position=Vector3(clampf(mark.x*0.12,-1.0,1.0),0,attack*(length-0.65))
+			occupied.append(p.position)
+			continue
 		var gap := 2.0 if kind=="THROW_IN" else (minf(9.15,width*0.52) if opponent else 3.0)
 		var pos: Vector3 = p.position
 		var keep_out := kind=="GOAL_KICK" and opponent
@@ -523,8 +598,24 @@ func _stage_restart(kind: String,spot: Vector3,taker: Node3D) -> void:
 	restart_left = 6.0 if taker.is_human else 0.85
 	ball.restart_frozen = true
 	var aim := mark.direction_to(target)
+	if kind=="PENALTY":
+		_restart_option=null
+		var line := length-float(MatchRules.markings(length).box.y)-1.2
+		var index:=0
+		for actor in all_players:
+			if actor==taker:
+				continue
+			if actor.role=="GK":
+				actor.position=Vector3(0,0,(length-0.4)*GameManager.get_attack_dir_z(1-actor.team))
+			else:
+				actor.position=Vector3(((index%7)-3)*width*0.25,0,attack*(line-floori(index/7.0)*2.2))
+				index+=1
 	if kind=="FREE_KICK":
+		aim=mark.direction_to(Vector3(0,0,attack*length))
+	elif kind=="PENALTY":
 		aim = Vector3(0,0,attack)
+		_penalty_aim=penalty_direction(team,randf_range(0.44,0.98)*(-1 if randf()<0.5 else 1))
+		_penalty_power=randf_range(1.12,1.58)
 	elif kind=="THROW_IN":
 		aim = Vector3(-side,0,0)
 	taker.position = mark-aim*0.38
@@ -557,12 +648,45 @@ func _restart_receiver(p: PlayerController,cmd: PlayerCommand) -> PlayerControll
 	return best
 
 
+func _free_kick_aim(p:PlayerController) -> Vector3:
+	# Compare both post lanes. A screened shot is worse than a short routine.
+	var origin:=ball.position.slide(Vector3.UP)
+	var goal_z:=float(GameManager.get_attack_dir_z(p.team))*GameManager.get_pitch_length()*0.5
+	var best:=0.37
+	var aim:=Vector3.ZERO
+	for flank in [-2.4,2.4]:
+		var target:=Vector3(flank,0,goal_z)
+		var clearance:=3.0
+		for defender in all_players:
+			if defender.team==p.team:
+				continue
+			var point:Vector3=defender.position.slide(Vector3.UP)
+			clearance=minf(clearance,point.distance_to(Geometry3D.get_closest_point_to_segment(point,origin,target)))
+		var quality:=clearance-0.025*absf(target.x-origin.x)
+		if quality>best:
+			best=quality
+			aim=origin.direction_to(target)
+	return aim
+
 func _play_restart(delta: float) -> void:
 	var p := _restart_taker
 	restart_left -= delta
 	var cmd := PlayerCommand.new()
 	if p.is_human and touch_controls:
 		cmd = touch_controls.build_player_command(camera_rig)
+	if _restart_kind=="PENALTY":
+		if p.is_human:
+			_aim_penalty(cmd,p.team)
+		if restart_left>0 and not cmd.kick_shoot:
+			return
+		var aim_pen:=cmd.aim_dir if p.is_human else _penalty_aim
+		var power:=cmd.shoot_power if cmd.kick_shoot else (1.24 if p.is_human else _penalty_power)
+		if p.is_human and touch_controls:
+			touch_controls.reset_input()
+		_clear_restart()
+		GameManager.is_match_active=true
+		p._perform_shoot(aim_pen,power,0)
+		return
 	var receiver := _restart_receiver(p,cmd)
 	if p.is_human:
 		for mate in blue_players:
@@ -582,6 +706,12 @@ func _play_restart(delta: float) -> void:
 	if restart_left>0 and not (cmd.kick_pass or cmd.kick_cross or cmd.kick_shoot):
 		return
 	var kind := _restart_kind
+	if kind=="FREE_KICK" and not p.is_human and not wall_players.is_empty():
+		var opening:=_free_kick_aim(p)
+		if not opening.is_zero_approx() or not receiver:
+			cmd.aim_dir=opening if not opening.is_zero_approx() else p._facing_dir
+			cmd.kick_shoot=true
+			cmd.shoot_power=1.48
 	var aim := p._facing_dir
 	if receiver:
 		aim = p.position.direction_to(receiver.position)
@@ -1182,12 +1312,18 @@ func _reset_positions_for_kickoff() -> void:
 		half_sign = -float(GameManager.get_attack_dir_z(MatchRules.TEAM_BLUE))
 	_center_player = null
 	var preferred: bool = not _is_online and is_instance_valid(human_player) and human_player.team == _kickoff_team and human_player.role == "FWD"
+	var starters:Array=blue_players if _kickoff_team==0 else red_players
+	var fallback:Variant=starters.back() if not starters.is_empty() else null
+	for candidate in starters:
+		if candidate.get_meta("sub_role",candidate.role) in ["ST","FWD"]:
+			fallback=candidate
+			break
 	for p in kickoff_positions.keys():
 		if p != null and is_instance_valid(p):
 			var base_pos: Vector3 = kickoff_positions[p]
 			var target_pos: Vector3 = Vector3(base_pos.x * half_sign, base_pos.y, base_pos.z * half_sign)
 			var p_team: int = int(p.get("team"))
-			if not _is_practice and p_team == _kickoff_team and _center_player == null and (p == human_player if preferred else str(p.get_meta("sub_role", p.get("role"))) in ["ST", "FWD"]):
+			if not _is_practice and p_team == _kickoff_team and _center_player == null and (p == human_player if preferred else p==fallback):
 				var team_side: float = half_sign if p_team == MatchRules.TEAM_BLUE else -half_sign
 				target_pos = Vector3(0.0, 0.0, (0.85 if _is_online else 0.38) * team_side)
 				_center_player = p
@@ -1228,6 +1364,7 @@ func _setup_penalty_round() -> void:
 	_penalty_shot_taken = false
 	_penalty_resolve_timer = 0.0
 	_penalty_kicker_scored = false
+	penalty_axis=0.0
 	if match_hud != null and match_hud.has_method("hide_banner"):
 		match_hud.hide_banner()
 
@@ -1281,6 +1418,7 @@ func _process_penalty_shootout(delta: float) -> void:
 		var cmd := PlayerCommand.new()
 		if kicker==human_player:
 			cmd = touch_controls.build_player_command(camera_rig)
+			_aim_penalty(cmd,kicker_team)
 			cmd.kick_shoot = cmd.kick_shoot or cmd.kick_pass
 			cmd.kick_pass = false
 			cmd.kick_cross = false
@@ -1328,6 +1466,18 @@ func _play_network_celebration(slot: int, style: String) -> void:
 		all_players[slot].trigger_celebration(1.4, style)
 
 
+func _celebrate_goal(scorer:PlayerController) -> void:
+	scorer.trigger_celebration(1.4)
+	if _is_practice or _is_online or GameManager.graphics_level<=GameManager.Graphics.LITE:
+		return
+	var squad:Array=blue_players if scorer.team==0 else red_players
+	var mates:=squad.filter(func(p): return p!=scorer and p.role!="GK")
+	mates.sort_custom(func(a,b): return a.position.distance_squared_to(scorer.position)<b.position.distance_squared_to(scorer.position))
+	var limit:=1 if GameManager.graphics_level==GameManager.Graphics.LOW else 3
+	for i in mini(limit,mates.size()):
+		var mate:PlayerController=mates[i]
+		mate.trigger_celebration(1.0+i*0.16,"TeamCheer")
+
 func _on_goal_scored(scoring_team: int) -> void:
 	if _finished:
 		return
@@ -1361,7 +1511,7 @@ func _on_goal_scored(scoring_team: int) -> void:
 			elif not _is_practice and GameManager.is_match_active and _replay_buffer.size() >= 6:
 				_celebrating_player = scorer
 			else:
-				scorer.trigger_celebration(1.4)
+				_celebrate_goal(scorer)
 	if not _is_online and get_tree() != null:
 		Engine.time_scale = 0.35
 		get_tree().create_timer(0.65, true, false, true).timeout.connect(apply_game_speed)
@@ -1369,9 +1519,9 @@ func _on_goal_scored(scoring_team: int) -> void:
 		var kmh: int = int(ball.get("last_goal_speed_kmh"))
 		if kmh > 0:
 			if kmh >= 90:
-				EventBus.match_event.emit("⚡ %d KM/H ROCKET!" % kmh, Color(1.0, 0.72, 0.15))
+				EventBus.match_event.emit("âš¡ %d KM/H ROCKET!" % kmh, Color(1.0, 0.72, 0.15))
 			else:
-				EventBus.match_event.emit("⚽ %d KM/H FINISH!" % kmh, Color(0.32, 0.95, 0.62))
+				EventBus.match_event.emit("âš½ %d KM/H FINISH!" % kmh, Color(0.32, 0.95, 0.62))
 	if not _is_online and not _is_practice and GameManager.is_match_active and _replay_buffer.size() >= 6:
 		_start_goal_replay(scoring_team)
 	if scoring_team == MatchRules.TEAM_BLUE and ball != null and human_player != null:
@@ -1445,28 +1595,93 @@ func _stop_goal_replay() -> void:
 	replay.finish(self)
 	replay = null
 	if is_instance_valid(_celebrating_player):
-		_celebrating_player.trigger_celebration(1.4)
+		_celebrate_goal(_celebrating_player)
 		_celebrating_player = null
 	_replay_playback_frames.clear()
 	if match_hud != null and match_hud.has_method("show_replay_controls"):
 		match_hud.show_replay_controls(false)
 
-func _on_foul_committed(_fouler: Node3D, victim_team: int, spot: Vector3, is_yellow_card: bool) -> void:
-	if _finished or not _is_server or _is_practice or _set_piece_timer>0 or is_instance_valid(_restart_taker):
+var fouls := [0,0]
+var yellows := [0,0]
+var reds := [0,0]
+var dismissed: Array[PlayerController] = []
+var pending_red: PlayerController
+
+func _dismiss(p:PlayerController) -> void:
+	var squad: Array=blue_players if p.team==0 else red_players
+	squad.erase(p)
+	all_players.erase(p)
+	kickoff_positions.erase(p)
+	ai_brains.erase(slot_to_brain.get(p.net_slot_id))
+	dismissed.append(p)
+	_replay_buffer.clear()
+	p.hide()
+	p.process_mode=Node.PROCESS_MODE_DISABLED
+	p.set_deferred("collision_layer",0)
+	p.set_deferred("collision_mask",0)
+	if p==human_player:
+		p.is_human=false
+		human_player=squad.back()
+		human_player.is_human=true
+		ai_brains.erase(slot_to_brain.get(human_player.net_slot_id))
+		human_player.apply_visual_setup()
+		camera_rig.setup(human_player,ball)
+		match_hud.set_match_refs(human_player,blue_players,red_players,ball)
+		touch_controls.reset_input()
+	for tactics in [blue_tactics,red_tactics]:
+		tactics.pass_request_target=null
+		tactics.runner=null
+		tactics.support=null
+		tactics.cover=null
+		tactics.marker=null
+		tactics.threat=null
+
+func _on_foul_committed(fouler: Node3D, victim_team: int, spot: Vector3, reckless: bool) -> void:
+	if _finished or not _is_server or _is_practice or _is_online or _is_boss_duel or _set_piece_timer>0 or is_instance_valid(_restart_taker) or not GameManager.is_match_active or GameManager.is_penalty_shootout:
 		return
-	if AudioManager != null and AudioManager.has_method("play_whistle"):
-		AudioManager.play_whistle(true)
-	if EventBus.has_signal("match_event"):
-		var msg: String = "🟨 YELLOW CARD! TACKLE FROM BEHIND" if is_yellow_card else "FOUL! TACKLE FROM BEHIND — FREE KICK"
-		EventBus.match_event.emit(msg, Color(1.0, 0.85, 0.15))
+	if not all_players.has(fouler) or fouler.team==victim_team:
+		return
+	var team:int=fouler.team
+	var squad:Array=blue_players if team==0 else red_players
+	var count:=int(fouler.get_meta("offences",0))+1
+	fouler.set_meta("offences",count)
+	fouls[team]+=1
+	var card := "FOUL"
+	var tint := Color.WHITE
+	var length:=float(GameManager.get_pitch_length())
+	var attack:=float(GameManager.get_attack_dir_z(victim_team))
+	var box:Vector2=MatchRules.markings(length).box
+	var depth:=length*0.5-spot.z*attack
+	var penalty:=depth>=0 and depth<=box.y and absf(spot.x)<=box.x*0.5
+	var last_man:=reckless and depth>0 and depth<box.y+3 and absf(spot.x)<3.5
+	for defender in squad:
+		if defender!=fouler and defender.role!="GK" and (defender.position.z-spot.z)*attack>0 and absf(defender.position.x-spot.x)<4:
+			last_man=false
+	var caution:=reckless or count%3==0
+	if caution and not last_man:
+		yellows[team]+=1
+		card="YELLOW"
+		tint=Color("ffdf44")
+		fouler.set_meta("cautions",int(fouler.get_meta("cautions",0))+1)
+	if last_man or int(fouler.get_meta("cautions",0))>=2:
+		if squad.size()>2 and fouler.role!="GK":
+			pending_red=fouler
+			reds[team]+=1
+			card="RED" if last_man else "2ND YELLOW / RED"
+			tint=Color("ff5353")
+	AudioManager.play_whistle(true)
+	var label: String=str(fouler.get_meta("sub_role",fouler.role))
+	EventBus.match_event.emit("%s %s  /  %s  /  %s" % ["BLUE" if team==0 else "RED",label,card,"PENALTY" if penalty else "FREE KICK"],tint)
 	var half_w: float = (float(GameManager.get_pitch_width()) if (GameManager != null and GameManager.has_method("get_pitch_width")) else MatchRules.PITCH_WIDTH) * 0.5
 	var half_l: float = (float(GameManager.get_pitch_length()) if (GameManager != null and GameManager.has_method("get_pitch_length")) else MatchRules.PITCH_LENGTH) * 0.5
 	var clamped_spot: Vector3 = Vector3(clampf(spot.x, -half_w + 1.5, half_w - 1.5), BallController.BALL_RADIUS, clampf(spot.z, -half_l + 2.0, half_l - 2.0))
 	if GameManager != null:
 		GameManager.is_match_active = false
 	ball.restart_frozen = true
-	_pending_set_piece = {"type": "FREE_KICK", "team": victim_team, "spot": clamped_spot}
-	_set_piece_timer = 0.85
+	if penalty:
+		clamped_spot=Vector3(0,BallController.BALL_RADIUS,attack*(length*0.5-MatchRules.markings(length).spot))
+	_pending_set_piece={"type":"PENALTY" if penalty else "FREE_KICK","team":victim_team,"spot":clamped_spot}
+	_set_piece_timer=1.55
 
 func _on_set_piece_triggered(piece_type: String, team: int, spot: Vector3) -> void:
 	if _finished or _set_piece_timer>0 or is_instance_valid(_restart_taker):
@@ -1502,6 +1717,9 @@ func _execute_pending_set_piece() -> void:
 		if GameManager != null:
 			GameManager.is_match_active = true
 		return
+	if pending_red:
+		_dismiss(pending_red)
+		pending_red=null
 	var piece_type: String = str(_pending_set_piece.get("type", "GOAL_KICK"))
 	var team: int = int(_pending_set_piece.get("team", MatchRules.TEAM_BLUE))
 	var spot: Vector3 = _pending_set_piece.get("spot", Vector3.ZERO)
@@ -1521,7 +1739,7 @@ func _execute_pending_set_piece() -> void:
 			if p != null and is_instance_valid(p) and str(p.get("role")) == "GK":
 				taker = p
 				break
-	elif (piece_type == "CORNER" or piece_type == "FREE_KICK") and team == MatchRules.TEAM_BLUE and human_player != null and is_instance_valid(human_player) and human_player.role!="GK":
+	elif (piece_type in ["CORNER","FREE_KICK","PENALTY"]) and team == MatchRules.TEAM_BLUE and human_player != null and is_instance_valid(human_player) and human_player.role!="GK":
 		taker = human_player
 
 	if taker == null and not team_list.is_empty():
@@ -1555,16 +1773,16 @@ func _execute_pending_set_piece() -> void:
 		AudioManager.play_whistle(false)
 
 func _on_match_event(text: String, _color: Color) -> void:
-	if (text == "POWER SHOT!" or text == "SKILL DASH!") and AudioManager != null and AudioManager.has_method("vibrate_haptic"):
+	if (text == "POWER SHOT!" or text in ["SKILL DASH!","DRAG BACK!","BODY FEINT!"]) and AudioManager != null and AudioManager.has_method("vibrate_haptic"):
 		AudioManager.vibrate_haptic(25)
 
 func match_summary() -> Dictionary:
 	var shots := [0, 0]
 	var passes := [0, 0]
-	for player in all_players:
+	for player in all_players+dismissed:
 		shots[player.team] += player.shot_attempts
 		passes[player.team] += player.passes_played
-	return {"on_target":ball.shot_totals.on_target.duplicate(),"saves":ball.shot_totals.saves.duplicate(),
+	return {"bench_used":used_reserves.duplicate(),"fouls":fouls.duplicate(),"yellow":yellows.duplicate(),"red":reds.duplicate(),"on_target":ball.shot_totals.on_target.duplicate(),"saves":ball.shot_totals.saves.duplicate(),
 		"blocks":ball.shot_totals.blocks.duplicate(),"shots":shots,"passes":passes,"control":get_blue_possession_pct(),
 		"xg":metrics.xg.duplicate(),"size":GameManager.team_size,"seconds":int(GameManager.half_seconds()),
 		"difficulty":GameManager.ai_difficulty,"venue":GameManager.get_stadium_name()}

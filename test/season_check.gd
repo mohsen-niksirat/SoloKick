@@ -25,7 +25,7 @@ func run() -> void:
 	check(not net.is_online(),"offline")
 	if OS.get_environment("CHECK_READ")=="1":
 		check(pm.league.season==2 and pm.league.matchday==1,"new season")
-		check(pm.career.seasons.size()==1 and pm.career.seasons[0].points==12 and pm.career.seasons[0].champion,"season recap")
+		check(pm.career.seasons.size()==1 and pm.career.seasons[0].points==12 and pm.career.seasons[0].rank==2 and not pm.career.seasons[0].champion,"12 points behind unbeaten Solar Athletic")
 		check(pm.career.rivals.size()==5 and pm.career.rivals[pm.rival_name()].W==1,"rival records")
 		check(pm.career.drills.finish==3 and pm.career.drills.gates>0,"drill records")
 		check(pm.saved_replays.size()==2 and pm.saved_replays.back().samples.size()>6,"saved trajectory")

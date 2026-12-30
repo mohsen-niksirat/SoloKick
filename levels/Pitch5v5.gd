@@ -17,7 +17,10 @@ var _fireworks_pos_z: CPUParticles3D
 var _crowd_mm: MultiMesh
 var _crowd_base_transforms: Array[Transform3D] = []
 var _crowd_cheer_timer: float = 0.0
-var _crowd_cheer_phase: float = 0.0
+var _crowd_material: ShaderMaterial
+var _crowd_peak:=0.0
+var _crowd_duration:=0.0
+var _crowd_team:=-1
 var _pitch_l: float = MatchRules.PITCH_LENGTH
 var _pitch_w: float = MatchRules.PITCH_WIDTH
 
@@ -36,6 +39,7 @@ func _ready() -> void:
 	_build_markings()
 	if sel_stadium == 1:
 		_build_football_court_stadium()
+		_build_court_fans()
 	else:
 		_build_cage_walls()
 		_build_stadium_atmosphere()
@@ -53,6 +57,8 @@ func _ready() -> void:
 		var match_ball := get_node_or_null("../Ball") as BallController
 		if match_ball:
 			match_ball.net_contact.connect(_on_net_contact)
+			match_ball.shot_released.connect(_on_attempt)
+			match_ball.defensive_stop.connect(_on_stop)
 	_build_weather()
 	_disable_shadows_recursive(self)
 	add_to_group("quality_pitches")
@@ -68,6 +74,12 @@ func apply_quality(level: int) -> void:
 	$WorldEnvironment.environment.glow_enabled = high and GameManager.stadium_time_mode == 2
 	$PitchGround/PBRTurf.material_override = _mat_turf_dark if lite else _mat_turf_light
 	$VenueTrim.visible = not lite
+	$RimLight.visible=level>=GameManager.Graphics.MEDIUM
+	if _crowd_material:
+		_crowd_material.set_shader_parameter("movement",0.0 if preview or level<=GameManager.Graphics.LOW else 1.0)
+		if lite:
+			_crowd_cheer_timer=0
+			_crowd_material.set_shader_parameter("energy",0.0)
 	var stands := get_node_or_null("StadiumAtmosphere") as Node3D
 	if stands:
 		stands.visible = not lite
@@ -211,17 +223,29 @@ func _process(delta: float) -> void:
 	if net_age < 1.0:
 		net_age = minf(1.0,net_age+delta)
 		_mat_net.set_shader_parameter("age",net_age)
-	if _crowd_cheer_timer > 0.0 and _crowd_mm != null:
-		_crowd_cheer_timer = maxf(0.0, _crowd_cheer_timer - delta)
-		_crowd_cheer_phase += delta
-		var amp: float = 0.24 * minf(1.0, _crowd_cheer_timer * 1.5)
-		for i in range(_crowd_base_transforms.size()):
-			var t: Transform3D = _crowd_base_transforms[i]
-			t.origin.y += absf(sin(_crowd_cheer_phase * 13.0 + float(i) * 0.45)) * amp
-			_crowd_mm.set_instance_transform(i, t)
-		if _crowd_cheer_timer <= 0.0:
-			for i in range(_crowd_base_transforms.size()):
-				_crowd_mm.set_instance_transform(i, _crowd_base_transforms[i])
+	if _crowd_cheer_timer>0 and _crowd_material:
+		_crowd_cheer_timer=maxf(0,_crowd_cheer_timer-delta)
+		var fade:=smoothstep(0.0,_crowd_duration*0.58,_crowd_cheer_timer)
+		var rise:=smoothstep(0.0,0.13,_crowd_duration-_crowd_cheer_timer)
+		_crowd_material.set_shader_parameter("energy",_crowd_peak*fade*rise)
+
+func _react(team:int,peak:float,duration:float) -> void:
+	if preview or not _crowd_material or GameManager.graphics_level<=GameManager.Graphics.LOW:
+		return
+	if _crowd_cheer_timer>0.4 and _crowd_peak>peak:
+		return
+	_crowd_team=team
+	_crowd_peak=peak
+	_crowd_duration=duration
+	_crowd_cheer_timer=duration
+	_crowd_material.set_shader_parameter("supporters",float(team))
+
+func _on_attempt(shooter:Node3D,_detail:Dictionary) -> void:
+	if is_instance_valid(shooter):
+		_react(shooter.team,0.38,0.8)
+
+func _on_stop(team:int,saved:bool) -> void:
+	_react(team,0.81 if saved else 0.56,1.65 if saved else 1.1)
 
 
 func _build_corner_flags() -> void:
@@ -280,8 +304,7 @@ func _make_firework_emitter(emitter_name: String, pos: Vector3) -> CPUParticles3
 func _on_goal_fireworks(scoring_team: int) -> void:
 	if GameManager.graphics_level == GameManager.Graphics.LITE:
 		return
-	_crowd_cheer_timer = 2.6
-	_crowd_cheer_phase = 0.0
+	_react(scoring_team,1.0,2.8)
 	var attack_z: float = GameManager.get_attack_dir_z(scoring_team) if GameManager != null else (-1.0 if scoring_team == MatchRules.TEAM_BLUE else 1.0)
 	var emitter: CPUParticles3D = _fireworks_neg_z if attack_z < 0.0 else _fireworks_pos_z
 	if emitter == null:
@@ -403,7 +426,7 @@ func _build_stadium_atmosphere() -> void:
 	var stand_len: float = _pitch_l - 4.0
 	var is_grand: bool = GameManager != null and GameManager.selected_stadium == 2
 	var tier_count := _stand_tiers()
-	var specs_per_row: int = 30 if is_grand else 22
+	var specs_per_row := clampi(int(stand_len/1.12),22,48 if is_grand else 38)
 	_crowd_base_transforms.clear()
 	var crowd_colors: Array[Color] = []
 	var palette: Array[Color] = [
@@ -443,32 +466,59 @@ func _build_stadium_atmosphere() -> void:
 				var sz: float = -z_span * 0.5 + frac * z_span + _crowd_rng.randf_range(-0.22, 0.22)
 				var sx: float = tier_x - side * 0.2 + _crowd_rng.randf_range(-0.12, 0.12)
 				var sy: float = tier_h + 0.62
-				var tr := Transform3D(Basis.IDENTITY, Vector3(sx, sy, sz))
+				var pose:=Basis(Vector3.UP,side*PI*0.5)
+				pose=pose.scaled(Vector3(1,_crowd_rng.randf_range(0.88,1.10),1))
+				var tr := Transform3D(pose, Vector3(sx, sy, sz))
 				_crowd_base_transforms.append(tr)
-				crowd_colors.append(palette[(s_idx + tier * 3 + (0 if side < 0.0 else 1)) % palette.size()])
+				var kit:=0 if side<0 else 1
+				crowd_colors.append(palette[kit if _crowd_rng.randf()<0.65 else _crowd_rng.randi_range(2,5)])
 
-	# 1-Draw-Call MultiMeshInstance3D for the entire cheering crowd
+	_batch_supporters(stadium,crowd_colors)
+
+func _build_court_fans() -> void:
+	# Leave the central strip behind the net free for replay cameras.
+	var section:=Node3D.new()
+	section.name="StadiumAtmosphere"
+	add_child(section)
+	var colors:Array[Color]=[]
+	var span:=_pitch_w*0.5-6.0
+	var count:=maxi(4,int(span/0.9))
+	var mesh:=BoxMesh.new()
+	mesh.size=Vector3(span,0.96,0.9)
+	var paint:=StandardMaterial3D.new()
+	paint.albedo_color=Color("283854")
+	mesh.material=paint
+	for end:float in [-1.0,1.0]:
+		for side:float in [-1.0,1.0]:
+			var z:=end*(_pitch_l*0.5+2.25)
+			var bench:=MeshInstance3D.new()
+			bench.mesh=mesh
+			bench.position=Vector3(side*(4.7+span*0.5),0.48,z)
+			section.add_child(bench)
+			for i in count:
+				var x:=side*(4.7+span*(i+0.5)/count)
+				var pose:=Basis(Vector3.UP,PI if end<0 else 0.0)
+				_crowd_base_transforms.append(Transform3D(pose,Vector3(x,1.33,z)))
+				colors.append(Color("f7df89") if i%4==0 else (Color("3580ed") if side<0 else Color("dc334c")))
+	_batch_supporters(section,colors)
+
+func _batch_supporters(stadium:Node3D,crowd_colors:Array[Color]) -> void:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "CrowdMultiMesh"
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.instance_count = _crowd_base_transforms.size()
-
-	var spec_mesh := CapsuleMesh.new()
-	spec_mesh.radius = 0.22
-	spec_mesh.height = 0.85
-	spec_mesh.radial_segments = 6
-	spec_mesh.rings = 2
-	var spec_mat := StandardMaterial3D.new()
-	spec_mat.vertex_color_use_as_albedo = true
-	spec_mat.roughness = 0.75
-	spec_mesh.material = spec_mat
-	mm.mesh = spec_mesh
-
+	mm.use_custom_data=true
+	mm.instance_count=_crowd_base_transforms.size()
+	_crowd_material=ShaderMaterial.new()
+	_crowd_material.shader=preload("res://levels/Supporters.gdshader")
+	mm.mesh=preload("res://levels/Supporters.gd").build(_crowd_material)
+	mmi.extra_cull_margin=0.8
 	for i in range(_crowd_base_transforms.size()):
 		mm.set_instance_transform(i, _crowd_base_transforms[i])
 		mm.set_instance_color(i, crowd_colors[i])
+		var section:=0.0 if _crowd_base_transforms[i].origin.x<0 else 1.0
+		mm.set_instance_custom_data(i,Color(_crowd_rng.randf(),section,_crowd_rng.randf(),1))
 
 	mmi.multimesh = mm
 	stadium.add_child(mmi)
@@ -535,6 +585,14 @@ func _build_lighting() -> void:
 		env.ambient_light_color = Color(0.9, 0.95, 1.0)
 		env.ambient_light_energy = 0.35
 
+	# A single shadowless backlight picks out silhouettes without pitch-wide omni lights.
+	var rim:=DirectionalLight3D.new()
+	rim.name="RimLight"
+	rim.rotation_degrees=Vector3(-32,sun.rotation_degrees.y+165,0)
+	rim.light_color=Color("bddcff") if time_mode!=1 else Color("aec8ff")
+	rim.light_energy=[0.13,0.24,0.36][time_mode]
+	rim.shadow_enabled=false
+	add_child(rim)
 	add_child(sun)
 
 	var sky := Sky.new()

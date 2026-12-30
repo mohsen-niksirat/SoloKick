@@ -166,6 +166,41 @@ func run():
 				b._physics_process(dt)
 			check(is_equal_approx(initial,1.15 if size==5 else (1.0 if size==7 else 0.8)),"reception time")
 			check(b.owner_player == p,str(size," trap ",direction," ",b.position," ",p.position))
+		for other in game.all_players:
+			if other!=p:
+				other.position=Vector3(7,0,7)
+		p.position=Vector3.ZERO
+		p.reset_for_kickoff()
+		b.reset_to_center()
+		b.position=p.position-p.global_basis.z*0.32+Vector3.UP*b.BALL_RADIUS
+		b.claim(p)
+		var back := PlayerCommand.new()
+		var start: Vector3=p.position
+		var reverse: Vector3=p.global_basis.z
+		back.move_dir=Vector2(reverse.x,reverse.z)
+		back.skill_dash=true
+		p.current_stamina=100
+		for tick in 20:
+			p.apply_command(back,dt)
+			back.skill_dash=false
+			b._physics_process(dt)
+			check(b.owner_player==p,"drag possession")
+		check((p.position-start).dot(reverse)>0.55 and p.global_basis.z.dot(reverse)>0.9,"drag displacement")
+		for tick in 80:
+			p.apply_command(PlayerCommand.new(),dt)
+			b._physics_process(dt)
+		check(p._skill_dash_cooldown<=0,"skill available")
+		var right: Vector3=p.global_basis.x
+		start=p.position
+		back.move_dir=Vector2(right.x,right.z)
+		back.skill_dash=true
+		for tick in 24:
+			p.apply_command(back,dt)
+			back.skill_dash=false
+			b._physics_process(dt)
+		print("exit ",p.position-start," axis ",right," owner ",b.owner_player==p)
+		check(b.owner_player==p and (p.position-start).dot(right)>0.35,"side exit")
+		check(not p._feint and p._drag_dir.is_zero_approx(),"skill reset")
 		b.reset_to_center()
 		p.position = Vector3.ZERO
 		p.reset_for_kickoff()

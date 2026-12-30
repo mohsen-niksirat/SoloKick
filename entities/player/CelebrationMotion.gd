@@ -13,7 +13,7 @@ var duration: float
 
 
 func start(visuals: Node3D, skeleton: Skeleton3D, animator: AnimationPlayer, choice: String, seconds: float) -> void:
-	style = choice if PRICES.has(choice) else "SiuJump"
+	style = choice if PRICES.has(choice) or choice=="TeamCheer" else "SiuJump"
 	base = visuals.transform
 	duration = maxf(seconds, 0.1)
 	rig = skeleton
@@ -63,8 +63,15 @@ func pose(visuals: Node3D, t: float) -> void:
 	var pitch := 0.0
 	var yaw := 0.0
 	match style:
+		"TeamCheer":
+			var pulse:=sin(TAU*2.0*t)
+			yaw=0.14*pulse*weight
+			offset.y=0.045*(1.0-pow(pulse,2))*weight
 		"SiuJump":
-			offset.y = arc * 0.59
+			var plant:=0.085*sin(PI*clampf(t/0.10,0.0,1.0))
+			var landing:=0.095*sin(PI*clampf((t-0.75)/0.20,0.0,1.0))
+			offset.y = arc * 0.59-plant-landing
+			pitch=-1.2*(plant+landing)
 			yaw = TAU * smoothstep(0.0, 1.0, flight)
 		"KneeSlide":
 			offset = Vector3(0.0, -0.46 * weight, -0.85 * weight * (1.0 - pow(1.0 - t, 4)))
@@ -86,6 +93,10 @@ func pose(visuals: Node3D, t: float) -> void:
 		var thigh := Vector3.DOWN
 		var calf := Vector3.DOWN
 		match style:
+			"TeamCheer":
+				var pump:=0.5+0.5*sin(t*TAU*2+side.x*0.65)
+				upper=side*0.64+Vector3.UP*(0.28+pump*0.60)+forward*0.18
+				lower=Vector3.UP+forward*0.25-side*(0.16+0.34*pump)
 			"SiuJump":
 				upper = side * 0.7 + Vector3.UP * lerpf(1.3, -0.8, smoothstep(0.5, 0.9, flight))
 				lower = upper - side * 0.25
